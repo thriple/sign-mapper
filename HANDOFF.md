@@ -5,7 +5,7 @@ _Last updated: 2026-12-10_
 ## Where we are
 
 - **Phase 1 (mode 1) is installed and in use on the user's Pixel**: "working mostly well". The user's first feedback has been addressed: box "24 by 12" (voice and typed), keep the mark visible above the keyboard, and the new app icon.
-- **Phase 2 (AR mapping), first version written**: live scan with crosshair pins, shutter photos opened in the editor, point cloud, and a viewer with plan and 3D views. See FEATURES.md for what is in and what is deferred. **Untested on the phone.**
+- **Phase 2 (AR mapping), first version written**: live scan with crosshair pins, shutter photos opened in the editor, point cloud, and a viewer with plan and 3D views. Builds green (build-5). See FEATURES.md for what is in and what is deferred. **Untested on the phone.**
 - Work is on branch `claude/practical-wright-kh3c6r`; the workflow builds every branch.
 
 ## Next steps
