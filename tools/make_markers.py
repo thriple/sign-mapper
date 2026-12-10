@@ -74,8 +74,8 @@ def page(n: int, pat: Image.Image) -> Image.Image:
     small = ImageFont.truetype(FONT_REG, 40)
     lines = [
         "Print at 100% (\"Actual size\"), not \"Fit to page\". The pattern must measure 7.5 in (190.5 mm) wide.",
-        "Tape it flat beside a doorway at about chest height. Matte paper; no folds, glare or wrinkles.",
-        f"Use each number once per site. Scanning near marker {n} lets scans that share it line up.",
+        "Tape it flat (any height or angle) where both neighbouring scans can see it, e.g. on a wall seen from the doorway.",
+        f"No measuring needed. Use each number once per site and don't move it until all scans are done.",
     ]
     y = top + SIZE + int(0.2 * DPI)
     for line in lines:
