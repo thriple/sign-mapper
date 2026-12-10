@@ -129,20 +129,20 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
 
     fun addPin(x: Float, y: Float, z: Float, color: Int) {
         val p = Pin(x = x, y = y, z = z, color = color)
-        setScan(scan.copy(pins = scan.pins + p))
+        commitScan(scan.copy(pins = scan.pins + p))
         selectedPinId = p.id
     }
 
-    fun updatePin(p: Pin) = setScan(scan.copy(pins = scan.pins.map { if (it.id == p.id) p else it }))
+    fun updatePin(p: Pin) = commitScan(scan.copy(pins = scan.pins.map { if (it.id == p.id) p else it }))
 
     fun deletePin(id: String) {
-        setScan(scan.copy(pins = scan.pins.filter { it.id != id }))
+        commitScan(scan.copy(pins = scan.pins.filter { it.id != id }))
         if (selectedPinId == id) selectedPinId = null
     }
 
-    fun addPhoto(p: PhotoPin) = setScan(scan.copy(photos = scan.photos + p))
+    fun addPhoto(p: PhotoPin) = commitScan(scan.copy(photos = scan.photos + p))
 
-    private fun setScan(s: Scan) {
+    private fun commitScan(s: Scan) {
         scan = s
         pinsForGl = s.pins
         photosForGl = s.photos
