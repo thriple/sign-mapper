@@ -28,7 +28,37 @@ on the user's scans 4 and 5; it looks finer than squares or discs but can't add 
 - Processing doesn't need to be immediate or concurrent; a queue run later is fine.
 - A scene means ~100k–1M blobs; viewing cost is handled by the GPU; training is the heavy part.
 
+## Research (2026-12-10) and what it means for us
+
+**Training on a phone is now practical.**
+- [PocketGS](https://arxiv.org/abs/2601.17354): about 4 min per scene on an iPhone 15, under 3 GB of memory. It starts from ARKit/ARCore poses, the same as ours, refines them, and seeds Gaussians from a dense point cloud.
+- [Cross3DGS](https://arxiv.org/pdf/2611.22240): a Vulkan trainer reported to run full-quality training (30k steps, 1M Gaussians) on Android phones. It says VkSplat and Brush fail on some mobile GPUs.
+- [Brush](https://github.com/ArthurBrussee/brush): open source (Apache 2.0), Rust + wgpu. It builds for Android with cargo-ndk, and a demo shows training on a Pixel 7. It reads **Nerfstudio-format** (`transforms.json` + images) and COLMAP datasets.
+- *Meaning:* bundling Brush is the fastest path to on-phone training. Whether it runs on the Pixel 6 Pro's Mali GPU is unverified, and Cross3DGS is the fallback. Either way, the scan export should be a standard dataset, so the same data trains with Brush on a laptop, on the phone, or with any other trainer.
+
+**Dataset format.**
+- [Nerfstudio data conventions](https://docs.nerf.studio/quickstart/data_conventions.html): `transforms.json` with intrinsics (`fl_x`, `fl_y`, `cx`, `cy`, `w`, `h`, `camera_model`) and per frame a `file_path` and a 4×4 camera-to-world `transform_matrix` in the OpenGL convention (+X right, +Y up, looking down −Z).
+- ARCore's `Camera.getPose()` uses exactly that convention for the sensor-oriented CPU image. We already use it with the image intrinsics to colour points, and the user confirmed the colours line up. So the poses go in as they are, and images are stored in sensor orientation (not rotated) so the intrinsics match without conversion.
+- The coloured points go along as `points.ply`, to seed the Gaussians.
+
+**Which frames to keep.**
+- Blurry frames hurt splats. SLAM-based splat papers drop the blurriest candidates in a small neighbourhood ([Gaussian Splatting on the Move](https://arxiv.org/pdf/2403.13327)), reject frames over a blur threshold, and require enough baseline (movement) between keyframes ([Gaussian Splatting SLAM](https://arxiv.org/pdf/2312.06741)). No standard threshold exists, so we tune it on the user's scans.
+- *Our rule:* look at every 3rd camera frame (the frames we already read for colours). In each half-second window, keep the sharpest one, where sharpness is the mean squared Laplacian of the brightness at reduced resolution. Save it only if it is at least half as sharp as the median of recent windows, and the phone has moved at least 10 cm or turned at least 10° since the last keyframe. Cap at 400 keyframes per scan.
+
+**Viewing splats.**
+- Web viewers (antimatter15 `splat`, GaussianSplats3D) sort splats on the CPU in a background worker and keep drawing with the last order. Mobile struggles with very large splat counts ([three.js thread](https://discourse.threejs.org/t/3d-gaussian-splatting-in-three-js/57858)), hence the cap.
+- SuperSplat moved to a WebGPU GPU sort with a per-device splat budget ([PlayCanvas blog](https://blog.playcanvas.com/new-in-supersplat-webgpu-and-streaming-bring-huge-performance-wins)). SPZ is the compact file format.
+- *Meaning:* step 3 uses a WebGL viewer with a worker sort and a capped count first, and WebGPU later if needed.
+
+## Step 1 design: keyframes
+
+- **Capture:** ARCore CPU image (the largest config, ~1920×1080), sensor orientation, JPEG quality 90. About 0.3–0.6 MB each, so 400 frames is roughly 120–240 MB per scan at most.
+- **Pose:** `camera.pose` (tx, ty, tz, qx, qy, qz, qw). **Intrinsics:** `camera.imageIntrinsics`, scaled to the image size.
+- **Storage:** `files/scans/<id>/keyframes/kf_0000.jpg` …, listed in `keyframes.json` (file, pose, intrinsics, size, timestamp, sharpness).
+- **Export:** the raw zip adds `keyframes/` and a Nerfstudio `transforms.json`, which `export/Transforms.kt` builds and unit-tests. Together with `points.ply`, the zip can be opened directly by Brush and Nerfstudio.
+- Depth images per keyframe are **not** saved yet. The coloured points already carry the depth information for seeding; add them later if depth supervision turns out to help.
+
 ## Status
 - Step 1: in progress.
-- Step 2: not started. Where training runs (phone vs laptop first) is still open; see "Research" below.
+- Step 2: not started. Plan: try Brush on the user's exported keyframes first (laptop or here), then bundle it on the phone; Cross3DGS as fallback.
 - Step 3: not started.
