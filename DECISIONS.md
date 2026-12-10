@@ -155,3 +155,8 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   unchanged.
 - No splat-count slider: the count follows from the start and the growth, and the time slider is
   the one knob.
+- Follow-up runs on scan 18 (1000 steps, held-out PSNR / SSIM / splats): A old start 24.28 / 0.749 /
+  2.7k (blurry); B old start + refine every 50: 24.62 / 0.761 / 45k; C split start (shipped):
+  23.66 / 0.753 / 71k; D split + refine every 100: 23.73 / 0.746 / 138k. B, C and D look about
+  equally sharp (D a little more on the spout, at twice the splats). Kept C, Brush's refine
+  interval unchanged; faster growth is the alternative if split starts misbehave on other scans.
