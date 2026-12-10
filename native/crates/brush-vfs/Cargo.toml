@@ -6,7 +6,6 @@ readme.workspace = true
 license.workspace = true
 
 [dependencies]
-rrfd.path = "../rrfd"
 
 thiserror.workspace = true
 async_zip.workspace = true
@@ -42,7 +41,6 @@ futures-util = "0.3"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { workspace = true, features = ["io-util", "fs", "macros", "rt"] }
-reqwest.workspace = true
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3"

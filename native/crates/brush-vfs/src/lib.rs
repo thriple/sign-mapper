@@ -1,4 +1,3 @@
-mod data_source;
 
 use std::{
     collections::HashMap,
@@ -17,7 +16,6 @@ use tokio::{
 };
 use tokio_util::compat::{FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
 
-pub use data_source::{DataSource, DataSourceError};
 
 // WASM doesn't require Send, but native tokio does.
 #[cfg(target_family = "wasm")]

@@ -87,8 +87,6 @@ pub struct SplatTrainer {
     /// Mip-Splatting 3D filter. Empty disables it. The floor itself lives on
     /// the splats (recomputed at each refine), not here.
     view_cams: Vec<(glam::Vec3, f32)>,
-    #[cfg(not(target_family = "wasm"))]
-    lpips: Option<lpips::LpipsModel>,
 }
 
 fn inv_sigmoid(x: Tensor<1>) -> Tensor<1> {
@@ -179,9 +177,6 @@ impl SplatTrainer {
         config.growth_stop_iter = config.growth_stop_iter.min(config.total_train_iters);
         config.growth_start_iter = config.growth_start_iter.min(config.growth_stop_iter);
 
-        #[cfg(not(target_family = "wasm"))]
-        let lpips = (config.lpips_loss_weight > 0.0).then(|| lpips::load_vgg_lpips(device));
-
         Self {
             config,
             lr_mean_decay: decay,
@@ -195,8 +190,6 @@ impl SplatTrainer {
             max_sh_degree: 0,
             rng: rand::rngs::StdRng::seed_from_u64(seed),
             view_cams: Vec::new(),
-            #[cfg(not(target_family = "wasm"))]
-            lpips,
         }
     }
 
@@ -307,23 +300,8 @@ impl SplatTrainer {
                 },
             };
             // The kernel takes the RGBA image as rendered.
-            // `loss` is only reassigned by the LPIPS path below, which is
-            // compiled out on wasm — so `mut` is unused there.
-            #[cfg_attr(target_family = "wasm", allow(unused_mut))]
-            let mut loss = image_loss(pred_image.clone(), gt_packed.clone(), cfg);
-
-            // LPIPS still needs an f32 RGB tensor for VGG. Materialising it
-            // here costs ~99 MB at 4K, only when LPIPS is enabled.
-            #[cfg(not(target_family = "wasm"))]
-            if let Some(lpips) = &self.lpips {
-                let gt_rgb = brush_loss::unpack_gt_rgb(gt_packed.clone(), composite_bg);
-                let gt_rgb_diff: Tensor<3> = Tensor::from_inner(gt_rgb);
-                loss = loss
-                    + lpips.lpips(
-                        pred_image.clone().slice(s![.., .., 0..3]).unsqueeze_dim(0),
-                        gt_rgb_diff.unsqueeze_dim(0),
-                    ) * self.config.lpips_loss_weight;
-            }
+            // (Memap: Brush's optional LPIPS loss is removed.)
+            let loss = image_loss(pred_image.clone(), gt_packed.clone(), cfg);
 
             // Strip the autodiff graph off the loss so consumers can read the
             // scalar later without keeping the backward pass alive.

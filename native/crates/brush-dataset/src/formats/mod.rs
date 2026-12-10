@@ -10,7 +10,6 @@ use image::ImageError;
 use itertools::{Either, Itertools};
 use std::{path::Path, sync::Arc};
 
-pub mod colmap;
 pub mod nerfstudio;
 pub mod realitycapture;
 
@@ -52,7 +51,7 @@ pub enum DatasetError {
     InitialPointCloudError(#[from] DeserializeError),
 
     #[error(
-        "Format not recognized: only colmap, nerfstudio json and RealityCapture csv are supported"
+        "Format not recognized: only nerfstudio json and RealityCapture csv are supported (Memap build)"
     )]
     FormatNotSupported,
 }
@@ -61,11 +60,7 @@ pub async fn load_dataset(
     vfs: Arc<BrushVfs>,
     load_args: &LoadDatasetConfig,
 ) -> Result<DatasetLoadResult, DatasetError> {
-    let mut dataset = colmap::load_dataset(vfs.clone(), load_args).await;
-
-    if dataset.is_none() {
-        dataset = nerfstudio::read_dataset(vfs.clone(), load_args).await;
-    }
+    let mut dataset = nerfstudio::read_dataset(vfs.clone(), load_args).await;
 
     if dataset.is_none() {
         dataset = realitycapture::read_dataset(vfs.clone(), load_args).await;
