@@ -4,6 +4,11 @@ on:
   push:
     branches: ['**']
   workflow_dispatch:
+    inputs:
+      release:
+        description: Publish this build to Releases
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -46,7 +51,10 @@ jobs:
           name: memap-apk
           path: memap-*.apk
 
+      # Pushes only build and test (the APK is kept as a run artifact).
+      # A release is published only from a manual run with "release" ticked.
       - name: Publish to Releases
+        if: github.event_name == 'workflow_dispatch' && inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
         run: >

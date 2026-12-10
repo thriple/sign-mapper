@@ -66,10 +66,13 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] **Linked scans**: scans that share a marker (directly or through other scans) can be shown together in the viewer, moved into place (turn about the vertical + shift). Their pins and photos show too; photos open on tap; their pins are edited from their own scan.
 - [ ] Use markers to correct drift within a scan (not planned unless drift turns out to matter).
 
-## Phase 4: Gaussian splats (approved, see SPLAT_PLAN.md)
+## Phase 4: Gaussian splats (in progress, see SPLAT_PLAN.md; released as one build when done)
 - [x] Record keyframes (camera frame + pose + intrinsics) during scans: the sharpest frame per half second, kept if sharp enough and the phone moved 10 cm or turned 10°, skipping frames that turning would smear (gyro-fused pose × exposure), up to 400 per scan; "N frames" in the status line. The raw export includes them plus a Nerfstudio `transforms.json` (opens in Brush / Nerfstudio).
-- [ ] Queue scans for splat training, later and one at a time, seeded from the coloured points, capped blob count.
-- [ ] Splat viewer in the app and in the shared HTML file.
+- [ ] Brush trainer as a native library, stripped down (stage 1).
+- [ ] Soft, surface-aligned starting splats from the coloured points; recipe tuned on held-out keyframes (stage 2).
+- [ ] **Make splats**: training queue on the phone, progress, resume after interruption, optional only-while-charging (stage 3).
+- [ ] Splats view in the app's 3D viewer, with pins, photos, markers and linked scans (stage 4).
+- [ ] Splats in the shared HTML file; `splats.ply` in the raw export (stage 5).
 
 ## Other
 - [x] Build number shown next to "Memap" on the home screen (the GitHub build that made the APK).

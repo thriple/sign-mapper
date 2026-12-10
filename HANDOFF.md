@@ -7,17 +7,18 @@ _Last updated: 2026-12-10_
 - **The app is called Memap** (package ID unchanged). Latest build: **21** (`memap-21.apk` on the Releases page). The home screen shows the build number.
 - **Mode 1 (photo markup)**: in daily use on the user's Pixel 6 Pro.
 - **Mode 2 (AR mapping)**: in use and tested on build 12. Tested and working: coloured points, plan and 3D viewer, trim, photo badges, markers, groups, HTML share, zip export, Save to Downloads. Still untested: two rooms lined up with "Linked".
-- **Phase 4 (Gaussian splats)**: approved, plan in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21's motion-blur gate is tested on scan 8: no lag, frame counter climbs, no blurry frames.
+- **Phase 4 (Gaussian splats)**: one plan to one release, in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21's motion-blur gate is tested on scan 8: no lag, frame counter climbs, no blurry frames.
 - Work is on branch `claude/intelligent-wright-4596xi` (earlier: `claude/practical-wright-kh3c6r`); the workflow builds every branch.
 
 ## Start here next session
 
-1. **Scan 8 (build 21) checked**: 61 keyframes in 161 s, sharpness 745–4193 (median 1350; scan 7's low was 318), points project onto the frames. Frames are sparse for splats (median 2.5 s apart, one 9 s gap); consider loosening the 10 cm / 10° move gate if training shows holes.
-2. **Engine choice under discussion** (see SPLAT_PLAN "Engine"): Brush first, configured for a short PocketGS-style run; **Brush chosen**, stripped to its C interface (see DECISIONS.md). Brush checkout for reading: `git clone --depth 1 https://github.com/ArthurBrussee/brush` (commit d43bd1e looked at). PocketGS compared in SPLAT_PLAN: proposed to run Brush with its recipe (disc-shaped start, 500 steps, no growth). Waiting for the user's choice.
-3. **SPLAT_PLAN step 2: training on the phone** (the user's choice; no desktop Brush step). Try Brush built for Android with cargo-ndk first, with Cross3DGS as the fallback if Brush fails on the Pixel 6 Pro's Mali GPU. The container has no GPU, so on-phone runs are the test.
+**Phase 4 is one plan to one release: `SPLAT_PLAN.md`, "The plan to the release".** Current stage: **1 (Brush as a native library), not started.**
 
-   Then step 3: a splat viewer in the app and in the HTML file.
-4. Linked-rooms test is still pending from the user.
+- Pushes no longer publish releases (only a manual workflow run with "release" does). Don't release until stage 6.
+- Scan 8 (build 21) is the test scan: keyframes OK (61 in 161 s, sharpness 745–4193, points project onto frames). The user's zip was in this session's uploads; ask for it again if a new session needs it.
+- Brush for reading: `git clone --depth 1 https://github.com/ArthurBrussee/brush` (commit d43bd1e). Its C interface is `apps/brush-c/src/lib.rs`; config in `crates/brush-train/src/config.rs`; init PLY with scale/rotation/opacity is read by `crates/brush-serde/src/import.rs`.
+- arxiv.org is allowed in the Default environment (PocketGS paper read in full; notes in SPLAT_PLAN).
+- Linked-rooms test is still pending from the user.
 
 ## History and older checklists
 

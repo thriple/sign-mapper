@@ -54,7 +54,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 
 | File | Purpose |
 |---|---|
-| `.github/workflows/build.yml` | On every push: run unit tests, build the debug APK, publish it to Releases as `build-<run number>`. On failure, the error lines become an annotation: read them with `gh api repos/thriple/sign-mapper/check-runs/<id>/annotations`. |
+| `.github/workflows/build.yml` | On every push: run unit tests, build the debug APK (kept as a run artifact). A manual run with `release` ticked also publishes it to Releases as `build-<run number>`. On failure, the error lines become an annotation: read them with `gh api repos/thriple/sign-mapper/check-runs/<id>/annotations`. |
 | `app/build.gradle.kts` | App config: package `com.signmapper.app`, minSdk 29, versionCode = GitHub run number, signing with `debug.keystore`. |
 | `gradle/libs.versions.toml` | Dependency versions. |
 | `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `gradle/wrapper/` | Gradle setup (CI installs Gradle 9.3.1; no wrapper jar needed). |

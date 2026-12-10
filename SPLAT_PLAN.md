@@ -8,20 +8,92 @@ Recognisable 3D views of scanned rooms: photographic detail that points, discs o
 phone's coarse depth can't give. Gaussian splats get that detail by training against the camera
 frames. Typical use is 2–3 rooms per job, processed later, one at a time.
 
-## Steps (as agreed)
+## The plan to the release (agreed 2026-12-10)
 
-1. **Record keyframes during scans.** About two sharp camera frames a second, each with the camera
-   pose and intrinsics (ARCore already knows both). Include them in the raw export so splat training
-   can be tried on real data before anything ships.
-2. **Queue scans for splat training, later and one at a time** (e.g. while charging). Start from the
-   scan's coloured points (already a rough, untrained splat), train in chunks that save as they go, so
-   a scan gets sharper the longer it sits in the queue. Cap the blob count (e.g. ~300k) so results stay
-   smooth to view on phones and small to share.
-3. **Splat viewer** in the app and in the shared HTML file (sorted back-to-front, re-sorted in the
-   background only when the view moves enough).
+One plan, worked through over several sessions, ending in **one release**. No stopgaps: every
+stage builds part of the final feature. Work in progress is pushed to the branch; pushes build and
+test but no longer publish a release (see DECISIONS.md). Keyframe recording (stage 0) is done.
 
-Interim, optional: a "stipple" 3D view (each point as ~24 tiny dots on its local surface), prototyped
-on the user's scans 4 and 5; it looks finer than squares or discs but can't add photo detail.
+**What "done" means:** on any scan with keyframes, tap **Make splats**. The scan is queued and
+trained on the phone (one at a time, with progress, surviving interruptions). The viewer then gets a
+**Splats** view next to Points, with pins, photos and markers on top, and the shared HTML file and
+the raw export carry the splats too.
+
+### Stage 1: Brush as a native library (container)
+- Vendor the Brush crates the trainer needs into `native/brush/` at commit d43bd1e: first commit an
+  untouched copy, then our cuts as separate commits (so upstream changes can be compared). Keep
+  Brush's LICENSE and add a NOTICE listing what we changed.
+- Cut: the app UI, CLI, web build, rerun logging, the COLMAP reader, LPIPS (29 MB of weights) and
+  the benchmark crate.
+- Our own crate `native/memap-splat` (Rust, JNI): `train(dataset dir, settings, progress callback,
+  cancel flag)`, saving a checkpoint PLY every N steps and the final PLY. Every setting the recipe
+  needs is exposed (steps, growth on/off and window, splat cap, image size, SH degree, learning rates).
+- Verify here: build for Linux, install Mesa's software Vulkan (lavapipe) and train on scan 8 at
+  reduced size. Slow, but it proves the whole path: dataset in, splats out, cancel and resume.
+
+### Stage 2: Starting splats and the recipe, tuned on real scans (container)
+- `splat/SplatInit.kt` (pure Kotlin, unit-tested): for each point, K nearest neighbours → PCA
+  normal; size across the surface = mean neighbour distance, thin along the normal; colour from the
+  camera colour. Written as a standard splat PLY (`init.ply`) that Brush reads directly.
+- **Not frisbees:** each splat is a soft Gaussian (fades out from its centre, no hard edge) and
+  starts mostly transparent (opacity ~0.1, as standard 3DGS does), so it starts as a faint smudge,
+  not a coloured disc. Training then sets each splat's colour, opacity, size and shape from the
+  photos; the flat start only gives them the surface's direction. The frisbee test was opaque,
+  hard-edged, untrained discs.
+- Our seed is coarser than PocketGS's (4 cm cells from ARCore's visual depth, ~116k points), so the
+  recipe likely needs limited growth: splats split where photos show finer detail, for part of the
+  run, up to a cap. Decided by measurement, not guessed.
+- Measuring harness (scratch, kept in `tools/`): hold out every 8th keyframe, train on the rest,
+  compare renders of the held-out views with the real photos (PSNR, SSIM) and look at them.
+  Tune: steps, growth, cap, opacity start, disc thickness, image size, SH degree (colour only vs.
+  view-dependent shine), against stock Brush settings on the same scan.
+- **Decision point A:** if the ARCore-seeded result is held back by the seed (blur or holes where
+  the photos are sharp), add a PocketGS-style dense prior from the keyframes (plane-sweep stereo
+  with census cost) as stage 2b. **Decision point B:** if held-out views show misalignment, add pose
+  refinement. Both are skipped unless the measurements call for them.
+
+### Stage 3: Training on the phone (CI + app)
+- CI: Rust toolchain + cargo-ndk, build `libmemap_splat.so` for arm64-v8a in release mode, cached;
+  the APK packs it.
+- `splat/SplatQueue`: WorkManager job in a foreground service with a notification ("Scan 8 · splats
+  62%"), one scan at a time. Option "only while charging". Pauses if the phone runs hot (thermal
+  status) and resumes from the last checkpoint after interruption or app kill.
+- Scan files: `init.ply`, `splat/checkpoint.ply`, `splats.ply` (final, standard 3DGS PLY), and
+  `splats.bin` (compact form for the viewers).
+- UI: **Make splats** on the scan (viewer menu and long-press selection), status on the scan row
+  (queued / training % / done / failed), cancel, re-run.
+- **Checkpoint (not a release):** a test APK from the Actions run page to check that Brush trains on
+  the Pixel 6 Pro's Mali GPU, the riskiest unknown, which the container can't test. If it fails:
+  try Brush's workarounds first, then VkSplat (public Vulkan trainer) behind the same JNI interface.
+
+### Stage 4: Splat view in the app
+- OpenGL ES 3 renderer (GLSurfaceView inside the viewer): one instanced quad per splat, the
+  standard 3DGS projection of each Gaussian to a 2D ellipse, back-to-front blending.
+- Sorting by depth on a background thread, re-sorted only when the view has moved enough; the last
+  order keeps drawing meanwhile.
+- **Splats** joins Points in the 3D view; the same orbit controls; pins, photo badges and markers
+  drawn on top with the same camera; tap to open/edit as now. Linked scans show their splats moved
+  into place. Scans without splats offer Make splats.
+
+### Stage 5: Splats in the shared HTML file and the export
+- `viewer.html` gains a WebGL2 splat renderer with a worker sort (same approach as the app), data
+  embedded in a compact form (~16–24 bytes per splat), points as the fallback where WebGL2 is
+  missing. Pins, badges, markers, Top view as now.
+- The raw export zip adds `splats.ply`, which opens in standard splat tools (SuperSplat etc.).
+- Verify in headless Chromium here with scan 8's splats (desktop and phone sizes, no errors).
+
+### Stage 6: Finish and release
+- Phone-sized checks here; size and speed limits set (splat cap for viewing, HTML size).
+- Docs updated (FEATURES, INDEX, DECISIONS, HANDOFF, README).
+- Publish **one release** (manual workflow run with "release"), then the user tests.
+
+**Sessions:** roughly one per stage (1 and 2 may share one); stage 2b or a GPU fallback would add
+one or two. HANDOFF.md tracks the current stage.
+
+### Earlier step list (superseded by the stages above)
+1. Record keyframes (done, now stage 0). 2. Queue training, seeded from the coloured points, capped
+(now stages 1–3). 3. Splat viewer in the app and HTML (now stages 4–5). The interim "stipple" view
+is dropped: no stopgaps.
 
 ## What the user decided along the way
 - Splats over mesh or discs: "the flexibility of splats is really what we need"; discs are too chunky.
@@ -74,7 +146,7 @@ Paper: arXiv 2601.17354v3. iPhone 15, Swift + Metal, ~50 frames per scene, ARKit
 - **Renderer**: Metal fragment shaders using Apple's tile memory. *Doesn't carry over*; Brush's compute-shader rasterizer is its counterpart on any GPU.
 - Results: 255 s end to end on MobileScan (prior building included), peak memory 2.2 GB training / 1.5 GB prior.
 
-**Plan for step 2: Brush running the PocketGS recipe**: our keyframes and points as they are, a disc-shaped start, 500 steps with growth off, capped splats. Stock Brush settings stay available for comparison on the same scan.
+**Recipe:** Brush with PocketGS's ideas: our keyframes and points, a soft disc-shaped start, a short run (~500 steps) with growth only if measurements need it, capped splats. Stock Brush settings stay available for comparison. Details in the stages above.
 
 ## Status
 - Step 1: built (build 18+). On build 19 it worked (37 MB zip) but lagged the camera view. Build 20: candidates on every 6th frame, sparse sharpness grid (every 12th pixel), raw plane copies on the render thread and NV21/JPEG conversion in the background. Next: the user scans a room and exports the raw zip; check the frames are sharp and the poses line up (project points into frames), then try Brush on it.
