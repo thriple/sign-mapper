@@ -42,7 +42,7 @@ data class SplatStatus(
         SplatState.QUEUED -> "Splats queued"
         SplatState.TRAINING -> "Splats ${(fraction * 100).toInt()}%"
         SplatState.PAUSED -> "Splats paused at ${(fraction * 100).toInt()}%" + (note?.let { ": $it" } ?: "")
-        SplatState.DONE -> "Splats ready (${formatSeconds(seconds)})"
+        SplatState.DONE -> "Splats ready: ${splats / 1000}k splats, $total steps, ${formatSeconds(seconds)}"
         SplatState.FAILED -> "Splats failed" + (note?.let { ": $it" } ?: "")
     }
 
@@ -86,18 +86,30 @@ object SplatJobs {
 
     /** Steps that fit in [minutes] at this phone's measured speed, in whole checkpoints. */
     fun stepsFor(context: Context, minutes: Float): Int {
-        val raw = minutes * 60f * stepsPerSecond(context)
+        val raw = (minutes * 60f - startSeconds(context)) * stepsPerSecond(context)
         return ((raw / 50f).toInt() * 50).coerceIn(MIN_STEPS, MAX_STEPS)
     }
+
+    /**
+     * Seconds a run spends before training gets up to speed (the GPU preparing its programs on the
+     * first steps), measured on the last finished run; 0 until one has been measured.
+     */
+    fun startSeconds(context: Context): Float =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("startSeconds", 0f)
 
     /** Training speed of the last finished run on this phone (build 34 on a Pixel 6 Pro: 500 steps in 149 s). */
     fun stepsPerSecond(context: Context): Float =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("stepsPerSecond", 3.3f)
 
-    /** Remembers a finished run's speed for the next time estimate. */
-    fun recordSpeed(context: Context, steps: Int, seconds: Float) {
-        if (steps < MIN_STEPS || seconds < 10f) return
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat("stepsPerSecond", steps / seconds).apply()
+    /**
+     * Remembers a finished run's speed for the next time estimate: [steps] trained in [seconds] once
+     * up to speed, after [startup] seconds of getting there (null when the run was resumed).
+     */
+    fun recordSpeed(context: Context, steps: Int, seconds: Float, startup: Float?) {
+        if (steps < 100 || seconds < 5f) return
+        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat("stepsPerSecond", steps / seconds)
+        if (startup != null) e.putFloat("startSeconds", startup.coerceAtLeast(0f))
+        e.apply()
     }
 
     var minutes: Float = MINUTES[0]
@@ -184,13 +196,61 @@ object SplatJobs {
         schedule(context)
     }
 
+    /**
+     * Continues a finished scan's training for about [trainMinutes] more: its splats become the
+     * checkpoint to resume from, with the extra steps added to its total. The finished splats stay
+     * viewable meanwhile, and come back if the extra training is cancelled.
+     */
+    fun trainMore(context: Context, scanId: String, whileCharging: Boolean, trainMinutes: Float) {
+        val done = statuses[scanId]?.takeIf { it.state == SplatState.DONE } ?: return
+        val dir = ScanStore(context).splatDir(scanId)
+        val splats = File(dir, "splats.ply")
+        if (!splats.exists()) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("charging", whileCharging).putFloat("minutes", trainMinutes).apply()
+        onlyWhileCharging = whileCharging
+        minutes = trainMinutes
+        splats.copyTo(File(dir, "checkpoint.ply"), overwrite = true)
+        File(dir, PREVIOUS).writeText(done.toJson().toString())
+        synchronized(lock) {
+            val q = queue(context)
+            if (scanId !in q) saveQueue(context, q + scanId)
+            setStatus(context, scanId, done.copy(
+                state = SplatState.QUEUED, iter = done.total, total = done.total + stepsFor(context, trainMinutes),
+                checkpointIter = done.total, checkpointSeconds = done.seconds, crashes = 0, note = null,
+            ))
+        }
+        schedule(context)
+    }
+
     /** Stops and forgets a scan's training (or its finished splats). */
     fun cancel(context: Context, scanId: String) {
         synchronized(lock) { saveQueue(context, queue(context) - scanId) }
-        statuses.remove(scanId)
-        // The worker notices the scan left the queue at its next step and stops; it then deletes the folder.
-        if (current != scanId) ScanStore(context).splatDir(scanId).deleteRecursively()
+        // The worker notices the scan left the queue at its next step and stops; it then discards.
+        if (current != scanId) discard(context, scanId) else statuses.remove(scanId)
     }
+
+    /**
+     * Throws away a cancelled run: everything, or for "train more" only the extra training (the
+     * splats it started from come back as they were).
+     */
+    fun discard(context: Context, scanId: String) {
+        val dir = ScanStore(context).splatDir(scanId)
+        val previous = File(dir, PREVIOUS)
+        val before = runCatching { SplatStatus.fromJson(JSONObject(previous.readText())) }.getOrNull()
+        if (before != null && File(dir, "splats.ply").exists()) {
+            File(dir, "checkpoint.ply").delete()
+            File(dir, "crash.txt").delete()
+            previous.delete()
+            setStatus(context, scanId, before)
+        } else {
+            statuses.remove(scanId)
+            dir.deleteRecursively()
+        }
+    }
+
+    /** In a scan's splat folder while training more: the finished status to go back to. */
+    const val PREVIOUS = "previous.json"
 
     /** The scan the worker is training now. */
     @Volatile var current: String? = null

@@ -39,6 +39,7 @@ fun SplatBar(scanId: String, scanName: String) {
     val context = LocalContext.current
     val status = SplatJobs.statuses[scanId]
     var asking by remember { mutableStateOf(false) }
+    var askingMore by remember { mutableStateOf(false) }
     var confirmCancel by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -61,7 +62,10 @@ fun SplatBar(scanId: String, scanName: String) {
                     TextButton(onClick = { SplatJobs.start(context, listOf(scanId), SplatJobs.onlyWhileCharging) }) { Text("Resume") }
                     TextButton(onClick = { confirmCancel = true }) { Text("Cancel") }
                 }
-                SplatState.DONE -> TextButton(onClick = { asking = true }) { Text("Redo") }
+                SplatState.DONE -> {
+                    TextButton(onClick = { askingMore = true }) { Text("Train more") }
+                    TextButton(onClick = { asking = true }) { Text("Redo") }
+                }
                 else -> TextButton(onClick = { confirmCancel = true }) { Text("Cancel") }
             }
         }
@@ -71,6 +75,7 @@ fun SplatBar(scanId: String, scanName: String) {
     }
 
     if (asking) MakeSplatsDialog(listOf(scanId), scanName, onDismiss = { asking = false })
+    if (askingMore) MakeSplatsDialog(listOf(scanId), scanName, more = true, onDismiss = { askingMore = false })
     if (confirmCancel) {
         AlertDialog(
             onDismissRequest = { confirmCancel = false },
@@ -84,7 +89,7 @@ fun SplatBar(scanId: String, scanName: String) {
 
 /** Asks "now or while charging" and queues the scans. Also asks for the notification permission. */
 @Composable
-fun MakeSplatsDialog(scanIds: List<String>, title: String, onDismiss: () -> Unit) {
+fun MakeSplatsDialog(scanIds: List<String>, title: String, more: Boolean = false, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var charging by remember { mutableStateOf(SplatJobs.onlyWhileCharging) }
     var choice by remember { mutableStateOf(SplatJobs.MINUTES.indexOf(SplatJobs.minutes).coerceAtLeast(0)) }
@@ -93,16 +98,19 @@ fun MakeSplatsDialog(scanIds: List<String>, title: String, onDismiss: () -> Unit
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Make splats") },
+        title = { Text(if (more) "Train more" else "Make splats") },
         text = {
             Column {
                 Text(
-                    "Trains a photo-real 3D view of $title from its scan frames, on the phone. " +
+                    if (more) "Keeps training the splats of $title from where they are, adding detail. " +
+                        "The current splats stay until it finishes; cancelling keeps them."
+                    else "Trains a photo-real 3D view of $title from its scan frames, on the phone. " +
                         "It runs in the background, one scan at a time, and takes a few minutes per scan. " +
                         "If it's interrupted, it picks up where it left off.",
                 )
                 Text(
-                    "Training time: about ${formatMinutes(minutes)} per scan ($steps steps)",
+                    (if (more) "Extra training: about " else "Training time: about ") +
+                        "${formatMinutes(minutes)} per scan ($steps steps)",
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 Slider(
@@ -127,7 +135,8 @@ fun MakeSplatsDialog(scanIds: List<String>, title: String, onDismiss: () -> Unit
                 if (Build.VERSION.SDK_INT >= 33 &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                SplatJobs.start(context, scanIds, charging, minutes)
+                if (more) scanIds.forEach { SplatJobs.trainMore(context, it, charging, minutes) }
+                else SplatJobs.start(context, scanIds, charging, minutes)
                 onDismiss()
             }) { Text("Start") }
         },

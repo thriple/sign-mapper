@@ -75,7 +75,9 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val resumeIter = before?.checkpointIter?.takeIf { it > 0 && checkpoint.exists() } ?: 0
         val baseSeconds = if (resumeIter > 0) before?.checkpointSeconds ?: 0f else 0f
 
-        if (resumeIter == 0) {
+        // Inputs are written at the start and deleted when training finishes, so a resumed run that
+        // continues finished splats ("train more") writes them again.
+        if (resumeIter == 0 || !File(store.scanDir(id), "init.ply").exists()) {
             val ok = withContext(Dispatchers.IO) { store.prepareSplatDataset(id) }
             if (!ok) {
                 SplatJobs.setStatus(ctx, id, SplatStatus(SplatState.FAILED, note = "no keyframes (scan made before build 18?)"))
@@ -92,10 +94,14 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         SplatJobs.current = id
         var stoppedForHeat = false
         var lastNotified = -1
+        // Training time when it got up to speed (a few steps in), to measure speed without the start.
+        var warmIter = -1
+        var warmSeconds = 0f
         val result = try {
             withContext(Dispatchers.Default) {
                 SplatNative.train(store.scanDir(id).path, outDir.path, settings) { iter, total, splats, seconds, _ ->
                     val time = baseSeconds + seconds
+                    if (warmIter < 0 && iter >= resumeIter + WARM_STEPS) { warmIter = iter; warmSeconds = time }
                     val checkpointed = iter % EXPORT_EVERY == 0
                     status = status.copy(
                         iter = iter, total = total, splats = splats, seconds = time,
@@ -122,15 +128,18 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         return when {
             !SplatJobs.inQueue(ctx, id) -> {
                 // Cancelled by the user.
-                SplatJobs.statuses.remove(id)
-                outDir.deleteRecursively()
+                SplatJobs.discard(ctx, id)
                 Outcome.NEXT
             }
             result == "finished" -> {
                 SplatJobs.setStatus(ctx, id, status.copy(state = SplatState.DONE, iter = status.total, note = null))
-                SplatJobs.recordSpeed(ctx, status.total, status.seconds)
+                if (warmIter >= 0) SplatJobs.recordSpeed(
+                    ctx, status.total - warmIter, status.seconds - warmSeconds,
+                    startup = if (resumeIter == 0) warmSeconds - warmIter * (status.seconds - warmSeconds) / (status.total - warmIter).coerceAtLeast(1) else null,
+                )
                 SplatJobs.finish(ctx, id)
                 store.deleteSplatInputs(id) // rebuilt from the scan if needed again
+                File(outDir, SplatJobs.PREVIOUS).delete()
                 Outcome.NEXT
             }
             result == "cancelled" -> {
@@ -198,5 +207,7 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         const val EXPORT_EVERY = 50
         /** Unexpected deaths in a row before a scan's training is given up. */
         const val MAX_CRASHES = 3
+        /** Steps after which training counts as up to speed, for the time estimate. */
+        const val WARM_STEPS = 20
     }
 }
