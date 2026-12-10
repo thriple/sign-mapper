@@ -97,3 +97,8 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - **Groups instead of joining**: the user asked for selecting scans in the list, naming the group and colour-coding it. A scan is in at most one group (`groupId` in scan.json); groups (id, name, colour) are in `files/scan_groups.json`; groups with no scans are dropped. Grouping only organises the list; it doesn't change the maps. Long-press now selects (it used to delete); Delete is on the selection bar.
 - **Sharing the 3D map as one HTML file**: no app or install needed, works offline, data built into the file (points at 16 bits per axis plus RGB, marked photos as JPEG at up to 1600 px). Written to the share sheet like the zip.
 - **iPhones**: an HTML attachment opened straight from Mail or Messages shows in Apple's quick preview, which likely won't run the 3D script. Opening the file in Safari (or from a web link) should work. Apple's own 3D format (USDZ) would preview natively, but Quick Look shows meshes, not point clouds, so it isn't a fit without building a mesh. Not tested on Apple devices yet.
+
+## 2026-12-10: Splats are the target for the 3D view
+
+- The user compared squares, blended discs and stippling on their scans 4 and 5 (same room, quick and slow pass; nearly identical data quality, ~1 cm noise, 2.5 cm spacing). Discs are "big and chunky where recognisability is needed"; splats' flexibility is what's needed. This reverses the earlier "no true splats" note above: on-device splat training became practical in 2026 (PocketGS, Cross3DGS), and processing can be queued for later.
+- Plan and status: `SPLAT_PLAN.md`.

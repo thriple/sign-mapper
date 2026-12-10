@@ -18,6 +18,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Scan storage | `…/data/ScanStore.kt` | `Scan`, `Pin`, `PhotoPin`, `MarkerSighting` models and JSON; `points.bin`, `colors.bin`; `exportZip` (zip + `points.ply`). |
 | Scan groups | `…/data/ScanStore.kt` (`ScanGroup`, `groups`, `setGroup`, `updateGroup`), `…/ui/HomeScreen.kt` (`ScansTab`, `ScanRow`, `GroupDialog`) | Select scans (long-press), group with a name and colour, list sorted under group headers. |
 | 3D view for sharing | `…/export/HtmlExport.kt` (pure Kotlin), `app/src/main/assets/viewer/viewer.html` (WebGL viewer template), `writeHtmlViewer` in `…/map/ScanViewerScreen.kt` | One self-contained HTML file; test: `app/src/test/…/export/HtmlExportTest.kt`. |
+| Splat plan | `SPLAT_PLAN.md` | Phase 4 plan, research and status. |
 | Point trimming | `…/geo/Trim.kt` | Pure Kotlin: keeps points in connected dense groups (drops strays, window/reflection clusters). Tests: `app/src/test/…/geo/TrimTest.kt`. |
 | Marker alignment | `…/geo/Align.kt` | `YawTransform` (turn about Y + shift), `Align.between()` (one shared marker), `Align.link()` (chains of scans). Pure Kotlin; tests in `app/src/test/java/com/signmapper/app/geo/AlignTest.kt`. |
 | Tests | `app/src/test/java/com/signmapper/app/measure/MeasureTest.kt`, `…/geo/AlignTest.kt` | Parser, formatter and alignment unit tests; run in CI before every build. |

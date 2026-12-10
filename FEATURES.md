@@ -65,12 +65,16 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] **Linked scans**: scans that share a marker (directly or through other scans) can be shown together in the viewer, moved into place (turn about the vertical + shift). Their pins and photos show too; photos open on tap; their pins are edited from their own scan.
 - [ ] Use markers to correct drift within a scan (not planned unless drift turns out to matter).
 
+## Phase 4: Gaussian splats (approved, see SPLAT_PLAN.md)
+- [ ] Record keyframes (camera frame + pose + intrinsics) during scans; include them in the raw export.
+- [ ] Queue scans for splat training, later and one at a time, seeded from the coloured points, capped blob count.
+- [ ] Splat viewer in the app and in the shared HTML file.
+
 ## Other
 - [x] App icon from the user's "M" artwork (text removed, cropped for the round mask).
 - [x] Editor: a zoomed photo stays below the top bar (Back, Save, Share stay visible).
 
 ## Ideas, not agreed
-- True Gaussian splats (trained on the phone). See DECISIONS.md: not practical offline on a phone; colour splat-like squares are used instead.
 - Label size control per photo.
 - Joining scans into one combined map (the user prefers groups; the Linked view already shows marker-linked scans together).
 - Apple Quick Look format (USDZ) for iPhones; see DECISIONS.md.
