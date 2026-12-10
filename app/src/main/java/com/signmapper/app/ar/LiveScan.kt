@@ -90,7 +90,9 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
                 val best = ns.getSupportedCameraConfigs(filter).maxByOrNull { it.imageSize.width * it.imageSize.height }
                 if (best != null) ns.cameraConfig = best
                 val config = Config(ns)
-                config.focusMode = Config.FocusMode.AUTO
+                // Fixed focus (ARCore's tracking-tuned distance): no focus hunting, and the lens geometry stays
+                // the same for every keyframe, which splat training needs. Things closer than ~0.5 m are softer.
+                config.focusMode = Config.FocusMode.FIXED
                 config.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
                 config.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
                 config.lightEstimationMode = Config.LightEstimationMode.DISABLED
