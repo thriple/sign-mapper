@@ -33,6 +33,8 @@ _Last updated: 2026-12-10_
 
 8. Build 13+: **scan groups** (long-press to select, Group / Ungroup / Delete, coloured headers) and **Share 3D view** (one HTML file, `export/HtmlExport.kt` + `assets/viewer/viewer.html`). The viewer was checked in headless Chromium with the user's office scan (3D, colours/height, top view, phone size, no errors). Not yet tested: on the phone, and opening the HTML on an iPhone/Mac (Quick Look likely won't run it; Safari should). Local tests now also cover `export/` (add it to the scratch JVM project's source folders).
 
+9. User tested build 12: fewer streaks, colours line up, straightened trimmed plan, photo badges, markers recognised: all good. Linked rooms not yet seen. Build 14: Back from the viewer returns to the Scans tab (home tab state lives in `App()`), and the viewer keeps Plan/3D, Linked, Trim and colour choices after opening a photo (`rememberSaveableStateHolder`). Next big step under discussion: keyframe recording, then a TSDF mesh (and later on-device splats).
+
 ## Open questions for the user
 - None blocking. Possible extras listed under "Ideas, not agreed" in FEATURES.md.
 
