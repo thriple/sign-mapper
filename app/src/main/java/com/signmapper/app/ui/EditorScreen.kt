@@ -98,7 +98,7 @@ import kotlin.math.min
 private enum class Tool { MOVE, LINE, BOX, TEXT }
 
 /** High-contrast presets for different lighting. */
-private val palette = listOf(
+internal val palette = listOf(
     0xFFFFFFFF, 0xFF000000, 0xFFFFEB3B, 0xFFFF9100, 0xFFF44336, 0xFFFF00FF, 0xFF00E5FF, 0xFF76FF03,
 ).map { it.toInt() }
 

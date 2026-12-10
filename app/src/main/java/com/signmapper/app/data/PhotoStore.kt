@@ -126,13 +126,17 @@ class PhotoStore(private val context: Context) {
                 dec.setTargetSize((w * s).roundToInt(), (h * s).roundToInt())
             }
         }
+        return importBitmap(bmp).also { bmp.recycle() }
+    }
+
+    /** Saves an upright bitmap (e.g. a frame grabbed from the AR camera) as a new photo. */
+    fun importBitmap(bmp: Bitmap): PhotoDoc {
         val id = UUID.randomUUID().toString()
         dir(id).mkdirs()
         photoFile(id).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         val doc = PhotoDoc(id, System.currentTimeMillis(), bmp.width, bmp.height)
         save(doc)
         writeThumb(doc, bmp)
-        bmp.recycle()
         return doc
     }
 

@@ -35,16 +35,21 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] **Save** writes a marked-up copy to `Pictures/SignMapper`; saving again after edits makes a new copy.
 - [x] **Share** sends a marked-up copy to any app.
 
-## Phase 2: Mode 2, AR mapping (planned)
-- [ ] ARCore session: tracking, plane detection (floor, walls, ceiling), depth for other surfaces.
-- [ ] Scans: one per room or exterior side, grouped into jobs; automatic names, renamed later.
-- [ ] Drop pins live by tapping a surface; add a note or measurement by voice.
-- [ ] **Shutter button**: grab a ~1080p photo from the AR feed, mark it up in the mode 1 editor, auto-pin it where it was taken, resume scanning.
-- [ ] Save the scan (point cloud, pins, photo poses) and reopen it later to add, move or edit pins.
-- [ ] Top-down plan view with pins.
-- [ ] 3D view you can rotate: points, pins, photo markers.
-- [ ] Tap a photo pin to open the photo.
-- [ ] Only tape-measured numbers are shown; no AR-estimated distances.
+## Phase 2: Mode 2, AR mapping (first version built, not yet tested on the phone)
+- [x] Home screen tabs: **Photos** and **Scans**; **New AR scan** button; long-press a scan to delete it.
+- [x] ARCore session: tracking, horizontal and vertical planes, depth from motion (no lidar). Status line: tracking state, points, pins, photos.
+- [x] Point cloud collected while walking: feature points plus confident raw-depth samples, one point per 4 cm cube, up to 400k.
+- [x] Scans get automatic names ("Scan 3 · Dec 10, 2:14 PM"); tap the name in the viewer to rename.
+- [x] Live pins: aim the **crosshair** and tap **Pin**; the pin panel opens for a voice/typed note, an optional measurement and a colour. Pin labels float over the camera view; tap one to edit.
+- [x] **Shutter button**: grabs the AR camera frame (largest CPU image, ~1080p), saves it as a photo with its camera pose, opens it in the mode 1 editor; Back returns to the scan.
+- [x] Saved scan (pins, photo poses, points) reopens in the viewer.
+- [x] **Plan** view (top-down): walls and objects from the points (floor and ceiling left out), pins with labels, photo markers with the direction they faced. Pinch to zoom, drag to pan.
+- [x] **3D** view: points coloured by height, pins, photo markers. Drag to rotate, pinch to zoom.
+- [x] Tap a pin to edit it; tap a photo marker to open the photo.
+- [x] Add pins later: in 3D, **Add pin**, then tap a point.
+- [x] Only tape-measured numbers are shown; no AR-estimated distances.
+- [ ] Group scans into jobs (deferred; scans are a flat list for now).
+- [ ] Move a pin after placing it (delete and re-add for now).
 
 ## Phase 3: Markers (planned)
 - [ ] Printable black-and-white markers (put on doorways).

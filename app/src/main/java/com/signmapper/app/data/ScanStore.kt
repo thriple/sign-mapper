@@ -1,0 +1,145 @@
+package com.signmapper.app.data
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+/** A pin in AR world space (metres, Y up). */
+data class Pin(
+    val id: String = UUID.randomUUID().toString(),
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val color: Int,
+    val inches: Double? = null,
+    val note: String = "",
+)
+
+/**
+ * A photo taken during a scan. [pose] is the display-oriented camera pose
+ * (tx, ty, tz, qx, qy, qz, qw; the camera looks along -Z). [intrinsics] is fx, fy, cx, cy, width, height
+ * of the sensor image, and [rotation] how far the sensor image was turned to make the photo upright.
+ */
+data class PhotoPin(
+    val photoId: String,
+    val pose: FloatArray,
+    val intrinsics: FloatArray,
+    val rotation: Int,
+)
+
+data class Scan(
+    val id: String,
+    val name: String,
+    val created: Long,
+    val pins: List<Pin> = emptyList(),
+    val photos: List<PhotoPin> = emptyList(),
+)
+
+private fun FloatArray.toJson() = JSONArray().apply { this@toJson.forEach { put(it.toDouble()) } }
+private fun JSONArray.toFloats() = FloatArray(length()) { getDouble(it).toFloat() }
+
+private fun Pin.toJson() = JSONObject().apply {
+    put("id", id); put("x", x.toDouble()); put("y", y.toDouble()); put("z", z.toDouble())
+    put("color", color); inches?.let { put("inches", it) }; put("note", note)
+}
+
+private fun pinFromJson(o: JSONObject) = Pin(
+    id = o.getString("id"),
+    x = o.getDouble("x").toFloat(), y = o.getDouble("y").toFloat(), z = o.getDouble("z").toFloat(),
+    color = o.getInt("color"),
+    inches = if (o.has("inches")) o.getDouble("inches") else null,
+    note = o.optString("note", ""),
+)
+
+private fun Scan.toJson() = JSONObject().apply {
+    put("id", id); put("name", name); put("created", created)
+    put("pins", JSONArray().apply { pins.forEach { put(it.toJson()) } })
+    put("photos", JSONArray().apply {
+        photos.forEach { p ->
+            put(JSONObject().apply {
+                put("photoId", p.photoId); put("pose", p.pose.toJson())
+                put("intrinsics", p.intrinsics.toJson()); put("rotation", p.rotation)
+            })
+        }
+    })
+}
+
+private fun scanFromJson(o: JSONObject): Scan {
+    val pins = o.optJSONArray("pins") ?: JSONArray()
+    val photos = o.optJSONArray("photos") ?: JSONArray()
+    return Scan(
+        id = o.getString("id"),
+        name = o.getString("name"),
+        created = o.getLong("created"),
+        pins = (0 until pins.length()).map { pinFromJson(pins.getJSONObject(it)) },
+        photos = (0 until photos.length()).map {
+            val p = photos.getJSONObject(it)
+            PhotoPin(p.getString("photoId"), p.getJSONArray("pose").toFloats(), p.getJSONArray("intrinsics").toFloats(), p.getInt("rotation"))
+        },
+    )
+}
+
+/** Scans live in files/scans/<id>/ as scan.json and points.bin (float x, y, z triples). */
+class ScanStore(context: Context) {
+
+    private val root = File(context.filesDir, "scans").apply { mkdirs() }
+
+    private fun dir(id: String) = File(root, id)
+
+    fun list(): List<Scan> =
+        (root.listFiles() ?: emptyArray())
+            .mapNotNull { d -> runCatching { scanFromJson(JSONObject(File(d, "scan.json").readText())) }.getOrNull() }
+            .sortedByDescending { it.created }
+
+    fun load(id: String): Scan? =
+        runCatching { scanFromJson(JSONObject(File(dir(id), "scan.json").readText())) }.getOrNull()
+
+    /** A new, empty scan named like "Scan 3 · Dec 10, 2:14 PM"; rename it later. */
+    fun create(): Scan {
+        val n = (root.listFiles()?.size ?: 0) + 1
+        val stamp = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date())
+        val scan = Scan(UUID.randomUUID().toString(), "Scan $n · $stamp", System.currentTimeMillis())
+        save(scan)
+        return scan
+    }
+
+    fun save(scan: Scan) {
+        dir(scan.id).mkdirs()
+        val tmp = File(dir(scan.id), "scan.json.tmp")
+        tmp.writeText(scan.toJson().toString())
+        tmp.renameTo(File(dir(scan.id), "scan.json"))
+    }
+
+    fun delete(id: String) {
+        dir(id).deleteRecursively()
+    }
+
+    fun savePoints(id: String, xyz: FloatArray, count: Int) {
+        dir(id).mkdirs()
+        val tmp = File(dir(id), "points.bin.tmp")
+        DataOutputStream(tmp.outputStream().buffered()).use { out ->
+            out.writeInt(count)
+            for (i in 0 until count * 3) out.writeFloat(xyz[i])
+        }
+        tmp.renameTo(File(dir(id), "points.bin"))
+    }
+
+    /** The scan's points as x, y, z triples (empty if none were saved). */
+    fun loadPoints(id: String): FloatArray {
+        val f = File(dir(id), "points.bin")
+        if (!f.exists()) return FloatArray(0)
+        return runCatching {
+            DataInputStream(f.inputStream().buffered()).use { inp ->
+                val n = inp.readInt()
+                FloatArray(n * 3) { inp.readFloat() }
+            }
+        }.getOrDefault(FloatArray(0))
+    }
+}

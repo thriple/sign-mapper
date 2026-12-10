@@ -1,0 +1,251 @@
+package com.signmapper.app.ar
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.opengl.GLSurfaceView
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.signmapper.app.data.PhotoPin
+import com.signmapper.app.data.PhotoStore
+import com.signmapper.app.ui.PinPanel
+import com.signmapper.app.ui.palette
+import com.signmapper.app.ui.pinLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
+
+/**
+ * The live AR scan: camera view with the collected points and pins, a crosshair,
+ * a Pin button (drops a pin where the crosshair points) and a shutter (grabs the frame,
+ * pins it where it was taken, and opens it in the photo editor).
+ */
+@Composable
+fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) -> Unit, onFinish: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("editor", Context.MODE_PRIVATE) }
+    val photoTaken by rememberUpdatedState(onPhotoTaken)
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    val glView = remember {
+        GLSurfaceView(context).apply {
+            preserveEGLContextOnPause = true
+            setEGLContextClientVersion(2)
+            setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+            setRenderer(
+                ArRenderer(
+                    context = context,
+                    live = live,
+                    onPinPlaced = { x, y, z -> live.addPin(x, y, z, prefs.getInt("pinColor", palette[2])) },
+                    onCaptured = { shot ->
+                        saving = true
+                        scope.launch {
+                            val doc = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val bmp = ArRenderer.toBitmap(shot)
+                                    photoStore.importBitmap(bmp).also { bmp.recycle() }
+                                }
+                            }
+                            saving = false
+                            doc.onSuccess {
+                                live.addPhoto(PhotoPin(it.id, shot.pose, shot.intrinsics, shot.rotation))
+                                photoTaken(it.id)
+                            }.onFailure {
+                                Toast.makeText(context, "Couldn't save the photo: ${it.message}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+                )
+            )
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        }
+    }
+
+    // Start and stop the camera with the screen and the app.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, live) {
+        val activity = context.findActivity()
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    error = if (activity == null) "No activity" else live.resume(activity)
+                    glView.onResume()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    glView.onPause()
+                    live.pause()
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            glView.onPause() // waits for the render thread to stop
+            live.pause()
+            if (live.finished) live.close()
+        }
+    }
+
+    BackHandler {
+        if (live.selectedPinId != null) live.selectedPinId = null else onFinish()
+    }
+
+    val scan = live.scan
+    val selected = scan.pins.firstOrNull { it.id == live.selectedPinId }
+
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(factory = { glView }, modifier = Modifier.fillMaxSize())
+
+        // Pin labels; tap one to edit it.
+        scan.pins.forEach { p ->
+            val pos: Offset = live.pinScreen[p.id] ?: return@forEach
+            Text(
+                pinLabel(p).ifEmpty { "Pin" },
+                color = Color.White,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .offset { IntOffset(pos.x.toInt() + 24, pos.y.toInt() - 20) }
+                    .background(Color(0xAA000000), RoundedCornerShape(4.dp))
+                    .clickable { live.selectedPinId = p.id }
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            )
+        }
+
+        // Crosshair: pins go where it points.
+        Canvas(Modifier.align(Alignment.Center).size(44.dp)) {
+            val c = Offset(size.width / 2, size.height / 2)
+            val col = if (live.tracking) Color.White else Color.Gray
+            drawCircle(Color.Black.copy(alpha = 0.5f), radius = 15.dp.toPx(), center = c, style = Stroke(4.dp.toPx()))
+            drawCircle(col, radius = 15.dp.toPx(), center = c, style = Stroke(2.dp.toPx()))
+            drawCircle(col, radius = 2.dp.toPx(), center = c)
+        }
+
+        // Top: close, name, status
+        Row(
+            Modifier.fillMaxWidth().background(Color(0x88000000)).padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onFinish) { Icon(Icons.Filled.Close, "Finish scan", tint = Color.White) }
+            Column(Modifier.weight(1f)) {
+                Text(scan.name, color = Color.White, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "${live.status} · ${live.pointCount} pts · ${scan.pins.size} pins · ${scan.photos.size} photos",
+                    color = if (live.tracking) Color(0xFFB2FF59) else Color(0xFFFFD180),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        // Bottom: pin editor, or the main buttons
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            if (selected != null) {
+                PinPanel(
+                    pin = selected,
+                    onChange = {
+                        live.updatePin(it)
+                        prefs.edit().putInt("pinColor", it.color).apply()
+                    },
+                    onDelete = { live.deletePin(selected.id) },
+                    onDone = { live.selectedPinId = null },
+                )
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0x88000000)).padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(onClick = { live.wantPin = true }, enabled = live.tracking, modifier = Modifier.height(56.dp)) {
+                        Icon(Icons.Filled.AddLocationAlt, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pin")
+                    }
+                    FilledIconButton(
+                        onClick = { live.wantPhoto = true },
+                        enabled = live.tracking && !saving,
+                        modifier = Modifier.size(72.dp),
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black),
+                    ) { Icon(Icons.Filled.PhotoCamera, "Take photo", modifier = Modifier.size(32.dp)) }
+                    OutlinedButton(onClick = onFinish, modifier = Modifier.height(56.dp)) { Text("Done") }
+                }
+            }
+        }
+
+        if (saving) CircularProgressIndicator(Modifier.align(Alignment.Center))
+
+        error?.let { msg ->
+            Column(
+                Modifier.align(Alignment.Center).background(Color(0xDD000000), RoundedCornerShape(8.dp)).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(msg, color = Color.White)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onFinish) { Text("Close") }
+            }
+        }
+    }
+}

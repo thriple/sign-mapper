@@ -12,6 +12,10 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Spoken numbers | `…/measure/Measure.kt` | `parseInches()` (speech/typed text to inches), `parseDims()` (box "24 by 12"), `convertNote()` (rewrites numbers in notes), `formatInches()` / `formatFeetInches()`. Tokenizer, then a small recursive parser (`Parser`). Pure Kotlin, no Android. |
 | Drawing marks | `…/render/MarkRenderer.kt` | Draws lines, boxes, labels, handles on an `android.graphics.Canvas` in image pixels. `labelBounds()` is shared with hit-testing. Sizes use `unit()` = long edge / 1000. |
 | Storage and export | `…/data/PhotoStore.kt` | `Mark`, `PhotoDoc` models and their JSON; import (decode, upright, cap 4096 px); thumbnails; `renderMarked()`; `saveToGallery()`; `copyFileToGallery()`. |
+| Live AR scan (mode 2) | `…/ar/LiveScan.kt`, `…/ar/ArRenderer.kt`, `…/ar/ScanScreen.kt` | `LiveScan`: the ARCore session (created, configured, resumed, paused, closed), the scan's pins and photos, and `PointAccumulator` (4 cm voxel de-dup). `ArRenderer`: GLSurfaceView renderer on the render thread: camera background, point cloud, pins, tracking status, point collection (feature + raw depth), crosshair hit-test, shutter frame grab (`yuvToNv21`, `toBitmap`). `ScanScreen`: Compose UI over the GL view: crosshair, pin labels, Pin / Shutter / Done, `PinPanel`. |
+| Scan viewer (mode 2) | `…/map/ScanViewerScreen.kt` | Plan view (pre-built `PlanRaster`) and 3D view (`Orbit` software projection), pin and photo taps, add pin in 3D, rename. |
+| Pin panel | `…/ui/PinPanel.kt` | Note (voice/typed), optional measurement, colour, delete; shared by the live screen and the viewer. `pinLabel()`. |
+| Scan storage | `…/data/ScanStore.kt` | `Scan`, `Pin`, `PhotoPin` models and JSON; `points.bin`. |
 | Tests | `app/src/test/java/com/signmapper/app/measure/MeasureTest.kt` | Parser and formatter unit tests; run in CI before every build. |
 
 ## Data on the phone
@@ -25,20 +29,20 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | `cache/shared/` | Temporary file for Share. |
 | `Pictures/SignMapper/` | Exported marked-up copies. |
 | `Pictures/SignMapper/Originals/` | Unmarked camera originals. |
-| Shared preferences `editor` | Last-used colour. |
+| `files/scans/<id>/scan.json` | `{id, name, created, pins: [{id, x, y, z, color, inches?, note}], photos: [{photoId, pose[7], intrinsics[6], rotation}]}`; world coordinates in metres, Y up (ARCore). |
+| `files/scans/<id>/points.bin` | Point count (int) then x, y, z floats (big-endian, `DataOutputStream`). |
+| Shared preferences `editor` | Last-used colour (`color`) and pin colour (`pinColor`). |
 
 ## Build and config
 
 | File | Purpose |
 |---|---|
-| `.github/workflows/build.yml` | On every push: run unit tests, build the debug APK, publish it to Releases as `build-<run number>`. |
+| `.github/workflows/build.yml` | On every push: run unit tests, build the debug APK, publish it to Releases as `build-<run number>`. On failure, the error lines become an annotation: read them with `gh api repos/thriple/sign-mapper/check-runs/<id>/annotations`. |
 | `app/build.gradle.kts` | App config: package `com.signmapper.app`, minSdk 29, versionCode = GitHub run number, signing with `debug.keystore`. |
 | `gradle/libs.versions.toml` | Dependency versions. |
 | `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `gradle/wrapper/` | Gradle setup (CI installs Gradle 9.3.1; no wrapper jar needed). |
 | `debug.keystore` | Throwaway signing key, committed on purpose (see DECISIONS.md). |
-| `app/src/main/AndroidManifest.xml` | One activity (handles rotation itself, no restart), FileProvider `${applicationId}.files`. No permissions. |
+| `app/src/main/AndroidManifest.xml` | One activity (handles rotation itself, no restart), FileProvider `${applicationId}.files`, CAMERA permission, ARCore marked optional. |
 | `app/src/main/res/xml/file_paths.xml` | Folders the FileProvider may share. |
 | `app/src/main/res/drawable-nodpi/ic_launcher_art.png`, `drawable/ic_launcher_background.xml`, `mipmap-anydpi-v26/ic_launcher.xml` | App icon (adaptive: artwork over a navy background). |
 
-## Planned (mode 2, not created yet)
-Suggested home: `…/ar/` (ARCore session, pins, capture), `…/map/` (plan and 3D views), with scan and job data stored next to photos as JSON (`files/jobs/<id>/…`), linking to photo ids.

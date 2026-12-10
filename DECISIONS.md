@@ -51,3 +51,16 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - **The shutter button grabs a ~1080p photo from the AR feed** and auto-pins it with its pose; the user accepted the lower resolution. Switching to the full camera would break tracking.
 - **Pins can be placed live and later** (from saved frames), and edited afterwards.
 - **Build order:** mode 1 first (usable sooner), then AR, then markers.
+
+## 2026-12-10: Mode 2, first version
+
+- **Raw ARCore with OpenGL ES 2**, not SceneView/Sceneform. The drawing needed is simple (camera feed, dots), the ARCore API is stable, and builds can only be checked in CI, so fewer moving parts is safer. ARCore 1.44.0, marked **optional** so the app installs and mode 1 works without it.
+- **Camera permission** is now declared. A side effect: the mode 1 camera intent also needs it, so both ask for it first (`withCamera` in `MainActivity.kt`).
+- **Crosshair + Pin button** instead of tap-to-place: steadier one-handed, and no accidental pins from touching the screen.
+- **Points:** ARCore feature points (confidence ≥ 0.3) plus raw depth every 15th frame (confidence ≥ 200/255, 0.2–5 m, every 2nd pixel), de-duplicated to one point per 4 cm cube, capped at 400k. Enough for a rough plan; not a mesh.
+- **No anchors:** pins and photos store plain world coordinates. Simpler; ARCore's small later corrections aren't applied. Revisit if pins visibly drift.
+- **Shutter photo** uses the largest CPU image ARCore offers (about 1080p on the Pixel 6 Pro), rotated upright using the sensor orientation. The display-oriented camera pose and the sensor-image intrinsics are saved with it, for later "pin on a photo" work.
+- **The AR session survives the photo editor:** it lives in `LiveScan` above the screens; the camera view is rebuilt on return and tracking resumes (ARCore relocalizes).
+- **Viewer is plain Compose drawing**, no OpenGL: the plan is a pre-built picture (one cell per 3 cm or more, floor and ceiling bands left out so walls show); the 3D view projects up to 60k sampled points in software.
+- **Pins added later in 3D snap to the nearest point** under the finger.
+- **Jobs deferred:** scans are a flat list with automatic names, renamed later. Grouping into jobs can come once real use shows how scans are grouped.

@@ -5,7 +5,7 @@ _Last updated: 2026-12-10_
 ## Where we are
 
 - **Phase 1 (mode 1) is installed and in use on the user's Pixel**: "working mostly well". The user's first feedback has been addressed: box "24 by 12" (voice and typed), keep the mark visible above the keyboard, and the new app icon.
-- **Phase 2 (AR mapping) is next**: the user asked to start it.
+- **Phase 2 (AR mapping), first version written**: live scan with crosshair pins, shutter photos opened in the editor, point cloud, and a viewer with plan and 3D views. See FEATURES.md for what is in and what is deferred. **Untested on the phone.**
 - Work is on branch `claude/practical-wright-kh3c6r`; the workflow builds every branch.
 
 ## Next steps
@@ -15,13 +15,12 @@ _Last updated: 2026-12-10_
    - voice entry offline (airplane mode) and how Google formats spoken fractions;
    - drawing precision with a finger, label sizes on real photos, colours in sunlight;
    - save/share output; reopening and editing.
-3. Phase 2 (AR mapping). See FEATURES.md and the mode 2 section of DECISIONS.md. Notes for whoever starts it:
-   - Add ARCore (`com.google.ar:core`) and `<meta-data android:name="com.google.ar.core" android:value="required" />`.
-   - ARCore needs the **CAMERA permission**. Once the app declares it, the mode 1 camera intent (`TakePicture`) **also requires it to be granted**, or it throws a `SecurityException`. Request it before either camera use.
-   - Rendering: ARCore needs an OpenGL/Vulkan surface; consider the ARCore samples' GLSurfaceView approach or SceneView. Keep it inside a Compose `AndroidView`.
-   - The shutter: `frame.acquireCameraImage()` (YUV, about 1080p if the CPU image config is chosen) together with `frame.camera.pose` and intrinsics; save it as a `PhotoDoc` and keep the pose in the scan's JSON.
-   - Depth: `Config.DepthMode.AUTOMATIC` (supported on Pixel 6 Pro); hit-test against depth for non-plane surfaces.
-   - Session recording/playback (`RecordingConfig`) can support "pin later on saved frames".
+3. User tests mode 2 on the phone. Things to check:
+   - ARCore starts (permission, "Google Play Services for AR" present); tracking status and point count rise while walking.
+   - Pin lands where the crosshair points; labels track the pins; voice entry on pins.
+   - Shutter photo is upright and sharp enough; editor opens; Back returns to a tracking scan.
+   - Plan view shows walls recognisably; 3D view orientation; photo markers face the right way (the pose maths in `facing()` and the depth back-projection in `ArRenderer.collectDepth()` are unverified).
+   - Performance with many points (cap 400k; drawing in 3D samples 60k).
 4. Phase 3: markers (ARCore Augmented Images), printable sheet.
 
 ## Open questions for the user

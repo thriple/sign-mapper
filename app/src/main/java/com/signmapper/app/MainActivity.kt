@@ -1,6 +1,8 @@
 package com.signmapper.app
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
@@ -30,9 +32,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.signmapper.app.ar.LiveScan
+import com.signmapper.app.ar.ScanScreen
 import com.signmapper.app.data.PhotoDoc
 import com.signmapper.app.data.PhotoStore
+import com.signmapper.app.data.ScanStore
+import com.signmapper.app.map.ScanViewerScreen
 import com.signmapper.app.ui.EditorScreen
 import com.signmapper.app.ui.HomeScreen
 import kotlinx.coroutines.CoroutineScope
@@ -64,12 +71,32 @@ class MainActivity : ComponentActivity() {
 private fun App() {
     val context = LocalContext.current
     val store = remember { PhotoStore(context.applicationContext) }
+    val scanStore = remember { ScanStore(context.applicationContext) }
     val scope = rememberCoroutineScope()
+    // Screens, top-most first: the photo editor, a live AR scan, the scan viewer, home.
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var live by remember { mutableStateOf<LiveScan?>(null) }
+    var viewScanId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCapture by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+
+    // Both the camera app and AR need the camera permission (it is declared for AR).
+    var afterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val next = afterPermission
+        afterPermission = null
+        if (granted) next?.invoke() else toast("The camera permission is needed for photos and scans")
+    }
+    fun withCamera(action: () -> Unit) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            action()
+        } else {
+            afterPermission = action
+            permission.launch(Manifest.permission.CAMERA)
+        }
+    }
 
     fun importAndOpen(load: () -> PhotoDoc) {
         busy = true
@@ -96,29 +123,60 @@ private fun App() {
     }
 
     val takePhoto: () -> Unit = {
-        val dir = File(context.cacheDir, "captures").apply { mkdirs() }
-        val f = File(dir, "cap_${System.currentTimeMillis()}.jpg")
-        pendingCapture = f.path
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", f)
-        try {
-            take.launch(uri)
-        } catch (e: ActivityNotFoundException) {
-            toast("No camera app found")
+        withCamera {
+            val dir = File(context.cacheDir, "captures").apply { mkdirs() }
+            val f = File(dir, "cap_${System.currentTimeMillis()}.jpg")
+            pendingCapture = f.path
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+            try {
+                take.launch(uri)
+            } catch (e: ActivityNotFoundException) {
+                toast("No camera app found")
+            }
         }
     }
     val pickPhoto: () -> Unit = {
         pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
+    val newScan: () -> Unit = {
+        withCamera {
+            scope.launch {
+                val scan = withContext(Dispatchers.IO) { scanStore.create() }
+                live = LiveScan(scan, scanStore)
+            }
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
             val id = openId
-            if (id == null) {
-                HomeScreen(store, onOpen = { openId = it }, onTakePhoto = takePhoto, onPickPhoto = pickPhoto)
-            } else {
-                key(id) {
+            val liveScan = live
+            val viewId = viewScanId
+            when {
+                id != null -> key(id) {
                     EditorScreen(store, id, onBack = { openId = null }, onNewPhoto = takePhoto)
                 }
+                liveScan != null -> ScanScreen(
+                    live = liveScan,
+                    photoStore = store,
+                    onPhotoTaken = { openId = it },
+                    onFinish = {
+                        liveScan.finish()
+                        live = null
+                        viewScanId = liveScan.scan.id
+                    },
+                )
+                viewId != null -> key(viewId) {
+                    ScanViewerScreen(scanStore, viewId, onBack = { viewScanId = null }, onOpenPhoto = { openId = it })
+                }
+                else -> HomeScreen(
+                    store, scanStore,
+                    onOpen = { openId = it },
+                    onTakePhoto = takePhoto,
+                    onPickPhoto = pickPhoto,
+                    onNewScan = newScan,
+                    onOpenScan = { viewScanId = it },
+                )
             }
             if (busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
         }

@@ -27,7 +27,16 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Test and build
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace 2>&1 | tee build.log
+
+      # Put compile errors in an annotation on the check run, readable through the API.
+      - name: Report build errors
+        if: failure()
+        run: |
+          msg=$(grep -E '^e: |^w: .*error|FAILED|What went wrong|^> ' build.log | head -40 | sed -e 's/%/%25/g' | sed -e ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=Build failed::${msg:-see log}"
 
       - name: Name the APK
         run: cp app/build/outputs/apk/debug/app-debug.apk "signmapper-${{ github.run_number }}.apk"

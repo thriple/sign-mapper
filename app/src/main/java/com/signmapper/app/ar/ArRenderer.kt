@@ -1,0 +1,498 @@
+package com.signmapper.app.ar
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.media.Image
+import android.opengl.GLES11Ext
+import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.ui.geometry.Offset
+import androidx.core.content.ContextCompat
+import com.google.ar.core.Camera
+import com.google.ar.core.Coordinates2d
+import com.google.ar.core.DepthPoint
+import com.google.ar.core.Frame
+import com.google.ar.core.Plane
+import com.google.ar.core.Point
+import com.google.ar.core.Session
+import com.google.ar.core.TrackingFailureReason
+import com.google.ar.core.TrackingState
+import com.google.ar.core.exceptions.NotYetAvailableException
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+
+/** A frame grabbed by the shutter: NV21 bytes plus where the camera was. */
+class CapturedFrame(
+    val nv21: ByteArray,
+    val width: Int,
+    val height: Int,
+    val pose: FloatArray,       // display-oriented camera pose: tx, ty, tz, qx, qy, qz, qw
+    val intrinsics: FloatArray, // fx, fy, cx, cy, width, height of the sensor image
+    val rotation: Int,          // degrees to turn the image upright
+)
+
+/**
+ * Draws the camera feed, the collected points and the pins, and does the work that must
+ * happen on the render thread: collecting points, the crosshair hit-test and grabbing frames.
+ */
+class ArRenderer(
+    private val context: Context,
+    private val live: LiveScan,
+    private val onPinPlaced: (x: Float, y: Float, z: Float) -> Unit,
+    private val onCaptured: (CapturedFrame) -> Unit,
+    private val onMessage: (String) -> Unit,
+) : GLSurfaceView.Renderer {
+
+    private val main = Handler(Looper.getMainLooper())
+
+    private var cameraTex = 0
+    private var textureSession: Session? = null
+    private var bgProgram = 0
+    private var ptProgram = 0
+    private var cloudVbo = 0
+    private var cloudUploaded = -1
+    private var cloudCount = 0
+    private var viewW = 1
+    private var viewH = 1
+    private var geometryDirty = true
+    private var uvReady = false
+    private var frameNo = 0L
+    private var lastStatus = ""
+
+    private val ndc: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
+    private val uv: FloatBuffer = floatBuffer(FloatArray(8))
+    private val pinBuf: FloatBuffer = floatBuffer(FloatArray(3))
+    private val proj = FloatArray(16)
+    private val view = FloatArray(16)
+    private val vp = FloatArray(16)
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        val t = IntArray(1)
+        GLES20.glGenTextures(1, t, 0)
+        cameraTex = t[0]
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTex)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        bgProgram = program(BG_VS, BG_FS)
+        ptProgram = program(PT_VS, PT_FS)
+        val b = IntArray(1)
+        GLES20.glGenBuffers(1, b, 0)
+        cloudVbo = b[0]
+        cloudUploaded = -1
+        textureSession = null
+        uvReady = false
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        GLES20.glViewport(0, 0, width, height)
+        viewW = width
+        viewH = height
+        geometryDirty = true
+    }
+
+    private fun displayRotation(): Int = ContextCompat.getDisplayOrDefault(context).rotation
+
+    override fun onDrawFrame(gl: GL10?) {
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        val session = live.session ?: return
+        if (textureSession !== session) {
+            session.setCameraTextureName(cameraTex)
+            textureSession = session
+            geometryDirty = true
+        }
+        if (geometryDirty) {
+            session.setDisplayGeometry(displayRotation(), viewW, viewH)
+            geometryDirty = false
+        }
+        val frame = try {
+            session.update()
+        } catch (e: Exception) {
+            return // paused, or the camera is busy for a moment
+        }
+        if (frame.hasDisplayGeometryChanged() || !uvReady) {
+            ndc.position(0); uv.position(0)
+            frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, ndc, Coordinates2d.TEXTURE_NORMALIZED, uv)
+            uvReady = true
+        }
+        if (frame.timestamp == 0L) return
+        drawBackground()
+
+        val camera = frame.camera
+        reportTracking(camera)
+        if (camera.trackingState != TrackingState.TRACKING) return
+        frameNo++
+
+        collectFeaturePoints(frame)
+        if (frameNo % 15 == 0L) collectDepth(frame, camera)
+        if (live.wantPin) {
+            live.wantPin = false
+            dropPin(frame)
+        }
+        if (live.wantPhoto) {
+            live.wantPhoto = false
+            capture(frame, camera)
+        }
+
+        camera.getProjectionMatrix(proj, 0, 0.05f, 100f)
+        camera.getViewMatrix(view, 0)
+        android.opengl.Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+        drawCloud()
+        drawPins()
+        if (frameNo % 3 == 0L) publishPinScreens()
+    }
+
+    // ----- drawing -----
+
+    private fun drawBackground() {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthMask(false)
+        GLES20.glUseProgram(bgProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTex)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(bgProgram, "u_Tex"), 0)
+        val aPos = GLES20.glGetAttribLocation(bgProgram, "a_Position")
+        val aUv = GLES20.glGetAttribLocation(bgProgram, "a_TexCoord")
+        ndc.position(0); uv.position(0)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, ndc)
+        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 0, uv)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glEnableVertexAttribArray(aUv)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(aPos)
+        GLES20.glDisableVertexAttribArray(aUv)
+        GLES20.glDepthMask(true)
+    }
+
+    private fun drawCloud() {
+        val acc = live.points
+        if (acc.version != cloudUploaded && frameNo % 10 == 0L) {
+            val snap = acc.snapshot()
+            cloudCount = snap.size / 3
+            cloudUploaded = acc.version
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, cloudVbo)
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, snap.size * 4, floatBuffer(snap), GLES20.GL_DYNAMIC_DRAW)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+            val n = cloudCount
+            main.post { live.pointCount = n }
+        }
+        if (cloudCount == 0) return
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glUseProgram(ptProgram)
+        setPointUniforms(0x9900E5FF.toInt(), 6f)
+        val aPos = GLES20.glGetAttribLocation(ptProgram, "a_Position")
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, cloudVbo)
+        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 0, 0)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, cloudCount)
+        GLES20.glDisableVertexAttribArray(aPos)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    private fun drawPins() {
+        val pins = live.pinsForGl
+        val photos = live.photosForGl
+        if (pins.isEmpty() && photos.isEmpty()) return
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glUseProgram(ptProgram)
+        val aPos = GLES20.glGetAttribLocation(ptProgram, "a_Position")
+        GLES20.glEnableVertexAttribArray(aPos)
+        fun dot(x: Float, y: Float, z: Float, color: Int, size: Float) {
+            pinBuf.position(0)
+            pinBuf.put(x); pinBuf.put(y); pinBuf.put(z)
+            pinBuf.position(0)
+            GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 0, pinBuf)
+            setPointUniforms(color, size)
+            GLES20.glDrawArrays(GLES20.GL_POINTS, 0, 1)
+        }
+        val density = context.resources.displayMetrics.density
+        for (p in photos) {
+            dot(p.pose[0], p.pose[1], p.pose[2], Color.BLACK, 22f * density)
+            dot(p.pose[0], p.pose[1], p.pose[2], Color.WHITE, 16f * density)
+        }
+        for (p in pins) {
+            dot(p.x, p.y, p.z, Color.WHITE, 26f * density)
+            dot(p.x, p.y, p.z, p.color, 19f * density)
+        }
+        GLES20.glDisableVertexAttribArray(aPos)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    private fun setPointUniforms(color: Int, size: Float) {
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(ptProgram, "u_MVP"), 1, false, vp, 0)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(ptProgram, "u_Size"), size)
+        GLES20.glUniform4f(
+            GLES20.glGetUniformLocation(ptProgram, "u_Color"),
+            Color.red(color) / 255f, Color.green(color) / 255f, Color.blue(color) / 255f, Color.alpha(color) / 255f,
+        )
+    }
+
+    /** Where each pin is on screen, for the text labels drawn over the AR view. */
+    private fun publishPinScreens() {
+        val out = HashMap<String, Offset>()
+        val v = FloatArray(4)
+        val r = FloatArray(4)
+        for (p in live.pinsForGl) {
+            v[0] = p.x; v[1] = p.y; v[2] = p.z; v[3] = 1f
+            android.opengl.Matrix.multiplyMV(r, 0, vp, 0, v, 0)
+            if (r[3] <= 0f) continue
+            val sx = (r[0] / r[3] + 1f) / 2f * viewW
+            val sy = (1f - r[1] / r[3]) / 2f * viewH
+            out[p.id] = Offset(sx, sy)
+        }
+        main.post { live.pinScreen = out }
+    }
+
+    // ----- tracking, points, pins, photos -----
+
+    private fun reportTracking(camera: Camera) {
+        val tracking = camera.trackingState == TrackingState.TRACKING
+        val msg = when {
+            tracking -> "Tracking"
+            camera.trackingState == TrackingState.STOPPED -> "Tracking stopped"
+            else -> when (camera.trackingFailureReason) {
+                TrackingFailureReason.INSUFFICIENT_LIGHT -> "Too dark"
+                TrackingFailureReason.EXCESSIVE_MOTION -> "Moving too fast"
+                TrackingFailureReason.INSUFFICIENT_FEATURES -> "Aim at a spot with more detail"
+                TrackingFailureReason.CAMERA_UNAVAILABLE -> "Camera busy"
+                else -> "Move the phone slowly to start"
+            }
+        }
+        if (msg != lastStatus) {
+            lastStatus = msg
+            main.post {
+                live.status = msg
+                live.tracking = tracking
+            }
+        }
+    }
+
+    private fun collectFeaturePoints(frame: Frame) {
+        val cloud = frame.acquirePointCloud()
+        try {
+            val b = cloud.points
+            while (b.remaining() >= 4) {
+                val x = b.get(); val y = b.get(); val z = b.get(); val c = b.get()
+                if (c >= 0.3f) live.points.add(x, y, z)
+            }
+        } finally {
+            cloud.close()
+        }
+    }
+
+    /** Back-projects confident raw depth samples into world points (denser walls than feature points). */
+    private fun collectDepth(frame: Frame, camera: Camera) {
+        val depth: Image
+        val conf: Image
+        try {
+            depth = frame.acquireRawDepthImage16Bits()
+        } catch (e: Exception) {
+            return // depth off or not ready yet
+        }
+        try {
+            conf = frame.acquireRawDepthConfidenceImage()
+        } catch (e: Exception) {
+            depth.close()
+            return
+        }
+        try {
+            val intr = camera.textureIntrinsics
+            val f = intr.focalLength
+            val c = intr.principalPoint
+            val dims = intr.imageDimensions
+            val dw = depth.width
+            val dh = depth.height
+            val fx = f[0] * dw / dims[0]
+            val fy = f[1] * dh / dims[1]
+            val cx = c[0] * dw / dims[0]
+            val cy = c[1] * dh / dims[1]
+            val dPlane = depth.planes[0]
+            val dBuf = dPlane.buffer.order(ByteOrder.LITTLE_ENDIAN)
+            val cPlane = conf.planes[0]
+            val cBuf = cPlane.buffer
+            val pose = camera.pose
+            val local = FloatArray(3)
+            val world = FloatArray(3)
+            var v = 0
+            while (v < dh) {
+                var u = 0
+                while (u < dw) {
+                    val mm = dBuf.getShort(v * dPlane.rowStride + u * dPlane.pixelStride).toInt() and 0xFFFF
+                    val cf = cBuf.get(v * cPlane.rowStride + u * cPlane.pixelStride).toInt() and 0xFF
+                    if (mm in 200..5000 && cf >= 200) {
+                        val d = mm / 1000f
+                        // Image pixel to camera space (OpenGL camera: +Y up, looking along -Z).
+                        local[0] = d * (u - cx) / fx
+                        local[1] = d * (cy - v) / fy
+                        local[2] = -d
+                        pose.transformPoint(local, 0, world, 0)
+                        live.points.add(world[0], world[1], world[2])
+                    }
+                    u += 2
+                }
+                v += 2
+            }
+        } finally {
+            depth.close()
+            conf.close()
+        }
+    }
+
+    private fun dropPin(frame: Frame) {
+        val hits = frame.hitTest(viewW / 2f, viewH / 2f)
+        val hit = hits.firstOrNull { h ->
+            val t = h.trackable
+            (t is Plane && t.isPoseInPolygon(h.hitPose)) || t is DepthPoint
+        } ?: hits.firstOrNull { it.trackable is Point }
+        if (hit == null) {
+            main.post { onMessage("No surface under the crosshair. Move a little, or aim at a spot with more detail.") }
+            return
+        }
+        val p = hit.hitPose
+        val x = p.tx(); val y = p.ty(); val z = p.tz()
+        main.post { onPinPlaced(x, y, z) }
+    }
+
+    private fun capture(frame: Frame, camera: Camera) {
+        val image = try {
+            frame.acquireCameraImage()
+        } catch (e: NotYetAvailableException) {
+            main.post { onMessage("The camera image isn't ready. Try again.") }
+            return
+        }
+        val nv21: ByteArray
+        val w: Int
+        val h: Int
+        try {
+            w = image.width
+            h = image.height
+            nv21 = yuvToNv21(image)
+        } finally {
+            image.close()
+        }
+        val pose = camera.displayOrientedPose
+        val q = pose.rotationQuaternion
+        val intr = camera.imageIntrinsics
+        val f = intr.focalLength
+        val c = intr.principalPoint
+        val dims = intr.imageDimensions
+        val rotation = (live.sensorOrientation - displayRotation() * 90 + 360) % 360
+        val shot = CapturedFrame(
+            nv21, w, h,
+            floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]),
+            floatArrayOf(f[0], f[1], c[0], c[1], dims[0].toFloat(), dims[1].toFloat()),
+            rotation,
+        )
+        main.post { onCaptured(shot) }
+    }
+
+    companion object {
+        private const val BG_VS = """
+            attribute vec4 a_Position;
+            attribute vec2 a_TexCoord;
+            varying vec2 v_TexCoord;
+            void main() { gl_Position = a_Position; v_TexCoord = a_TexCoord; }
+        """
+        private const val BG_FS = """
+            #extension GL_OES_EGL_image_external : require
+            precision mediump float;
+            varying vec2 v_TexCoord;
+            uniform samplerExternalOES u_Tex;
+            void main() { gl_FragColor = texture2D(u_Tex, v_TexCoord); }
+        """
+        private const val PT_VS = """
+            uniform mat4 u_MVP;
+            uniform float u_Size;
+            attribute vec4 a_Position;
+            void main() { gl_Position = u_MVP * vec4(a_Position.xyz, 1.0); gl_PointSize = u_Size; }
+        """
+        private const val PT_FS = """
+            precision mediump float;
+            uniform vec4 u_Color;
+            void main() {
+                vec2 c = gl_PointCoord - vec2(0.5);
+                if (dot(c, c) > 0.25) discard;
+                gl_FragColor = u_Color;
+            }
+        """
+
+        private fun shader(type: Int, src: String): Int {
+            val s = GLES20.glCreateShader(type)
+            GLES20.glShaderSource(s, src.trimIndent())
+            GLES20.glCompileShader(s)
+            val ok = IntArray(1)
+            GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0)
+            if (ok[0] == 0) error("Shader error: " + GLES20.glGetShaderInfoLog(s))
+            return s
+        }
+
+        private fun program(vs: String, fs: String): Int {
+            val p = GLES20.glCreateProgram()
+            GLES20.glAttachShader(p, shader(GLES20.GL_VERTEX_SHADER, vs))
+            GLES20.glAttachShader(p, shader(GLES20.GL_FRAGMENT_SHADER, fs))
+            GLES20.glLinkProgram(p)
+            return p
+        }
+
+        private fun floatBuffer(a: FloatArray): FloatBuffer =
+            ByteBuffer.allocateDirect(a.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+                put(a); position(0)
+            }
+
+        /** YUV_420_888 to NV21 (Y plane, then interleaved V/U), handling row and pixel strides. */
+        fun yuvToNv21(image: Image): ByteArray {
+            val w = image.width
+            val h = image.height
+            val out = ByteArray(w * h * 3 / 2)
+            val yP = image.planes[0]
+            val uP = image.planes[1]
+            val vP = image.planes[2]
+            val yb = yP.buffer
+            var pos = 0
+            for (row in 0 until h) {
+                val base = row * yP.rowStride
+                for (col in 0 until w) out[pos++] = yb.get(base + col * yP.pixelStride)
+            }
+            val ub = uP.buffer
+            val vb = vP.buffer
+            for (row in 0 until h / 2) {
+                for (col in 0 until w / 2) {
+                    out[pos++] = vb.get(row * vP.rowStride + col * vP.pixelStride)
+                    out[pos++] = ub.get(row * uP.rowStride + col * uP.pixelStride)
+                }
+            }
+            return out
+        }
+
+        /** Turns a captured frame into an upright bitmap. Call off the main thread. */
+        fun toBitmap(shot: CapturedFrame): Bitmap {
+            val jpeg = ByteArrayOutputStream()
+            YuvImage(shot.nv21, ImageFormat.NV21, shot.width, shot.height, null)
+                .compressToJpeg(Rect(0, 0, shot.width, shot.height), 95, jpeg)
+            val bytes = jpeg.toByteArray()
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (shot.rotation == 0) return bmp
+            val m = Matrix().apply { postRotate(shot.rotation.toFloat()) }
+            val upright = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            if (upright !== bmp) bmp.recycle()
+            return upright
+        }
+    }
+}
