@@ -63,6 +63,10 @@ object Trim {
         }
     }
 
+    /** The [Region] of all [points] (e.g. points already trimmed). */
+    fun region(points: FloatArray, cell: Float = 0.25f, margin: Int = 1): Region =
+        region(points, BooleanArray(points.size / 3) { true }, cell, margin)
+
     /** The [Region] of the points [keep] marks (as returned by [keep]). */
     fun region(points: FloatArray, keep: BooleanArray, cell: Float = 0.25f, margin: Int = 1): Region {
         val cells = HashSet<Long>()

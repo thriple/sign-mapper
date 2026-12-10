@@ -2,7 +2,10 @@ package com.signmapper.app.splat
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import com.signmapper.app.geo.YawTransform
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.sin
 import kotlin.math.ln
 import kotlin.math.sqrt
 
@@ -33,7 +36,55 @@ class SplatCloud(val count: Int, val centers: FloatArray, val texels: FloatArray
         return SplatCloud(n, c, t)
     }
 
+    /**
+     * This cloud turned and moved by a linked scan's [t] (a turn about the vertical axis, then a
+     * shift): centres, covariances (R Σ Rᵀ) and the degree-1 colour coefficients all turn with it.
+     */
+    fun moved(t: YawTransform): SplatCloud {
+        val c = cos(t.angle); val s = sin(t.angle)
+        val out = FloatArray(3)
+        val cen = FloatArray(count * 3)
+        val tex = texels.copyOf()
+        for (i in 0 until count) {
+            t.apply(centers[i * 3], centers[i * 3 + 1], centers[i * 3 + 2], out)
+            out.copyInto(cen, i * 3)
+            val o = i * FLOATS
+            out.copyInto(tex, o)
+            // R = [[c,0,s],[0,1,0],[-s,0,c]]; Σ' = R Σ Rᵀ.
+            val xx = texels[o + 4]; val xy = texels[o + 5]; val xz = texels[o + 6]
+            val yy = texels[o + 7]; val yz = texels[o + 8]; val zz = texels[o + 9]
+            tex[o + 4] = c * c * xx + 2 * c * s * xz + s * s * zz
+            tex[o + 5] = c * xy + s * yz
+            tex[o + 6] = -c * s * xx + (c * c - s * s) * xz + c * s * zz
+            tex[o + 7] = yy
+            tex[o + 8] = -s * xy + c * yz
+            tex[o + 9] = s * s * xx - 2 * c * s * xz + c * c * zz
+            // Colour = base + C1 (-y k1 + z k2 - x k3) over the view direction: k2, k3 turn like (z, x).
+            for (ch in 0 until 3) {
+                val k2 = texels[o + 20 + ch]; val k3 = texels[o + 24 + ch]
+                tex[o + 20 + ch] = c * k2 + s * k3
+                tex[o + 24 + ch] = c * k3 - s * k2
+            }
+        }
+        return SplatCloud(count, cen, tex)
+    }
+
     companion object {
+        /** Several clouds as one (e.g. a scan and its linked neighbours). */
+        fun join(parts: List<SplatCloud>): SplatCloud {
+            if (parts.size == 1) return parts[0]
+            val n = parts.sumOf { it.count }
+            val cen = FloatArray(n * 3)
+            val tex = FloatArray(n * FLOATS)
+            var k = 0
+            for (p in parts) {
+                p.centers.copyInto(cen, k * 3)
+                p.texels.copyInto(tex, k * FLOATS)
+                k += p.count
+            }
+            return SplatCloud(n, cen, tex)
+        }
+
         const val TEXELS = 7
         const val FLOATS = TEXELS * 4
         private const val SH_C0 = 0.28209479f

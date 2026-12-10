@@ -345,6 +345,7 @@ fun ScanViewerScreen(
     var splatCloud by remember { mutableStateOf<SplatCloud?>(null) } // as trained
     var splatShown by remember { mutableStateOf<SplatCloud?>(null) }  // cropped like the points when Trimmed is on
     var splatError by remember { mutableStateOf<String?>(null) }
+    var splatLoaded by remember { mutableStateOf<List<Pair<String, YawTransform?>>?>(null) }
     val splatsDone = SplatJobs.statuses[scanId]?.state == SplatState.DONE
     val splatsReady = remember(splatsDone) { splatsDone && scanStore.splatsFile(scanId).exists() }
     val splatMode = showSplats && splatsReady
@@ -455,22 +456,31 @@ fun ScanViewerScreen(
         planOffset = Offset(viewSize.width / 2f - (x0 + x1) / 2f * planScale, viewSize.height / 2f - (z0 + z1) / 2f * planScale)
     }
 
-    LaunchedEffect(splatMode, splatsReady) {
-        if (!splatsReady) splatCloud = null // redone or deleted: load again when shown
-        if (!splatMode || splatCloud != null) return@LaunchedEffect
+    // This scan's splats, plus linked scans' (moved into place) when Linked is on and they have some.
+    val splatSources = splatSources(scanStore, scanId, if (showLinked) linked else emptyList())
+    LaunchedEffect(splatMode, splatsReady, splatSources) {
+        if (!splatsReady) { splatCloud = null; splatLoaded = null } // redone or deleted: load again when shown
+        if (!splatMode || splatLoaded == splatSources) return@LaunchedEffect
         splatError = null
-        withContext(Dispatchers.IO) { runCatching { SplatCloud.parse(scanStore.splatsFile(scanId).readBytes()) } }
-            .onSuccess { splatCloud = it }
+        withContext(Dispatchers.IO) {
+            runCatching {
+                SplatCloud.join(splatSources.map { (id, t) ->
+                    val c = SplatCloud.parse(scanStore.splatsFile(id).readBytes())
+                    if (t == null) c else c.moved(t)
+                })
+            }
+        }
+            .onSuccess { splatCloud = it; splatLoaded = splatSources }
             .onFailure { splatError = "Couldn't open the splats: ${it.message}" }
     }
 
-    // Trimmed also crops the splats: only those whose 25 cm cube holds kept points stay. That drops the
-    // haze trained outside the room and floaters in empty space (9% of scan 8's splats).
-    LaunchedEffect(splatCloud, trim, ownPoints) {
+    // Trimmed also crops the splats: only those whose 25 cm cube holds shown (trimmed) points stay.
+    // That drops the haze trained outside the room and floaters in empty space (9% of scan 8's splats).
+    LaunchedEffect(splatCloud, trim, prep) {
         val raw = splatCloud
-        val own = ownPoints
-        splatShown = if (raw == null || !trim || own == null) raw
-        else withContext(Dispatchers.Default) { raw.filter(Trim.region(own, Trim.keep(own), margin = 0)::contains) }
+        val shown = prep?.points
+        splatShown = if (raw == null || !trim || shown == null) raw
+        else withContext(Dispatchers.Default) { raw.filter(Trim.region(shown, margin = 0)::contains) }
     }
 
     BackHandler { if (selectedId != null) selectedId = null else onBack() }
@@ -522,13 +532,13 @@ fun ScanViewerScreen(
                         val markers = markerList
                         val angle = planAngle
                         // Trained splats go in too, cropped like the view when Trimmed is on.
-                        val withSplats = splatsReady
-                        val own = ownPoints?.takeIf { trim }
+                        val sources = if (splatsReady) splatSources else emptyList()
+                        val cropTo = pr.points.takeIf { trim }
                         export(save, "text/html", "Share 3D view") {
-                            val packed = if (!withSplats) null else runCatching {
+                            val packed = if (sources.isEmpty()) null else runCatching {
                                 SplatPack.pack(
-                                    scanStore.splatsFile(cur.id).readBytes(),
-                                    own?.let { Trim.region(it, Trim.keep(it), margin = 0)::contains },
+                                    sources.map { (id, t) -> scanStore.splatsFile(id).readBytes() to t },
+                                    cropTo?.let { Trim.region(it, margin = 0)::contains },
                                 )
                             }.getOrNull()
                             writeHtmlViewer(context, photoStore, cur.name, pr, pins, markers, photos, angle, packed)
@@ -985,5 +995,18 @@ private suspend fun PointerInputScope.detectTransformWithCount(
                 event.changes.forEach { if (it.positionChanged()) it.consume() }
             }
         } while (event.changes.any { it.pressed })
+    }
+}
+
+/**
+ * Scans whose splats the 3D view shows: [scanId] (no move), then each linked scan that has finished
+ * splats, with its move into place. Same list (equal) while nothing changes, so it can key loading.
+ */
+@Composable
+private fun splatSources(scanStore: ScanStore, scanId: String, linked: List<Linked>): List<Pair<String, YawTransform?>> {
+    val done = linked.filter { SplatJobs.statuses[it.scan.id]?.state == SplatState.DONE }
+    return remember(scanId, done.map { it.scan.id to it.t }) {
+        listOf<Pair<String, YawTransform?>>(scanId to null) +
+            done.filter { scanStore.splatsFile(it.scan.id).exists() }.map { it.scan.id to it.t }
     }
 }

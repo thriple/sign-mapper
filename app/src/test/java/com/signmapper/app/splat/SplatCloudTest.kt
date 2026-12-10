@@ -2,6 +2,7 @@ package com.signmapper.app.splat
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import com.signmapper.app.geo.YawTransform
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -94,5 +95,38 @@ class SplatCloudTest {
         // Colour r = 0.5 + C0, opacity 0.5.
         assertEquals((0.5f + 0.28209479f) * 255f, u8(13).toFloat(), 1f)
         assertEquals(128, u8(16))
+    }
+
+    @Test fun movingTurnsShapeAndViewColour() {
+        val a = 0.7f
+        val q = floatArrayOf(0.8f, 0.2f, -0.4f, 0.3f)
+        val c = SplatCloud.parse(ply(listOf(row(1f, 0f, q)))).moved(YawTransform(a, 1f, 2f, 3f))
+        // Centre: turned, then shifted.
+        val out = FloatArray(3)
+        YawTransform(a, 1f, 2f, 3f).apply(1f, 2f, 3f, out)
+        assertArrayEquals(out, c.centers, 1e-5f)
+        // Covariance: same as a splat whose rotation is the yaw quaternion times q.
+        val hw = kotlin.math.cos(a / 2); val hy = kotlin.math.sin(a / 2)
+        val expected = FloatArray(8)
+        SplatCloud.covariance(1f, 2f, 3f, hw * q[0] - hy * q[2], hw * q[1] + hy * q[3], hw * q[2] + hy * q[0], hw * q[3] - hy * q[1], expected, 0)
+        assertArrayEquals(expected.copyOfRange(0, 6), c.texels.copyOfRange(4, 10), 1e-4f)
+        // View colour: looking along R d after the move gives what looking along d gave before.
+        val before = SplatCloud.parse(ply(listOf(row(1f, 0f, q))))
+        fun shade(t: FloatArray, dx: Float, dy: Float, dz: Float) =
+            FloatArray(3) { ch -> -dy * t[16 + ch] + dz * t[20 + ch] - dx * t[24 + ch] }
+        val d = floatArrayOf(0.48f, 0.6f, 0.64f)
+        val cs = kotlin.math.cos(a); val sn = kotlin.math.sin(a)
+        assertArrayEquals(shade(before.texels, d[0], d[1], d[2]), shade(c.texels, cs * d[0] + sn * d[2], d[1], -sn * d[0] + cs * d[2]), 1e-4f)
+    }
+
+    @Test fun joinAndPackLinkedScans() {
+        val bytes = ply(listOf(row(1f, 0f)))
+        val j = SplatCloud.join(listOf(SplatCloud.parse(bytes), SplatCloud.parse(bytes).moved(YawTransform(0f, 10f, 0f, 0f))))
+        assertEquals(2, j.count)
+        assertEquals(11f, j.centers[3], 1e-6f)
+        val p = SplatPack.pack(listOf(bytes to null, bytes to YawTransform(0f, 10f, 0f, 0f)), null)
+        assertEquals(2, p.count)
+        assertEquals(1f, p.min[0], 1e-6f)
+        assertEquals(10f, p.span[0], 1e-6f)
     }
 }
