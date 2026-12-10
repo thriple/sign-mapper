@@ -35,7 +35,7 @@ _Last updated: 2026-12-10_
 
 9. User tested build 12: fewer streaks, colours line up, straightened trimmed plan, photo badges, markers recognised: all good. Linked rooms not yet seen. Build 14: Back from the viewer returns to the Scans tab (home tab state lives in `App()`), and the viewer keeps Plan/3D, Linked, Trim and colour choices after opening a photo (`rememberSaveableStateHolder`). Next big step under discussion: keyframe recording, then a TSDF mesh (and later on-device splats).
 
-10. **Phase 4, Gaussian splats, approved**: see `SPLAT_PLAN.md` (plan, research, status). Step 1 (keyframes) is the current work.
+10. **Phase 4, Gaussian splats, approved**: see `SPLAT_PLAN.md` (plan, research, status). Step 1 (keyframes) built in build 15; waiting for a real scan export to verify.
 
 ## Open questions for the user
 - None blocking. Possible extras listed under "Ideas, not agreed" in FEATURES.md.

@@ -1,6 +1,8 @@
 package com.signmapper.app.data
 
 import android.content.Context
+import com.signmapper.app.export.KeyframeInfo
+import com.signmapper.app.export.Transforms
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -110,7 +112,8 @@ private fun scanFromJson(o: JSONObject): Scan {
 
 /**
  * Scans live in files/scans/<id>/ as scan.json, points.bin (float x, y, z triples) and
- * colors.bin (one ARGB int per point, 0 = no colour; missing in scans made before colours).
+ * colors.bin (one ARGB int per point, 0 = no colour; missing in scans made before colours),
+ * and keyframes/ + keyframes.json (camera frames with poses for splat training, SPLAT_PLAN.md).
  */
 class ScanStore(context: Context) {
 
@@ -218,9 +221,42 @@ class ScanStore(context: Context) {
         }.getOrNull()
     }
 
+    /** Saves one keyframe's JPEG (at [KeyframeInfo.file]) and adds it to keyframes.json. */
+    fun addKeyframe(id: String, k: KeyframeInfo, jpeg: ByteArray) {
+        val img = File(dir(id), k.file)
+        img.parentFile?.mkdirs()
+        img.writeBytes(jpeg)
+        val list = keyframes(id) + k
+        val a = JSONArray()
+        list.forEach { f ->
+            a.put(JSONObject().apply {
+                put("file", f.file); put("pose", f.pose.toJson()); put("intrinsics", f.intrinsics.toJson())
+                put("width", f.width); put("height", f.height); put("timestampNs", f.timestampNs)
+                put("sharpness", f.sharpness.toDouble())
+            })
+        }
+        val tmp = File(dir(id), "keyframes.json.tmp")
+        tmp.writeText(a.toString())
+        tmp.renameTo(File(dir(id), "keyframes.json"))
+    }
+
+    /** The scan's saved keyframes (empty for scans made before keyframes were recorded). */
+    fun keyframes(id: String): List<KeyframeInfo> = runCatching {
+        val a = JSONArray(File(dir(id), "keyframes.json").readText())
+        (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            KeyframeInfo(
+                o.getString("file"), o.getJSONArray("pose").toFloats(), o.getJSONArray("intrinsics").toFloats(),
+                o.getInt("width"), o.getInt("height"), o.getLong("timestampNs"), o.getDouble("sharpness").toFloat(),
+            )
+        }
+    }.getOrDefault(emptyList())
+
     /**
      * Writes the scan to a zip: its own files (scan.json, points.bin, colors.bin) plus points.ply,
      * a standard coloured point cloud that most 3D tools open. Grey where there is no colour.
+     * With keyframes, also keyframes/ and a Nerfstudio transforms.json, so the zip is a dataset
+     * that splat trainers (Brush, Nerfstudio) open directly.
      */
     fun exportZip(id: String, out: File) {
         val pts = loadPoints(id)
@@ -231,6 +267,20 @@ class ScanStore(context: Context) {
                 if (!f.exists()) continue
                 zip.putNextEntry(ZipEntry(name))
                 f.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+            val frames = keyframes(id).filter { File(dir(id), it.file).exists() }
+            if (frames.isNotEmpty()) {
+                for (k in frames) {
+                    zip.putNextEntry(ZipEntry(k.file))
+                    File(dir(id), k.file).inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+                zip.putNextEntry(ZipEntry("keyframes.json"))
+                File(dir(id), "keyframes.json").inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("transforms.json"))
+                zip.write(Transforms.nerfstudio(frames, "points.ply").toByteArray())
                 zip.closeEntry()
             }
             zip.putNextEntry(ZipEntry("points.ply"))

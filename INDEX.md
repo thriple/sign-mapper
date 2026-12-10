@@ -19,6 +19,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Scan groups | `…/data/ScanStore.kt` (`ScanGroup`, `groups`, `setGroup`, `updateGroup`), `…/ui/HomeScreen.kt` (`ScansTab`, `ScanRow`, `GroupDialog`) | Select scans (long-press), group with a name and colour, list sorted under group headers. |
 | 3D view for sharing | `…/export/HtmlExport.kt` (pure Kotlin), `app/src/main/assets/viewer/viewer.html` (WebGL viewer template), `writeHtmlViewer` in `…/map/ScanViewerScreen.kt` | One self-contained HTML file; test: `app/src/test/…/export/HtmlExportTest.kt`. |
 | Splat plan | `SPLAT_PLAN.md` | Phase 4 plan, research and status. |
+| Keyframes | `…/ar/KeyframeRecorder.kt` (picks frames, render thread), `LiveScan.addKeyframe` (JPEG in background), `ScanStore.addKeyframe` / `keyframes`, `…/export/Transforms.kt` (Nerfstudio `transforms.json`, tested in `TransformsTest.kt`) | Camera frames + poses for splat training. |
 | Point trimming | `…/geo/Trim.kt` | Pure Kotlin: keeps points in connected dense groups (drops strays, window/reflection clusters). Tests: `app/src/test/…/geo/TrimTest.kt`. |
 | Marker alignment | `…/geo/Align.kt` | `YawTransform` (turn about Y + shift), `Align.between()` (one shared marker), `Align.link()` (chains of scans). Pure Kotlin; tests in `app/src/test/java/com/signmapper/app/geo/AlignTest.kt`. |
 | Tests | `app/src/test/java/com/signmapper/app/measure/MeasureTest.kt`, `…/geo/AlignTest.kt` | Parser, formatter and alignment unit tests; run in CI before every build. |
@@ -44,6 +45,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | `Pictures/Memap/Originals/` | Unmarked camera originals. |
 | `files/scans/<id>/scan.json` | `{id, name, created, pins: [{id, x, y, z, color, inches?, note}], photos: [{photoId, pose[7], intrinsics[6], rotation}], markers: [{number, pose[7]}]}`; world coordinates in metres, Y up (ARCore). |
 | `files/scans/<id>/points.bin` | Point count (int) then x, y, z floats (big-endian, `DataOutputStream`). |
+| `files/scans/<id>/keyframes/kf_NNNN.jpg`, `keyframes.json` | Keyframes (sensor orientation, JPEG 90) and their pose, intrinsics, size, time, sharpness. |
 | `files/scan_groups.json` | Scan groups: id, name, colour. |
 | `files/scans/<id>/colors.bin` | Count (int) then one ARGB int per point, 0 = no colour. Missing in scans made before colours. |
 | Shared preferences `editor` | Last-used colour (`color`) and pin colour (`pinColor`). |

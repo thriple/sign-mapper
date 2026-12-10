@@ -38,7 +38,7 @@ import javax.microedition.khronos.opengles.GL10
  * Reads the camera colour at world points for one frame. The CPU image, [Camera.getPose] and
  * image intrinsics all share the sensor's orientation (camera looks along -Z, +Y up).
  */
-private class ColorSampler(private val image: Image, camera: Camera) : AutoCloseable {
+private class ColorSampler(val image: Image, camera: Camera) : AutoCloseable {
     private val toCamera = camera.pose.inverse()
     private val w = image.width
     private val h = image.height
@@ -121,6 +121,7 @@ class ArRenderer(
     private var frameNo = 0L
     private var lastStatus = ""
     private val markerReported = HashMap<Int, Long>()
+    private val keyframes = KeyframeRecorder { k -> main.post { live.addKeyframe(k) } }
 
     private val ndc: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
     private val uv: FloatBuffer = floatBuffer(FloatArray(8))
@@ -195,6 +196,7 @@ class ArRenderer(
         try {
             collectFeaturePoints(frame, sampler)
             if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler)
+            if (sampler != null && live.keyframeCount < MAX_KEYFRAMES) keyframes.consider(sampler.image, camera, frame.timestamp)
         } finally {
             sampler?.close() // before capture(), which needs the camera image too
         }
@@ -501,6 +503,9 @@ class ArRenderer(
         /** Orange, for printed markers (pins use the user's colours, photos white). */
         val MARKER_COLOR = 0xFFFF9100.toInt()
 
+        /** Keyframes per scan, for splat training (about 120-240 MB at most). */
+        const val MAX_KEYFRAMES = 400
+
         private const val BG_VS = """
             attribute vec4 a_Position;
             attribute vec2 a_TexCoord;
@@ -563,9 +568,19 @@ class ArRenderer(
             val vP = image.planes[2]
             val yb = yP.buffer
             var pos = 0
-            for (row in 0 until h) {
-                val base = row * yP.rowStride
-                for (col in 0 until w) out[pos++] = yb.get(base + col * yP.pixelStride)
+            if (yP.pixelStride == 1) {
+                // Fast path: whole rows at once.
+                val rows = yb.duplicate()
+                for (row in 0 until h) {
+                    rows.position(row * yP.rowStride)
+                    rows.get(out, pos, w)
+                    pos += w
+                }
+            } else {
+                for (row in 0 until h) {
+                    val base = row * yP.rowStride
+                    for (col in 0 until w) out[pos++] = yb.get(base + col * yP.pixelStride)
+                }
             }
             val ub = uP.buffer
             val vb = vP.buffer

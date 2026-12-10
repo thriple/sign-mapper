@@ -16,7 +16,12 @@ import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
 import com.google.ar.core.Session
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
 import com.signmapper.app.AppState
+import com.signmapper.app.export.KeyframeInfo
+import java.io.ByteArrayOutputStream
 import com.signmapper.app.data.MarkerSighting
 import com.signmapper.app.data.Pin
 import com.signmapper.app.data.PhotoPin
@@ -41,6 +46,9 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     /** Pin id to screen position (px in the AR view), updated by the render thread. */
     var pinScreen by mutableStateOf<Map<String, Offset>>(emptyMap())
     var selectedPinId by mutableStateOf<String?>(null)
+    /** Keyframes saved for splat training (also read by the render thread to stop at the cap). */
+    var keyframeCount by mutableIntStateOf(0)
+        private set
 
     // ----- render thread -----
     @Volatile var session: Session? = null
@@ -147,6 +155,21 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     }
 
     fun addPhoto(p: PhotoPin) = commitScan(scan.copy(photos = scan.photos + p))
+
+    /** Saves a keyframe (JPEG in sensor orientation + pose) for splat training, in the background. */
+    fun addKeyframe(k: CapturedKeyframe) {
+        val index = keyframeCount++
+        val id = scan.id
+        AppState.io.launch {
+            val jpeg = ByteArrayOutputStream()
+            YuvImage(k.nv21, ImageFormat.NV21, k.width, k.height, null).compressToJpeg(Rect(0, 0, k.width, k.height), 90, jpeg)
+            store.addKeyframe(
+                id,
+                KeyframeInfo(String.format(java.util.Locale.US, "keyframes/kf_%04d.jpg", index), k.pose, k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness),
+                jpeg.toByteArray(),
+            )
+        }
+    }
 
     /**
      * A printed marker was seen at [pose]. Keeps the latest pose per marker (saving only when it

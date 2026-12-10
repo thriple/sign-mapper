@@ -223,7 +223,7 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
             Column(Modifier.weight(1f)) {
                 Text(scan.name, color = Color.White, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "${live.status} · ${live.pointCount} pts · ${scan.pins.size} pins · ${scan.photos.size} photos" +
+                    "${live.status} · ${live.pointCount} pts · ${live.keyframeCount} frames · ${scan.pins.size} pins · ${scan.photos.size} photos" +
                         if (scan.markers.isEmpty()) "" else " · markers ${scan.markers.map { it.number }.sorted().joinToString(",")}",
                     color = if (live.tracking) Color(0xFFB2FF59) else Color(0xFFFFD180),
                     style = MaterialTheme.typography.bodySmall,
