@@ -4,7 +4,7 @@ _Last updated: 2026-12-10_
 
 ## Where we are
 
-- **The app is called Memap** (package ID unchanged). Latest build: **39** (`memap-39.apk`; splats since 36, training time and splat cropping since 39). The home screen shows the build number.
+- **The app is called Memap** (package ID unchanged). Latest build: **42** (`memap-42.apk`; splats since 36, training time and cropping since 39, crash protection for training since 42). The home screen shows the build number.
 - **Mode 1 (photo markup)**: in daily use on the user's Pixel 6 Pro.
 - **Mode 2 (AR mapping)**: in use and tested on build 12. Tested and working: coloured points, plan and 3D viewer, trim, photo badges, markers, groups, HTML share, zip export, Save to Downloads. Still untested: two rooms lined up with "Linked".
 - **Phase 4 (Gaussian splats)**: one plan to one release, in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21's motion-blur gate is tested on scan 8: no lag, frame counter climbs, no blurry frames.

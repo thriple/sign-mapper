@@ -145,7 +145,7 @@
     var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 3584, rows, 0, gl.RGBA, gl.FLOAT, tex);
-    return { n: n, prog: sp, vao: vao, ib: ib, tex: tx, centers: centers, order: new Uint32Array(n), keys: new Uint32Array(n), counts: new Uint32Array(65537), sorted: [0, 0, 0],
+    return { n: n, prog: sp, vao: vao, ib: ib, tex: tx, centers: centers, order: new Uint32Array(n), keys: new Uint32Array(n), counts: new Uint32Array(65537), sorted: [0, 0, 0], lastSort: 0, pending: false,
       u: { view: gl.getUniformLocation(sp, 'u_view'), focal: gl.getUniformLocation(sp, 'u_focal'), vp: gl.getUniformLocation(sp, 'u_viewport'), eye: gl.getUniformLocation(sp, 'u_eye'), data: gl.getUniformLocation(sp, 'u_data') } };
   }
   // Back to front along the view direction (16-bit counting sort), redone when the view turns.
@@ -161,7 +161,14 @@
   }
   function drawSplats(V, eye, f) {
     var fx = -V[2], fy = -V[6], fz = -V[10];
-    if (fx * S.sorted[0] + fy * S.sorted[1] + fz * S.sorted[2] < 0.9998) sortSplats(fx, fy, fz);
+    // Re-sort when the view has turned, at most every 120 ms while it keeps turning (a sort of 300k
+    // splats can take ~40 ms on a phone); the last order keeps drawing meanwhile, and a final sort
+    // follows when the turning stops.
+    if (fx * S.sorted[0] + fy * S.sorted[1] + fz * S.sorted[2] < 0.9998) {
+      var now = performance.now();
+      if (now - S.lastSort > 120) { sortSplats(fx, fy, fz); S.lastSort = now; }
+      else if (!S.pending) { S.pending = true; setTimeout(function () { S.pending = false; S.lastSort = 0; redraw(); }, 130); }
+    }
     gl.useProgram(S.prog);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, S.tex); gl.uniform1i(S.u.data, 0);
     gl.uniformMatrix4fv(S.u.view, false, V);
