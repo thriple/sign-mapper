@@ -4,7 +4,7 @@ _Last updated: 2026-12-10_
 
 ## Where we are
 
-- **The app is called Memap** (package ID unchanged). Latest build: **36** (`memap-36.apk` on the Releases page; first release with splats). The home screen shows the build number.
+- **The app is called Memap** (package ID unchanged). Latest build: **39** (`memap-39.apk`; splats since 36, training time and splat cropping since 39). The home screen shows the build number.
 - **Mode 1 (photo markup)**: in daily use on the user's Pixel 6 Pro.
 - **Mode 2 (AR mapping)**: in use and tested on build 12. Tested and working: coloured points, plan and 3D viewer, trim, photo badges, markers, groups, HTML share, zip export, Save to Downloads. Still untested: two rooms lined up with "Linked".
 - **Phase 4 (Gaussian splats)**: one plan to one release, in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21's motion-blur gate is tested on scan 8: no lag, frame counter climbs, no blurry frames.
@@ -12,7 +12,7 @@ _Last updated: 2026-12-10_
 
 ## Start here next session
 
-**Phase 4 plan: `SPLAT_PLAN.md`.** Stages 1–4 are released (training on the phone works: 2 min 29 s on build 34; the in-app Splats view, colour-matched keyframes and fixed focus are new in this release and untested on the phone). Ask the user: does the Splats chip show the room, how smooth is it, do pins/photos line up on top; get the export zip of a new scan made on this release (it includes `splats.ply`). Since build 36: a training-time choice (2½–60 min) and splat cropping (DECISIONS.md); ask whether a long run looks sharper on the phone and how far the time estimate is off. Next: stage 5 (splats in the shared HTML file, reuse `assets/splat/*.vert/.frag` in WebGL2) and linked scans' splats, then tune the recipe on the new scan.
+**Phase 4 plan: `SPLAT_PLAN.md`.** Stages 1–4 are released (training on the phone works: 2 min 29 s on build 34; the in-app Splats view, colour-matched keyframes and fixed focus are new in this release and untested on the phone). Ask the user: does the Splats chip show the room, how smooth is it, do pins/photos line up on top; get the export zip of a new scan made on this release (it includes `splats.ply`). Build 39 adds a training-time choice (2½–60 min) and splat cropping (DECISIONS.md); ask whether a long run looks sharper on the phone and how far the time estimate is off. Next: stage 5 (splats in the shared HTML file, reuse `assets/splat/*.vert/.frag` in WebGL2) and linked scans' splats, then tune the recipe on the new scan.
 
 - Pushes no longer publish releases; a manual workflow run with "release" does: `gh api -X POST repos/thriple/sign-mapper/actions/workflows/build.yml/dispatches -f ref=<branch> -F 'inputs[release]=true'`. The user prefers normal releases over test APKs from the Actions page.
 - Shader check here: `assets/splat/` shaders run in headless Chromium (WebGL2 via SwiftShader); the scratch test page loaded a `splats.ply` and a `transforms.json` and rendered from a keyframe pose.
