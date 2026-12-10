@@ -13,3 +13,4 @@ local.properties
 # Built by CI from native/
 app/src/main/jniLibs/
 native/target/
+tools/splat-harness/build/
