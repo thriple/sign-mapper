@@ -59,6 +59,6 @@ on the user's scans 4 and 5; it looks finer than squares or discs but can't add 
 - Depth images per keyframe are **not** saved yet. The coloured points already carry the depth information for seeding; add them later if depth supervision turns out to help.
 
 ## Status
-- Step 1: built (build 18+), untested on the phone (scan 6 had no keyframes, likely an older build). Next: the user scans a room and exports the raw zip; check the frames are sharp and the poses line up (project points into frames), then try Brush on it.
+- Step 1: built (build 18+). On build 19 it worked (37 MB zip) but lagged the camera view. Build 20: candidates on every 6th frame, sparse sharpness grid (every 12th pixel), raw plane copies on the render thread and NV21/JPEG conversion in the background. Next: the user scans a room and exports the raw zip; check the frames are sharp and the poses line up (project points into frames), then try Brush on it.
 - Step 2: not started. Plan: try Brush on the user's exported keyframes first (laptop or here), then bundle it on the phone; Cross3DGS as fallback.
 - Step 3: not started.

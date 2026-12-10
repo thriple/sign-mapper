@@ -102,3 +102,5 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 
 - The user compared squares, blended discs and stippling on their scans 4 and 5 (same room, quick and slow pass; nearly identical data quality, ~1 cm noise, 2.5 cm spacing). Discs are "big and chunky where recognisability is needed"; splats' flexibility is what's needed. This reverses the earlier "no true splats" note above: on-device splat training became practical in 2026 (PocketGS, Cross3DGS), and processing can be queued for later.
 - Plan and status: `SPLAT_PLAN.md`.
+- **Keyframe work kept off the render thread** (user saw lag on build 19): the render thread only scores sharpness on a sparse grid and bulk-copies image planes for a new best candidate; conversion and JPEG run in the background.
+- **Save to Downloads** alongside Share: the share menu alone left the user nowhere to find the zip with the Files app.

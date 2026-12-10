@@ -162,7 +162,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         val id = scan.id
         AppState.io.launch {
             val jpeg = ByteArrayOutputStream()
-            YuvImage(k.nv21, ImageFormat.NV21, k.width, k.height, null).compressToJpeg(Rect(0, 0, k.width, k.height), 90, jpeg)
+            YuvImage(k.toNv21(), ImageFormat.NV21, k.width, k.height, null).compressToJpeg(Rect(0, 0, k.width, k.height), 90, jpeg)
             store.addKeyframe(
                 id,
                 KeyframeInfo(String.format(java.util.Locale.US, "keyframes/kf_%04d.jpg", index), k.pose, k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness),

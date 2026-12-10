@@ -50,6 +50,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] Plan picture up to 2048 cells across (min 3 cm), drawn smoothed, **shaded by how many points stack in each cell** (walls strong, stray streaks faint or hidden).
 - [x] Depth "flying pixels" (smeared samples on near/far edges, seen as streaks) are skipped while scanning.
 - [x] **Share 3D view**: one HTML file (no app, no internet) that opens in any browser: the trimmed points (camera or height colours), pins with labels, markers, and photo badges that open the marked photo; a **Top view** button gives a true-scale straight-down view turned like the app's plan. Exports linked scans too when Linked is on.
+- [x] Each export can be **shared** (Android share menu) or **saved to Download/Memap** (visible in the Files app).
 - [x] **Export raw data** (same Share menu): a zip with `scan.json`, `points.bin`, `colors.bin` and `points.ply` (coloured point cloud for any 3D tool).
 - [x] Photos show as **camera badges**: in the live AR view (tap to open the photo) and in the viewer.
 - [x] Tap a pin to edit it; tap a photo marker to open the photo.

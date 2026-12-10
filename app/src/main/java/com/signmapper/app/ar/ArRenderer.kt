@@ -196,7 +196,10 @@ class ArRenderer(
         try {
             collectFeaturePoints(frame, sampler)
             if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler)
-            if (sampler != null && live.keyframeCount < MAX_KEYFRAMES) keyframes.consider(sampler.image, camera, frame.timestamp)
+            // Keyframe candidates on every 6th frame (5 a second) keep the render thread light.
+            if (sampler != null && frameNo % 6 == 0L && live.keyframeCount < MAX_KEYFRAMES) {
+                keyframes.consider(sampler.image, camera, frame.timestamp)
+            }
         } finally {
             sampler?.close() // before capture(), which needs the camera image too
         }

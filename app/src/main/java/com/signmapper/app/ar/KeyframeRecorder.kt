@@ -7,16 +7,39 @@ import kotlin.math.acos
 import kotlin.math.min
 import kotlin.math.sqrt
 
-/** A keyframe grabbed from the camera: NV21 bytes in sensor orientation, plus where the camera was. */
+/**
+ * A keyframe grabbed from the camera, in sensor orientation, plus where the camera was. The image is
+ * kept as raw plane copies (fast to take on the render thread); [toNv21] does the rest off it.
+ */
 class CapturedKeyframe(
-    val nv21: ByteArray,
+    private val y: ByteArray,          // width * height, tightly packed
+    private val u: ByteArray,          // raw U plane bytes
+    private val v: ByteArray,          // raw V plane bytes
+    private val uvRowStride: Int,
+    private val uvPixelStride: Int,
     val width: Int,
     val height: Int,
     val pose: FloatArray,       // camera.pose: tx, ty, tz, qx, qy, qz, qw (sensor orientation)
     val intrinsics: FloatArray, // fx, fy, cx, cy in pixels of this image
     val timestampNs: Long,
     val sharpness: Float,
-)
+) {
+    /** NV21 (Y, then interleaved V/U) for JPEG encoding. Call off the render thread. */
+    fun toNv21(): ByteArray {
+        val out = ByteArray(width * height * 3 / 2)
+        y.copyInto(out, 0, 0, width * height)
+        var pos = width * height
+        for (row in 0 until height / 2) {
+            val base = row * uvRowStride
+            for (col in 0 until width / 2) {
+                val i = base + col * uvPixelStride
+                out[pos++] = v[i]
+                out[pos++] = u[i]
+            }
+        }
+        return out
+    }
+}
 
 /**
  * Picks sharp, well-spaced keyframes for splat training (SPLAT_PLAN.md). Runs on the render thread.
@@ -73,8 +96,9 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
         }
 
         /**
-         * Mean squared Laplacian of brightness on a coarse grid (every 4th pixel, neighbours 4 px away,
-         * central 80% of the image). Higher is sharper; only comparable between frames of one scan.
+         * Mean squared Laplacian of brightness on a sparse grid (every 12th pixel, neighbours 4 px away,
+         * central 80% of the image; about 10k samples, cheap enough for the render thread).
+         * Higher is sharper; only comparable between frames of one scan.
          */
         fun sharpness(image: Image): Float {
             val p = image.planes[0]
@@ -93,9 +117,9 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
                     val lap = 4 * y(x, yy) - y(x - 4, yy) - y(x + 4, yy) - y(x, yy - 4) - y(x, yy + 4)
                     sum += lap.toDouble() * lap
                     n++
-                    x += 4
+                    x += 12
                 }
-                yy += 4
+                yy += 12
             }
             return if (n == 0) 0f else (sum / n).toFloat()
         }
@@ -107,8 +131,23 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
             val dims = intr.imageDimensions
             val sx = image.width.toFloat() / dims[0]
             val sy = image.height.toFloat() / dims[1]
+            // Bulk copies only (a few ms): Y rows without padding, U and V planes as they are.
+            val w = image.width
+            val h = image.height
+            val yP = image.planes[0]
+            val y = ByteArray(w * h)
+            val rows = yP.buffer.duplicate()
+            if (yP.pixelStride == 1) {
+                for (row in 0 until h) {
+                    rows.position(row * yP.rowStride)
+                    rows.get(y, row * w, w)
+                }
+            } else {
+                for (row in 0 until h) for (col in 0 until w) y[row * w + col] = rows.get(row * yP.rowStride + col * yP.pixelStride)
+            }
+            fun plane(i: Int) = image.planes[i].buffer.duplicate().let { b -> b.rewind(); ByteArray(b.remaining()).also { b.get(it) } }
             return CapturedKeyframe(
-                ArRenderer.yuvToNv21(image), image.width, image.height,
+                y, plane(1), plane(2), image.planes[1].rowStride, image.planes[1].pixelStride, w, h,
                 floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]),
                 floatArrayOf(intr.focalLength[0] * sx, intr.focalLength[1] * sy, intr.principalPoint[0] * sx, intr.principalPoint[1] * sy),
                 timestampNs, score,

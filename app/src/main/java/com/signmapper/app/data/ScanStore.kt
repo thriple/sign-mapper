@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.ZipEntry
@@ -258,10 +259,10 @@ class ScanStore(context: Context) {
      * With keyframes, also keyframes/ and a Nerfstudio transforms.json, so the zip is a dataset
      * that splat trainers (Brush, Nerfstudio) open directly.
      */
-    fun exportZip(id: String, out: File) {
+    fun exportZip(id: String, out: OutputStream) {
         val pts = loadPoints(id)
         val colors = loadColors(id)?.takeIf { it.size == pts.size / 3 }
-        ZipOutputStream(out.outputStream().buffered()).use { zip ->
+        ZipOutputStream(out.buffered()).use { zip ->
             for (name in listOf("scan.json", "points.bin", "colors.bin")) {
                 val f = File(dir(id), name)
                 if (!f.exists()) continue

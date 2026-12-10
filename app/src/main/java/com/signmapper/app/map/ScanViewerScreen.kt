@@ -1,6 +1,9 @@
 package com.signmapper.app.map
 
+import android.content.ContentValues
 import android.content.Context
+import android.os.Environment
+import android.provider.MediaStore
 import android.graphics.Bitmap
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -446,44 +449,41 @@ fun ScanViewerScreen(
             Box {
                 IconButton(onClick = { exportMenu = true }) { Icon(Icons.Filled.Share, "Share or export", tint = Color.White) }
                 DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Share 3D view (opens in any browser)") },
-                        onClick = {
-                            exportMenu = false
-                            val cur = s ?: return@DropdownMenuItem
-                            val pr = p ?: return@DropdownMenuItem
-                            val pins = otherPins + cur.pins
-                            val photos = photoList
-                            val markers = markerList
-                            val angle = planAngle
-                            scope.launch {
-                                Toast.makeText(context, "Preparing the 3D view…", Toast.LENGTH_SHORT).show()
-                                val result = AppState.io.async {
-                                    runCatching { writeHtmlViewer(context, photoStore, cur.name, pr, pins, markers, photos, angle) }
-                                }.await()
-                                result.onSuccess { shareFile(context, it, "text/html", "Share 3D view") }
-                                    .onFailure { Toast.makeText(context, "Couldn't export: ${it.message}", Toast.LENGTH_LONG).show() }
+                    // Each export can be shared (Android share menu) or saved to Download/Memap.
+                    fun export(save: Boolean, mime: String, title: String, make: () -> File) {
+                        exportMenu = false
+                        scope.launch {
+                            Toast.makeText(context, "Preparing…", Toast.LENGTH_SHORT).show()
+                            val result = AppState.io.async {
+                                runCatching { make().also { if (save) saveToDownloads(context, it, mime) } }
+                            }.await()
+                            result.onSuccess {
+                                if (save) Toast.makeText(context, "Saved to Download/Memap/${it.name}", Toast.LENGTH_LONG).show()
+                                else shareFile(context, it, mime, title)
+                            }.onFailure { Toast.makeText(context, "Couldn't export: ${it.message}", Toast.LENGTH_LONG).show() }
+                        }
+                    }
+                    fun html(save: Boolean) {
+                        val cur = s ?: return
+                        val pr = p ?: return
+                        val pins = otherPins + cur.pins
+                        val photos = photoList
+                        val markers = markerList
+                        val angle = planAngle
+                        export(save, "text/html", "Share 3D view") { writeHtmlViewer(context, photoStore, cur.name, pr, pins, markers, photos, angle) }
+                    }
+                    fun zip(save: Boolean) {
+                        val cur = s ?: return
+                        export(save, "application/zip", "Export scan") {
+                            File(sharedDir(context), "Memap_${safeName(cur.name)}.zip").also { out ->
+                                out.outputStream().use { scanStore.exportZip(cur.id, it) }
                             }
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Export raw scan data (zip)") },
-                        onClick = {
-                            exportMenu = false
-                            val cur = s ?: return@DropdownMenuItem
-                            scope.launch {
-                                val result = AppState.io.async {
-                                    runCatching {
-                                        val out = File(sharedDir(context), "Memap_${safeName(cur.name)}.zip")
-                                        scanStore.exportZip(cur.id, out)
-                                        out
-                                    }
-                                }.await()
-                                result.onSuccess { shareFile(context, it, "application/zip", "Export scan") }
-                                    .onFailure { Toast.makeText(context, "Couldn't export: ${it.message}", Toast.LENGTH_LONG).show() }
-                            }
-                        },
-                    )
+                        }
+                    }
+                    DropdownMenuItem(text = { Text("Share 3D view (opens in any browser)") }, onClick = { html(save = false) })
+                    DropdownMenuItem(text = { Text("Save 3D view to Downloads") }, onClick = { html(save = true) })
+                    DropdownMenuItem(text = { Text("Share raw scan data (zip)") }, onClick = { zip(save = false) })
+                    DropdownMenuItem(text = { Text("Save raw scan data to Downloads") }, onClick = { zip(save = true) })
                 }
             }
         }
@@ -785,6 +785,25 @@ private fun sharedDir(context: Context): File =
 
 private fun safeName(name: String) =
     name.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().replace(' ', '_').ifEmpty { "scan" }
+
+/** Copies [file] into the phone's Download/Memap folder (visible in the Files app). */
+private fun saveToDownloads(context: Context, file: File, mime: String) {
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+        put(MediaStore.Downloads.MIME_TYPE, mime)
+        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Memap")
+        put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Downloads refused the file")
+    try {
+        resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: error("Couldn't write to Downloads")
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+    } catch (e: Exception) {
+        resolver.delete(uri, null, null)
+        throw e
+    }
+}
 
 private fun shareFile(context: Context, file: File, mime: String, title: String) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
