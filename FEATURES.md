@@ -72,7 +72,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [ ] Soft, surface-aligned starting splats from the coloured points; recipe tuned on held-out keyframes (stage 2).
 - [x] **Make splats** (stage 3; trained scan 8-sized scans in about 2½ minutes on the Pixel 6 Pro, build 34): in the viewer (scans with keyframes) or for selected scans in the list. Trains in the background, one scan at a time, with a progress notification; status on the scan row and in the viewer (queued, %, paused, ready with time, failed); Cancel, Resume, Redo; "Only while charging"; pauses when the phone gets hot; resumes from the last checkpoint (every 50 steps) after interruptions. Splats are included in the raw export zip (`splats.ply`).
 - [x] **"Turn slower"** hint in the live scan while turning skips keyframes for blur (not yet tried on the phone).
-- [x] **Splats** chip in the 3D view once a scan's splats are trained (stage 4): OpenGL ES 3 splat renderer under the usual pins, photo badges and markers, same gestures (one finger turns, two fingers pan and zoom). With **Linked** on, linked scans that have splats show them moved into place, in the app and in the shared HTML file.
+- [x] **Splats** view (was a chip; now the third segment of Plan | Points | Splats) once a scan's splats are trained (stage 4): OpenGL ES 3 splat renderer under the usual pins, photo badges and markers, same gestures (one finger turns, two fingers pan and zoom). With **Linked** on, linked scans that have splats show them moved into place, in the app and in the shared HTML file.
 - [x] Keyframes are colour-matched before training: per-frame red/green/blue gains measured against the scan's averaged point colours even out the camera's exposure and white-balance drift.
 - [x] **Training time** choice in Make splats: about 2½, 5, 10, 20, 40 or 60 minutes per scan, turned into training steps (500–30,000) at the speed of this phone's last finished run.
 - [x] **Cropping splats**: training starts from the trimmed points only, and with **Trimmed** on the 3D view hides splats outside the trimmed space (a splat stays if its 25 cm cube holds kept points).
@@ -83,6 +83,14 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] Build number shown next to "Memap" on the home screen (the GitHub build that made the APK).
 - [x] App icon from the user's "M" artwork (text removed, cropped for the round mask).
 - [x] Editor: a zoomed photo stays below the top bar (Back, Save, Share stay visible).
+
+## UI refinements (UI_PLAN.md, built 2026-12-10, untested on the phone)
+
+- [x] Viewer: Plan | Points | Splats switch; View options sheet (Trim, colours, Linked, splat training); top bar with room for the name.
+- [x] Live scan: compact tracking dot and frame count; tap for the other counts.
+- [x] Home: scan thumbnails and splat status chips; empty-list hint.
+- [x] One colour theme (`ui/Theme.kt`).
+- [x] Splat training shows time left (viewer and notification); spinners while splats load and while an AR scan starts.
 
 ## Ideas, not agreed
 - Label size control per photo.

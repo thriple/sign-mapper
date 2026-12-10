@@ -1,4 +1,4 @@
-# UI refinement plan (proposed 2026-12-10, waiting for the user's picks)
+# UI refinement plan (proposed 2026-12-10; items 1–8 built 2026-12-10, see "Built" at the end)
 
 Written from a read-through of the screens' code (no phone screenshots yet). The aim is fewer
 controls on top of the content, one place for each kind of choice, and the same look everywhere.
@@ -52,3 +52,21 @@ picks which and in what order.
 
 Compose previews can't run here (no Android SDK), so each change is checked by building on CI and
 the user's look on the phone. Layout code stays simple so a wrong spacing is a one-line fix.
+
+## Built (2026-12-10, after "continue with the UI plan")
+
+All eight, in the suggested order, kept small:
+
+1. Viewer: `Plan | Points | Splats` segmented switch under the top bar. Splats shows only for scans
+   with keyframes; grey until trained (tapping it then opens the options sheet with Make splats);
+   while training it shows a progress ring and "Splats 62%".
+2. Viewer: a tune icon opens a bottom sheet with Trim outliers, Camera colours, Linked scans and the
+   splat row (status, Make splats / Train more / Redo / Cancel). Only Add pin stays on the picture.
+3. Viewer top bar: Back, the name (tap to rename), options, Share.
+4. Live scan: a coloured dot and "37 frames" (or the tracking problem); tap the name for the counts.
+5. Home: each scan row has a thumbnail (the middle keyframe turned upright, cached as `thumb.jpg`;
+   an icon for older scans) and a status chip (Splats 62% / ready / failed).
+6. One theme: `ui/Theme.kt` (`MemapTheme`, `Ui` colours); screens use `Ui.*` instead of hex values.
+7. Spinner while splats load and while a new AR scan starts (until tracking first starts, with what it waits for); the empty Scans list says what to do.
+8. Splat training shows "about N min left" (viewer and notification), from this run's speed once
+   warm, before that from the last run's.

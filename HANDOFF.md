@@ -12,7 +12,7 @@ _Last updated: 2026-12-10_
 
 ## Start here next session
 
-**Phase 4 plan: `SPLAT_PLAN.md`.** Stages 1–4 are released (training on the phone works: 2 min 29 s on build 34; the in-app Splats view, colour-matched keyframes and fixed focus are new in this release and untested on the phone). Ask the user: does the Splats chip show the room, how smooth is it, do pins/photos line up on top; get the export zip of a new scan made on this release (it includes `splats.ply`). Build 39 crashed on a long training run (user, no details yet); build 40+ catches trainer panics, stops crash loops and records `splat/crash.txt` (DECISIONS.md). Ask for the status line text after a failed long run and the splat count it reached. Build 39 added a training-time choice (2½–60 min) and splat cropping (DECISIONS.md); ask whether a long run looks sharper on the phone and how far the time estimate is off. Stage 5 (splats in the shared HTML file) is released in build 47, not yet tried on the phone. Linked scans' splats are built too (untested with real linked rooms; the user's linked-rooms test is still pending). Next: stage 6 checks and tuning on a new scan; the UI plan waits for the user's picks.
+**Phase 4 plan: `SPLAT_PLAN.md`.** Stages 1–4 are released (training on the phone works: 2 min 29 s on build 34; the in-app Splats view, colour-matched keyframes and fixed focus are new in this release and untested on the phone). Ask the user: does the Splats chip show the room, how smooth is it, do pins/photos line up on top; get the export zip of a new scan made on this release (it includes `splats.ply`). Build 39 crashed on a long training run (user, no details yet); build 40+ catches trainer panics, stops crash loops and records `splat/crash.txt` (DECISIONS.md). Ask for the status line text after a failed long run and the splat count it reached. Build 39 added a training-time choice (2½–60 min) and splat cropping (DECISIONS.md); ask whether a long run looks sharper on the phone and how far the time estimate is off. Stage 5 (splats in the shared HTML file) is released in build 47, not yet tried on the phone. Linked scans' splats are built too (untested with real linked rooms; the user's linked-rooms test is still pending). Next: stage 6 checks and tuning on a new scan.
 
 - Pushes no longer publish releases; a manual workflow run with "release" does: `gh api -X POST repos/thriple/sign-mapper/actions/workflows/build.yml/dispatches -f ref=<branch> -F 'inputs[release]=true'`. The user prefers normal releases over test APKs from the Actions page.
 - Shader check here: `assets/splat/` shaders run in headless Chromium (WebGL2 via SwiftShader); the scratch test page loaded a `splats.ply` and a `transforms.json` and rendered from a keyframe pose.
@@ -22,7 +22,7 @@ _Last updated: 2026-12-10_
 - 3D view pans with two fingers (one finger rotates); built on CI, not yet tried on the phone.
 - Linked-rooms test is still pending from the user.
 
-- **UI refinement plan** in `UI_PLAN.md` (2026-12-10): proposed, waiting for the user to pick items and order.
+- **UI refinement plan** in `UI_PLAN.md`: all 8 items built (2026-12-10, user said "continue with the UI plan"); untested on the phone. Ask: does the Plan | Points | Splats switch and the options sheet feel right, are the Home thumbnails upright, is "min left" close.
 
 ## History and older checklists
 

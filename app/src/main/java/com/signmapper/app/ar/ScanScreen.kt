@@ -1,6 +1,7 @@
 package com.signmapper.app.ar
 
 import com.signmapper.app.ui.Ui
+import androidx.compose.runtime.LaunchedEffect
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -291,6 +292,21 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
         }
 
         if (saving) CircularProgressIndicator(Modifier.align(Alignment.Center))
+
+        // ARCore takes a few seconds to start the camera and find its feet: a spinner with what it's
+        // waiting for, until tracking starts the first time.
+        var started by remember { mutableStateOf(false) }
+        LaunchedEffect(live.tracking) { if (live.tracking) started = true }
+        if (!started && error == null && !saving) {
+            Column(
+                Modifier.align(Alignment.Center).background(Color(0xCC000000), RoundedCornerShape(12.dp)).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(Modifier.size(36.dp))
+                Spacer(Modifier.height(12.dp))
+                Text(live.status, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
 
         error?.let { msg ->
             Column(

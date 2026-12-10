@@ -128,3 +128,15 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - **Release before stages 5–6** (user, 2026-12-10: "I'd rather we just push to a normal release"): the stage 3 test APK from the Actions page was clunky, so a normal release is published with stages 1–4 and the HTML splats follow in a later release.
 - **Training queue design** (stage 3): the queue is a file (`files/splat_queue.json`) worked through by one WorkManager job, not one job per scan, so cancelling one scan never cancels the others. A scan's state lives in `splat/status.json`, so it survives restarts. Training reads the scan folder directly as the dataset (no copy of the keyframes). Cancel discards progress; pause (heat, Android, unplugged) keeps the checkpoint.
 - **SH degree 1** on the phone: view-dependent colour at low cost (10.7 MB vs 27 MB at degree 3 for scan 8); revisit if surfaces look flat.
+
+## 2026-12-10: UI refinements
+
+- The user said "continue with the UI plan" without picking items, so all eight in `UI_PLAN.md` were
+  built in the suggested order, each kept small enough to undo on its own.
+- The viewer's ways of looking are one segmented switch (Plan, Points, Splats); everything that only
+  changes how the scan is shown (trim, colours, linked scans, splat training) moved into one options
+  sheet, so only Add pin sits on the picture.
+- One theme (`ui/Theme.kt`) replaces per-screen hex colours. Status colours kept their old values
+  (green ready, amber attention, red failed); the accent is a cyan close to the old list text.
+- Scan thumbnails come from the middle keyframe, turned upright from the camera pose (keyframes are
+  saved in sensor orientation, with no rotation field), and are cached as `thumb.jpg`.
