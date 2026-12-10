@@ -71,6 +71,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [ ] Splat viewer in the app and in the shared HTML file.
 
 ## Other
+- [x] Build number shown next to "Memap" on the home screen (the GitHub build that made the APK).
 - [x] App icon from the user's "M" artwork (text removed, cropped for the round mask).
 - [x] Editor: a zoomed photo stays below the top bar (Back, Save, Share stay visible).
 

@@ -55,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -100,7 +101,18 @@ fun HomeScreen(
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Memap", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+        // App name with the build number (the GitHub build that made this APK), to tell installs apart.
+        val context = LocalContext.current
+        val build = remember {
+            runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrNull()
+        }
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("Memap", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            if (build != null) {
+                Spacer(Modifier.width(8.dp))
+                Text("build $build", style = MaterialTheme.typography.bodyMedium, color = Color.Gray, modifier = Modifier.padding(bottom = 4.dp))
+            }
+        }
         Spacer(Modifier.height(8.dp))
         TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
             Tab(selected = tab == 0, onClick = { onTab(0) }, text = { Text("Photos") })
