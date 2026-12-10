@@ -31,6 +31,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Keyframe colour matching | `…/splat/ColorMatch.kt` (pure Kotlin, tests `ColorMatchTest.kt`), applied in `ScanStore.prepareSplatDataset` (`matchFrameColours`) | Per-frame RGB gains against the points' colours; corrected copies in `splat/frames/`. |
 | Keyframes | `…/ar/KeyframeRecorder.kt` (picks frames: motion gate, sharpness, spacing; render thread), `LiveScan.addKeyframe` (JPEG in background), `ScanStore.addKeyframe` / `keyframes`, `…/export/Transforms.kt` (Nerfstudio `transforms.json`, tested in `TransformsTest.kt`) | Camera frames + poses for splat training. |
 | Point trimming | `…/geo/Trim.kt` | Pure Kotlin: keeps points in connected dense groups (drops strays, window/reflection clusters). Tests: `app/src/test/…/geo/TrimTest.kt`. |
+| Drift correction | `…/geo/Drift.kt` (pure; `DriftTest.kt`), `ScanStore.fixDrift`, logging in `LiveScan` (`tick`, `now`, `markerSeen`, `PointAccumulator` times) | Markers seen on two visits correct points, keyframes, pins, photos when the scan is finished; `times.bin`, `points.raw.bin`, `keyframes.raw.json`. |
 | Marker alignment | `…/geo/Align.kt` | `YawTransform` (turn about Y + shift), `Align.between()` (one shared marker), `Align.link()` (chains of scans). Pure Kotlin; tests in `app/src/test/java/com/signmapper/app/geo/AlignTest.kt`. |
 | Tests | `app/src/test/java/com/signmapper/app/measure/MeasureTest.kt`, `…/geo/AlignTest.kt` | Parser, formatter and alignment unit tests; run in CI before every build. |
 

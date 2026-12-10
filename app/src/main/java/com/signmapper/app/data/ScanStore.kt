@@ -10,6 +10,8 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
+import com.signmapper.app.geo.Drift
+import com.signmapper.app.geo.Sighting
 import com.signmapper.app.geo.Trim
 import com.signmapper.app.geo.Upright
 import com.signmapper.app.splat.ColorMatch
@@ -38,6 +40,8 @@ data class Pin(
     val color: Int,
     val inches: Double? = null,
     val note: String = "",
+    /** Seconds into the live scan when placed (for drift correction); -1 when placed later or unknown. */
+    val t: Float = -1f,
 )
 
 /**
@@ -50,10 +54,15 @@ data class PhotoPin(
     val pose: FloatArray,
     val intrinsics: FloatArray,
     val rotation: Int,
+    /** Seconds into the scan when taken; -1 if unknown. */
+    val t: Float = -1f,
 )
 
-/** A printed marker seen during a scan: its number and pose (tx, ty, tz, qx, qy, qz, qw) in this scan. */
-data class MarkerSighting(val number: Int, val pose: FloatArray)
+/**
+ * A printed marker seen during a scan: its number and pose (tx, ty, tz, qx, qy, qz, qw) in this scan,
+ * and when ([t] seconds into the scan, -1 for scans before drift correction).
+ */
+data class MarkerSighting(val number: Int, val pose: FloatArray, val t: Float = -1f)
 
 data class Scan(
     val id: String,
@@ -63,6 +72,12 @@ data class Scan(
     val photos: List<PhotoPin> = emptyList(),
     val markers: List<MarkerSighting> = emptyList(),
     val groupId: String? = null,
+    /** Every marker sighting, about one a second while one is in view, as recorded (never corrected). */
+    val sightings: List<MarkerSighting> = emptyList(),
+    /** ARCore timestamp of the scan's first frame: keyframe times are measured from it. */
+    val clockStartNs: Long = 0L,
+    /** Largest drift correction made at a marker, in cm; -1 if none was made. */
+    val driftCm: Float = -1f,
 )
 
 /** A named, colour-coded set of scans (a job or a site), chosen in the scan list. */
@@ -73,7 +88,7 @@ private fun JSONArray.toFloats() = FloatArray(length()) { getDouble(it).toFloat(
 
 private fun Pin.toJson() = JSONObject().apply {
     put("id", id); put("x", x.toDouble()); put("y", y.toDouble()); put("z", z.toDouble())
-    put("color", color); inches?.let { put("inches", it) }; put("note", note)
+    put("color", color); inches?.let { put("inches", it) }; put("note", note); put("t", t.toDouble())
 }
 
 private fun pinFromJson(o: JSONObject) = Pin(
@@ -82,6 +97,7 @@ private fun pinFromJson(o: JSONObject) = Pin(
     color = o.getInt("color"),
     inches = if (o.has("inches")) o.getDouble("inches") else null,
     note = o.optString("note", ""),
+    t = o.optDouble("t", -1.0).toFloat(),
 )
 
 private fun Scan.toJson() = JSONObject().apply {
@@ -92,19 +108,24 @@ private fun Scan.toJson() = JSONObject().apply {
         photos.forEach { p ->
             put(JSONObject().apply {
                 put("photoId", p.photoId); put("pose", p.pose.toJson())
-                put("intrinsics", p.intrinsics.toJson()); put("rotation", p.rotation)
+                put("intrinsics", p.intrinsics.toJson()); put("rotation", p.rotation); put("t", p.t.toDouble())
             })
         }
     })
-    put("markers", JSONArray().apply {
-        markers.forEach { m -> put(JSONObject().apply { put("number", m.number); put("pose", m.pose.toJson()) }) }
-    })
+    put("markers", JSONArray().apply { markers.forEach { put(it.toJson()) } })
+    put("sightings", JSONArray().apply { sightings.forEach { put(it.toJson()) } })
+    put("clockStartNs", clockStartNs); put("driftCm", driftCm.toDouble())
 }
+
+private fun MarkerSighting.toJson() = JSONObject().apply { put("number", number); put("pose", pose.toJson()); put("t", t.toDouble()) }
+private fun sightingFromJson(m: JSONObject) =
+    MarkerSighting(m.getInt("number"), m.getJSONArray("pose").toFloats(), m.optDouble("t", -1.0).toFloat())
 
 private fun scanFromJson(o: JSONObject): Scan {
     val pins = o.optJSONArray("pins") ?: JSONArray()
     val photos = o.optJSONArray("photos") ?: JSONArray()
     val markers = o.optJSONArray("markers") ?: JSONArray()
+    val sightings = o.optJSONArray("sightings") ?: JSONArray()
     return Scan(
         id = o.getString("id"),
         name = o.getString("name"),
@@ -113,12 +134,15 @@ private fun scanFromJson(o: JSONObject): Scan {
         pins = (0 until pins.length()).map { pinFromJson(pins.getJSONObject(it)) },
         photos = (0 until photos.length()).map {
             val p = photos.getJSONObject(it)
-            PhotoPin(p.getString("photoId"), p.getJSONArray("pose").toFloats(), p.getJSONArray("intrinsics").toFloats(), p.getInt("rotation"))
+            PhotoPin(
+                p.getString("photoId"), p.getJSONArray("pose").toFloats(), p.getJSONArray("intrinsics").toFloats(), p.getInt("rotation"),
+                p.optDouble("t", -1.0).toFloat(),
+            )
         },
-        markers = (0 until markers.length()).map {
-            val m = markers.getJSONObject(it)
-            MarkerSighting(m.getInt("number"), m.getJSONArray("pose").toFloats())
-        },
+        markers = (0 until markers.length()).map { sightingFromJson(markers.getJSONObject(it)) },
+        sightings = (0 until sightings.length()).map { sightingFromJson(sightings.getJSONObject(it)) },
+        clockStartNs = o.optLong("clockStartNs", 0L),
+        driftCm = o.optDouble("driftCm", -1.0).toFloat(),
     )
 }
 
@@ -289,6 +313,65 @@ class ScanStore(context: Context) {
         tmp.renameTo(File(dir(id), "points.bin"))
     }
 
+    /** When each point was first recorded, in seconds into the scan (for drift correction). */
+    fun saveTimes(id: String, times: FloatArray) {
+        dir(id).mkdirs()
+        val tmp = File(dir(id), "times.bin.tmp")
+        DataOutputStream(tmp.outputStream().buffered()).use { out ->
+            out.writeInt(times.size)
+            for (t in times) out.writeFloat(t)
+        }
+        tmp.renameTo(File(dir(id), "times.bin"))
+    }
+
+    fun loadTimes(id: String): FloatArray? {
+        val f = File(dir(id), "times.bin")
+        if (!f.exists()) return null
+        return runCatching {
+            DataInputStream(f.inputStream().buffered()).use { inp -> FloatArray(inp.readInt()) { inp.readFloat() } }
+        }.getOrNull()
+    }
+
+    /**
+     * Corrects the scan for drift if it came back to a printed marker (geo/Drift.kt): points,
+     * keyframe poses, pins, photos and markers move back into line. Run once, when the scan is
+     * finished; the uncorrected points and keyframes are kept as points.raw.bin and keyframes.raw.json.
+     */
+    fun fixDrift(id: String) {
+        val s = load(id) ?: return
+        if (s.driftCm >= 0f) return
+        val drift = Drift.solve(s.sightings.map { Sighting(it.number, it.t, it.pose) }) ?: return
+        val pts = loadPoints(id)
+        val times = loadTimes(id)?.takeIf { it.size == pts.size / 3 } ?: return
+        val d = dir(id)
+        File(d, "points.bin").copyTo(File(d, "points.raw.bin"), overwrite = true)
+        val out = FloatArray(3)
+        for (i in times.indices) {
+            drift.at(times[i]).apply(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2], out)
+            pts[i * 3] = out[0]; pts[i * 3 + 1] = out[1]; pts[i * 3 + 2] = out[2]
+        }
+        savePoints(id, pts, times.size)
+        val frames = keyframes(id)
+        if (frames.isNotEmpty() && s.clockStartNs != 0L) {
+            File(d, "keyframes.json").copyTo(File(d, "keyframes.raw.json"), overwrite = true)
+            writeKeyframes(id, frames.map { f ->
+                val pose = Drift.moved(f.pose, drift.at((f.timestampNs - s.clockStartNs) / 1e9f))
+                KeyframeInfo(f.file, pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness)
+            })
+        }
+        save(s.copy(
+            pins = s.pins.map { p ->
+                if (p.t < 0f) p else {
+                    drift.at(p.t).apply(p.x, p.y, p.z, out)
+                    p.copy(x = out[0], y = out[1], z = out[2])
+                }
+            },
+            photos = s.photos.map { p -> if (p.t < 0f) p else p.copy(pose = Drift.moved(p.pose, drift.at(p.t))) },
+            markers = s.markers.map { m -> if (m.t < 0f) m else m.copy(pose = Drift.moved(m.pose, drift.at(m.t))) },
+            driftCm = drift.largestCm,
+        ))
+    }
+
     /** The scan's points as x, y, z triples (empty if none were saved). */
     fun loadPoints(id: String): FloatArray {
         val f = File(dir(id), "points.bin")
@@ -328,7 +411,10 @@ class ScanStore(context: Context) {
         val img = File(dir(id), k.file)
         img.parentFile?.mkdirs()
         img.writeBytes(jpeg)
-        val list = keyframes(id) + k
+        writeKeyframes(id, keyframes(id) + k)
+    }
+
+    private fun writeKeyframes(id: String, list: List<KeyframeInfo>) {
         val a = JSONArray()
         list.forEach { f ->
             a.put(JSONObject().apply {
@@ -388,7 +474,7 @@ class ScanStore(context: Context) {
         val pts = loadPoints(id)
         val colors = loadColors(id)?.takeIf { it.size == pts.size / 3 }
         ZipOutputStream(out.buffered()).use { zip ->
-            for (name in listOf("scan.json", "points.bin", "colors.bin")) {
+            for (name in listOf("scan.json", "points.bin", "colors.bin", "times.bin", "points.raw.bin", "keyframes.raw.json")) {
                 val f = File(dir(id), name)
                 if (!f.exists()) continue
                 zip.putNextEntry(ZipEntry(name))

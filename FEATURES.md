@@ -64,7 +64,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] Marker recognition during a live scan (ARCore Augmented Images, 7.5 in patterns): "Marker N found", orange label in the camera view, marker numbers in the status line; latest position saved with the scan.
 - [x] Markers shown in the viewer (orange numbered squares, plan and 3D).
 - [x] **Linked scans**: scans that share a marker (directly or through other scans) can be shown together in the viewer, moved into place (turn about the vertical + shift). Their pins and photos show too; photos open on tap; their pins are edited from their own scan.
-- [ ] Use markers to correct drift within a scan (not planned unless drift turns out to matter).
+- [x] **Drift correction with markers** (2026-12-10, untested on the phone): every marker sighting is logged with its time, and every point, pin, photo and keyframe with when it was recorded. When a scan comes back to a marker it saw earlier, finishing the scan moves everything back into line (the fix grows from nothing at the start to the full measured amount at the return). The View options sheet shows "Drift corrected at markers: up to N cm". Uncorrected points and keyframes are kept (`points.raw.bin`, `keyframes.raw.json`) and go in the raw zip.
 
 ## Phase 4: Gaussian splats (in progress, see SPLAT_PLAN.md; released as one build when done)
 - [x] Record keyframes (camera frame + pose + intrinsics) during scans: the sharpest frame per half second, kept if sharp enough and the phone moved 10 cm or turned 10°, skipping frames that turning would smear (gyro-fused pose × exposure), up to 400 per scan; "N frames" in the status line. The raw export includes them plus a Nerfstudio `transforms.json` (opens in Brush / Nerfstudio).

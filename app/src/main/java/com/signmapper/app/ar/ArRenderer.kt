@@ -189,6 +189,7 @@ class ArRenderer(
         val camera = frame.camera
         reportTracking(camera)
         if (camera.trackingState != TrackingState.TRACKING) return
+        live.tick(frame.timestamp)
         frameNo++
         keyframes.track(camera, frame.timestamp)
 
@@ -383,12 +384,13 @@ class ArRenderer(
     }
 
     private fun collectFeaturePoints(frame: Frame, sampler: ColorSampler?) {
+        val now = live.now()
         val cloud = frame.acquirePointCloud()
         try {
             val b = cloud.points
             while (b.remaining() >= 4) {
                 val x = b.get(); val y = b.get(); val z = b.get(); val c = b.get()
-                if (c >= 0.3f) live.points.add(x, y, z, sampler?.colorAt(x, y, z) ?: 0)
+                if (c >= 0.3f) live.points.add(x, y, z, sampler?.colorAt(x, y, z) ?: 0, now)
             }
         } finally {
             cloud.close()
@@ -397,6 +399,7 @@ class ArRenderer(
 
     /** Back-projects confident raw depth samples into world points (denser walls than feature points). */
     private fun collectDepth(frame: Frame, camera: Camera, sampler: ColorSampler?) {
+        val now = live.now()
         val depth: Image
         val conf: Image
         try {
@@ -454,7 +457,7 @@ class ArRenderer(
                         local[1] = d * (cy - v) / fy
                         local[2] = -d
                         pose.transformPoint(local, 0, world, 0)
-                        live.points.add(world[0], world[1], world[2], sampler?.colorAt(world[0], world[1], world[2]) ?: 0)
+                        live.points.add(world[0], world[1], world[2], sampler?.colorAt(world[0], world[1], world[2]) ?: 0, now)
                     }
                     u += 2
                 }

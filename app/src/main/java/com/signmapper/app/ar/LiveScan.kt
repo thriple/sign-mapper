@@ -52,6 +52,20 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     var keyframeCount by mutableIntStateOf(0)
         private set
 
+    // ----- clock (set by the render thread, read anywhere) -----
+    /** ARCore timestamp of the latest frame, and of the scan's first. */
+    @Volatile var frameNs = 0L
+        private set
+    @Volatile private var clockStartNs = initial.clockStartNs
+
+    fun tick(timestampNs: Long) {
+        if (clockStartNs == 0L) clockStartNs = timestampNs
+        frameNs = timestampNs
+    }
+
+    /** Seconds into the scan of the latest frame (-1 before the first). */
+    fun now(): Float = if (frameNs == 0L || clockStartNs == 0L) -1f else (frameNs - clockStartNs) / 1e9f
+
     // ----- render thread -----
     @Volatile var session: Session? = null
         private set
@@ -134,6 +148,9 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         finished = true
         savePoints()
         save()
+        // After the saves above (same queue): straighten out drift if a marker was seen twice.
+        val id = scan.id
+        AppState.io.launch { runCatching { store.fixDrift(id) } }
     }
 
     /** Releases the camera. Call only after the render thread has stopped. */
@@ -146,7 +163,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     // ----- pins and photos (UI thread) -----
 
     fun addPin(x: Float, y: Float, z: Float, color: Int) {
-        val p = Pin(x = x, y = y, z = z, color = color)
+        val p = Pin(x = x, y = y, z = z, color = color, t = now())
         commitScan(scan.copy(pins = scan.pins + p))
         selectedPinId = p.id
     }
@@ -158,7 +175,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         if (selectedPinId == id) selectedPinId = null
     }
 
-    fun addPhoto(p: PhotoPin) = commitScan(scan.copy(photos = scan.photos + p))
+    fun addPhoto(p: PhotoPin) = commitScan(scan.copy(photos = scan.photos + p.copy(t = now())))
 
     /** Saves a keyframe (JPEG in sensor orientation + pose) for splat training, in the background. */
     fun addKeyframe(k: CapturedKeyframe) {
@@ -180,12 +197,18 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
      * moved more than 2 cm). Returns true the first time this marker is seen in this scan.
      */
     fun markerSeen(number: Int, pose: FloatArray): Boolean {
+        // Log every sighting about once a second, for drift correction when the scan returns to it.
+        val t = now()
+        val lastLogged = scan.sightings.lastOrNull { it.number == number }
+        if (t >= 0f && (lastLogged == null || t - lastLogged.t >= 1f) && scan.sightings.size < MAX_SIGHTINGS) {
+            scan = scan.copy(sightings = scan.sightings + MarkerSighting(number, pose, t))
+        }
         val old = scan.markers.firstOrNull { it.number == number }
         if (old != null) {
             val dx = old.pose[0] - pose[0]; val dy = old.pose[1] - pose[1]; val dz = old.pose[2] - pose[2]
             if (dx * dx + dy * dy + dz * dz < 0.02f * 0.02f) return false
         }
-        commitScan(scan.copy(markers = scan.markers.filter { it.number != number } + MarkerSighting(number, pose)))
+        commitScan(scan.copy(markers = scan.markers.filter { it.number != number } + MarkerSighting(number, pose, t)))
         return old == null
     }
 
@@ -198,17 +221,19 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     }
 
     private fun save() {
-        val s = scan
+        val s = scan.copy(clockStartNs = clockStartNs)
         AppState.io.launch { store.save(s) }
     }
 
     private fun savePoints() {
         val (snap, colors) = points.snapshotWithColors()
         if (snap.isEmpty()) return
+        val times = points.snapshotTimes().copyOf(snap.size / 3)
         val id = scan.id
         AppState.io.launch {
             store.savePoints(id, snap, snap.size / 3)
             store.saveColors(id, colors)
+            store.saveTimes(id, times)
         }
     }
 }
@@ -222,13 +247,15 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
     private var xyz = FloatArray(30_000)
     private var rgb = IntArray(10_000)
     private var seenCount = ByteArray(10_000)
+    /** Seconds into the scan when each point was first recorded (for drift correction). */
+    private var times = FloatArray(10_000)
     var count = 0
         private set
     @Volatile var version = 0
         private set
 
     @Synchronized
-    fun add(x: Float, y: Float, z: Float, color: Int = 0) {
+    fun add(x: Float, y: Float, z: Float, color: Int = 0, t: Float = -1f) {
         val key = key(x, y, z)
         val old = index[key]
         if (old != null) {
@@ -240,11 +267,13 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
         if (count + 1 > rgb.size) {
             rgb = rgb.copyOf(rgb.size * 2)
             seenCount = seenCount.copyOf(seenCount.size * 2)
+            times = times.copyOf(times.size * 2)
         }
         index[key] = count
         xyz[count * 3] = x
         xyz[count * 3 + 1] = y
         xyz[count * 3 + 2] = z
+        times[count] = t
         if (color != 0) blend(count, color)
         count++
         version++
@@ -270,6 +299,9 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
     @Synchronized
     fun snapshotWithColors(): Pair<FloatArray, IntArray> = xyz.copyOf(count * 3) to rgb.copyOf(count)
 
+    @Synchronized
+    fun snapshotTimes(): FloatArray = times.copyOf(count)
+
     private fun key(x: Float, y: Float, z: Float): Long {
         val off = 1 shl 20
         val ix = (floor(x / voxel).toLong() + off) and 0x1FFFFF
@@ -278,6 +310,9 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
         return (ix shl 42) or (iy shl 21) or iz
     }
 }
+
+/** Cap on logged marker sightings per scan (about 15 minutes of a marker in view). */
+private const val MAX_SIGHTINGS = 1000
 
 /** Printed width of the marker patterns (tools/make_markers.py: 7.5 in). */
 const val MARKER_WIDTH_M = 0.1905f

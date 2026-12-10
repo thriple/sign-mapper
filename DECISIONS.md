@@ -160,3 +160,24 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   23.66 / 0.753 / 71k; D split + refine every 100: 23.73 / 0.746 / 138k. B, C and D look about
   equally sharp (D a little more on the spout, at twice the splats). Kept C, Brush's refine
   interval unchanged; faster growth is the alternative if split starts misbehave on other scans.
+
+## 2026-12-10: Drift correction with markers
+
+- The user asked for it ("it might help with thick walls"). Scans used to keep only each marker's
+  latest pose, which threw away the very thing that measures drift.
+- Now: `Scan.sightings` logs every sighting about once a second with its time (seconds since the
+  scan's first frame, `clockStartNs`); points get a first-seen time (`times.bin`), pins and photos a
+  `t`. Keyframes already had ARCore timestamps.
+- `geo/Drift.kt` (pure, tested): sightings of a marker less than 5 s apart are one visit, the last
+  sighting of a visit stands for it. A later visit to a marker gives a correction (turn about the
+  vertical plus a shift, `Align.between`) that puts it back on its first visit, itself corrected for
+  drift up to then. Corrections are blended linearly in time from none at the start of the scan,
+  and held after the last return. Gravity keeps "up" right, so no tilt correction. Returns
+  more than 1 m or 15° off are ignored as mistaken sightings.
+- Applied once, when the scan is finished (`ScanStore.fixDrift`), to points, keyframes, pins, photos
+  and markers, so the viewer, linking, splat training and exports all see corrected data. The
+  uncorrected points and keyframes are kept beside them. Pins added later in the viewer have no time
+  and stay put (they sit on corrected points).
+- Limits: only drift between visits to a marker is fixed, and the blend assumes drift grows evenly
+  in time. Points are de-duplicated in 4 cm cubes while scanning, so a doubled wall becomes two
+  overlapping layers after the fix rather than merging; trimming and splat training handle that.

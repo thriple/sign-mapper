@@ -795,6 +795,14 @@ fun ScanViewerScreen(
         // Everything that changes how the scan is shown, off the picture.
         ModalBottomSheet(onDismissRequest = { options = false }) {
             Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                if (s.driftCm >= 0f) {
+                    Text(
+                        "Drift corrected at markers: up to ${"%.1f".format(s.driftCm)} cm",
+                        color = Ui.Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
+                }
                 OptionRow("Trim outliers", "Hide stray points away from the room", trim) { trim = it }
                 if (p?.sampleColors != null) {
                     OptionRow("Camera colours", "Off: colour points by height", colorMode) { colorMode = it }
