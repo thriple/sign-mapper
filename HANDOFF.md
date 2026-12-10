@@ -4,7 +4,7 @@ _Last updated: 2026-12-10_
 
 ## Where we are
 
-- **The app is called Memap** (package ID unchanged). Latest build: **54** (`memap-54.apk`; UI refinements in 52, denser splat start in 54; splats since 36, training time and cropping since 39, training crash protection since 42, HTML splats and linked splats since 47). The home screen shows the build number.
+- **The app is called Memap** (package ID unchanged). Latest build: **61** (`memap-61.apk`; UI refinements in 52, denser splat start in 54, drift correction and blank-surface fill in 61; splats since 36, training time and cropping since 39, training crash protection since 42, HTML splats and linked splats since 47). The home screen shows the build number.
 - **Mode 1 (photo markup)**: in daily use on the user's Pixel 6 Pro.
 - **Mode 2 (AR mapping)**: in use and tested on build 12. Tested and working: coloured points, plan and 3D viewer, trim, photo badges, markers, groups, HTML share, zip export, Save to Downloads. Still untested: two rooms lined up with "Linked".
 - **Phase 4 (Gaussian splats)**: one plan to one release, in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21's motion-blur gate is tested on scan 8: no lag, frame counter climbs, no blurry frames. Sparse scans (close-ups) now start from at least 50k split splats (scan 18 test, DECISIONS.md); ask the user to redo the fountain and compare.
@@ -22,8 +22,8 @@ _Last updated: 2026-12-10_
 - 3D view pans with two fingers (one finger rotates); built on CI, not yet tried on the phone.
 - Linked-rooms test is still pending from the user.
 
-- **Blank-surface fill from ARCore planes** (after build 54, untested): ask whether plain walls and ceilings now show up in points and splats, and whether anything wrong appears (points through doorways or windows, a second layer behind furniture).
-- **Drift correction with markers** (after build 54, untested): test by seeing a marker for 2–3 s at the start of a scan, walking a loop, and looking at it again before Done; the View options sheet then says how much was corrected. Ask for the raw zip (it now has `times.bin` and the uncorrected `points.raw.bin`) to compare before/after walls.
+- **Blank-surface fill from ARCore planes** (build 61, untested): ask whether plain walls and ceilings now show up in points and splats, and whether anything wrong appears (points through doorways or windows, a second layer behind furniture).
+- **Drift correction with markers** (build 61, untested): test by seeing a marker for 2–3 s at the start of a scan, walking a loop, and looking at it again before Done; the View options sheet then says how much was corrected. Ask for the raw zip (it now has `times.bin` and the uncorrected `points.raw.bin`) to compare before/after walls.
 - **UI refinement plan** in `UI_PLAN.md`: all 8 items built (2026-12-10, user said "continue with the UI plan"); untested on the phone. Ask: does the Plan | Points | Splats switch and the options sheet feel right, are the Home thumbnails upright, is "min left" close.
 
 ## History and older checklists
