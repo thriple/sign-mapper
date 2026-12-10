@@ -411,13 +411,26 @@ class ArRenderer(
             val pose = camera.pose
             val local = FloatArray(3)
             val world = FloatArray(3)
+            fun mmAt(uu: Int, vv: Int): Int =
+                if (uu < 0 || vv < 0 || uu >= dw || vv >= dh) 0
+                else dBuf.getShort(vv * dPlane.rowStride + uu * dPlane.pixelStride).toInt() and 0xFFFF
+            // Samples on an edge between near and far are smeared between the two ("flying pixels"),
+            // which shows as streaks along the line of sight. Skip any that jump > 8% from a neighbour.
+            fun onEdge(u: Int, v: Int, mm: Int): Boolean {
+                val limit = mm * 8 / 100
+                for ((nu, nv) in arrayOf(u - 2 to v, u + 2 to v, u to v - 2, u to v + 2)) {
+                    val n = mmAt(nu, nv)
+                    if (n != 0 && kotlin.math.abs(n - mm) > limit) return true
+                }
+                return false
+            }
             var v = 0
             while (v < dh) {
                 var u = 0
                 while (u < dw) {
-                    val mm = dBuf.getShort(v * dPlane.rowStride + u * dPlane.pixelStride).toInt() and 0xFFFF
+                    val mm = mmAt(u, v)
                     val cf = cBuf.get(v * cPlane.rowStride + u * cPlane.pixelStride).toInt() and 0xFF
-                    if (mm in 200..5000 && cf >= 200) {
+                    if (mm in 200..5000 && cf >= 200 && !onEdge(u, v, mm)) {
                         val d = mm / 1000f
                         // Image pixel to camera space (OpenGL camera: +Y up, looking along -Z).
                         local[0] = d * (u - cx) / fx

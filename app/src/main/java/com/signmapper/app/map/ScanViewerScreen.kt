@@ -72,6 +72,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 private enum class ViewMode { PLAN, THREE_D }
@@ -122,9 +123,16 @@ private fun prepare(points: FloatArray, colors: IntArray?): Prepared {
         val cz = ((points[i * 3 + 2] - minZ) / cell).toInt()
         counts[cz * w + cx]++
     }
+    // Shade by how many points stack in each cell, against a busy cell (90th percentile): walls stack
+    // points over their whole height and show strongly; stray depth streaks (1-2 points) fade or vanish.
+    val nonzero = IntArray(counts.count { it > 0 })
+    var nz = 0
+    for (c in counts) if (c > 0) nonzero[nz++] = c
+    nonzero.sort()
+    val ref = if (nz == 0) 1f else max(2, nonzero[((nz - 1) * 0.9f).toInt()]).toFloat()
     val px = IntArray(w * h) { i ->
         val c = counts[i]
-        if (c == 0) 0 else (min(255, 90 + c * 45) shl 24) or 0xE0F7FA
+        if (c < 2) 0 else ((min(1f, c / ref).toDouble().pow(0.7) * 255).toInt() shl 24) or 0xE0F7FA
     }
     val plan = PlanRaster(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888), minX, minZ, cell)
 
@@ -148,7 +156,7 @@ private fun prepare(points: FloatArray, colors: IntArray?): Prepared {
 }
 
 /**
- * The turn (0 to 89 degrees) that lines the walls up with the screen: walls are long straight runs
+ * The turn (-44 to 45 degrees) that lines the walls up with the screen: walls are long straight runs
  * of points, so when they line up, the counts per column and per row bunch into a few sharp peaks.
  */
 private fun wallAngle(sample: FloatArray, n: Int, lo: Float, hi: Float): Float {
@@ -183,7 +191,7 @@ private fun wallAngle(sample: FloatArray, n: Int, lo: Float, hi: Float): Float {
         for (b in 0 until bins) score += hx[b].toLong() * hx[b] + hz[b].toLong() * hz[b]
         if (score > bestScore) { bestScore = score; best = deg }
     }
-    return best.toFloat()
+    return (if (best > 45) best - 90 else best).toFloat() // the smallest turn that lines the walls up
 }
 
 /** Which way a photo was facing, on the floor plane (x, z). */

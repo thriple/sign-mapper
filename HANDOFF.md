@@ -29,6 +29,8 @@ _Last updated: 2026-12-10_
 
 6. Build 11+: **Trim** toggle in the viewer (`geo/Trim.kt`), sharper smoothed plan, **Export** zip (Share icon in the viewer). The user plans to send exported scans from build 9 (no colours yet; the PLY is grey). Use them to tune `Trim.keep` (cell 0.25 m, minCount 4, minShare 0.15) and check plan straightening.
 
+7. Build 12+: user's office scans (build 9, no colours) analysed: feature points reached 100 m away (trim removes them), and walls blurred by depth streaks. Plan now shades by stacked count; capture rejects flying depth pixels (untested on the phone); straightening uses the smallest turn. Scratch analysis scripts were not kept in the repo.
+
 ## Open questions for the user
 - None blocking. Possible extras listed under "Ideas, not agreed" in FEATURES.md.
 
