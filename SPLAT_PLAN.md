@@ -150,6 +150,18 @@ Paper: arXiv 2601.17354v3. iPhone 15, Swift + Metal, ~50 frames per scene, ARKit
 
 ## Status
 - **Stage 1 done (2026-12-10):** Brush vendored and cut down (`native/`), `memap-splat` crate with JNI, CI builds it for arm64. Checked here with Mesa's software Vulkan (lavapipe) on scan 8 at 480 px: 100 steps in 53 s, held-out PSNR 14.5 → 15.0 (starting from plain points, no tuning yet), `splats.ply` 27 MB at SH degree 3; resume from a checkpoint continues the run (PSNR 15.15 at 120). Cancel is only reachable through JNI, tested in stage 3.
+- **Stage 2 findings so far (scan 8, 480 px, every 8th keyframe held out, software Vulkan):**
+  | Run (500 steps) | Held-out PSNR / SSIM | Splats |
+  |---|---|---|
+  | Brush defaults (round start from `points.ply`, growth on) | 17.31 / 0.544 | 159k |
+  | Soft disc start (`SplatInit`), growth on | 17.37 / 0.545 | 159k |
+  | Soft disc start, growth off | 17.21 / 0.544 | 117k |
+  - Longer training doesn't help held-out views: 17.31 (500) → 17.56 (1000) → 17.27 (1500), with splats growing to 350k: it starts fitting the training frames only.
+  - Frames it trained on score 20.71 / 0.676 at 500 steps (poster faces readable): the main gap is **viewpoint coverage**. Held-out frames are 20–36° turned from the nearest training frame; scan 8 has angle gaps because the blur gate skips every frame during quick turns.
+  - Exposure varies ±0.2 stops between frames (median gain 0.88–1.11): small, not the main limit; per-frame gain correction kept as a later option.
+  - **Decision point A (dense stereo prior): not needed** on this evidence: the start (disc, round, with or without growth) makes no difference; coverage does. **Decision point B (pose refinement): open**; trained frames show some smearing. Re-check on a scan with better coverage.
+  - Recipe for now: soft disc start (no worse, and matches the user's no-frisbees request), ~500 steps, growth on with a cap. Final numbers after a better-covered scan.
+  - **Capture change for stage 3:** a "Turn slower" hint in the live scan while turning skips frames for blur, so turns get covered. The user's next scan (test APK) is the tuning data.
 - Local test recipe: `apt-get install -y mesa-vulkan-drivers`, `cargo build --release -p memap-splat` in `native/` (first build ~13 min), then `native/target/release/memap-splat-train <unzipped scan export> <out dir> <settings.json>`.
 - Step 1: built (build 18+). On build 19 it worked (37 MB zip) but lagged the camera view. Build 20: candidates on every 6th frame, sparse sharpness grid (every 12th pixel), raw plane copies on the render thread and NV21/JPEG conversion in the background. Next: the user scans a room and exports the raw zip; check the frames are sharp and the poses line up (project points into frames), then try Brush on it.
 - Scan 7 (build 19, 96 keyframes in 183 s, 1920×1080): projecting the coloured points into the keyframes with `transforms.json` lines up (drill, couch, monitor, bag land on themselves), so poses and intrinsics are right. Sharpness ranged 318–4217 (median 1432); the blurriest kept frames show motion smear. Next build adds a motion gate: the turn rate from ARCore's pose (gyro-fused) × exposure time × focal length predicts smear in pixels, and candidates over 6 px are skipped before scoring.

@@ -12,7 +12,7 @@ _Last updated: 2026-12-10_
 
 ## Start here next session
 
-**Phase 4 is one plan to one release: `SPLAT_PLAN.md`, "The plan to the release".** Current stage: **2 (starting splats and recipe)**. Stage 1 is done; see SPLAT_PLAN Status for the local test recipe. First check that CI built the native library (the check run turns red with `error` lines if cargo-ndk failed).
+**Phase 4 is one plan to one release: `SPLAT_PLAN.md`, "The plan to the release".** Current stage: **2 mostly done, 3 next.** Stage 1 done (CI builds the arm64 trainer; APK artifact ~56 MB). Stage 2 findings are in SPLAT_PLAN Status: coverage, not the start, limits quality. Next: stage 3 (training queue + Make splats UI) plus the "Turn slower" capture hint, then the test APK for the user (Mali check + a new scan for tuning).
 
 - Pushes no longer publish releases (only a manual workflow run with "release" does). Don't release until stage 6.
 - Scan 8 (build 21) is the test scan: keyframes OK (61 in 161 s, sharpness 745–4193, points project onto frames). The user's zip was in this session's uploads; ask for it again if a new session needs it.
