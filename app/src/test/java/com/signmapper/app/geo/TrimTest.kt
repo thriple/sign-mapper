@@ -2,6 +2,7 @@ package com.signmapper.app.geo
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.util.Random
 
@@ -38,5 +39,15 @@ class TrimTest {
     @Test
     fun emptyInput() {
         assertEquals(0, Trim.keep(FloatArray(0)).size)
+    }
+
+    @Test fun regionHoldsTheKeptCubesAndTheMarginAroundThem() {
+        val pts = floatArrayOf(0.1f, 0.1f, 0.1f, 5.1f, 0.1f, 0.1f)
+        val keep = booleanArrayOf(true, false)
+        val tight = Trim.region(pts, keep, cell = 0.25f, margin = 0)
+        assertTrue(tight.contains(0.2f, 0.2f, 0.2f))
+        assertFalse(tight.contains(0.3f, 0.1f, 0.1f)) // next cube
+        assertFalse(tight.contains(5.1f, 0.1f, 0.1f)) // dropped point's cube
+        assertTrue(Trim.region(pts, keep, cell = 0.25f, margin = 1).contains(0.3f, 0.1f, 0.1f))
     }
 }

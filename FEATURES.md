@@ -74,6 +74,8 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] **"Turn slower"** hint in the live scan while turning skips keyframes for blur (not yet tried on the phone).
 - [x] **Splats** chip in the 3D view once a scan's splats are trained (stage 4): OpenGL ES 3 splat renderer under the usual pins, photo badges and markers, same gestures (one finger turns, two fingers pan and zoom). Linked scans' splats are not shown yet (their points aren't drawn in splat mode either).
 - [x] Keyframes are colour-matched before training: per-frame red/green/blue gains measured against the scan's averaged point colours even out the camera's exposure and white-balance drift.
+- [x] **Training time** choice in Make splats: about 2½, 5, 10, 20, 40 or 60 minutes per scan, turned into training steps (500–30,000) at the speed of this phone's last finished run.
+- [x] **Cropping splats**: training starts from the trimmed points only, and with **Trimmed** on the 3D view hides splats outside the trimmed space (a splat stays if its 25 cm cube holds kept points).
 - [x] Live scans use fixed focus (no focus hunting; the same lens geometry for every keyframe).
 - [ ] Splats in the shared HTML file (stage 5).
 

@@ -45,3 +45,30 @@ fun colorFrames(dir: File, out: File) {
         println("%s  r %.3f g %.3f b %.3f".format(f[0], g[0], g[1], g[2]))
     }
 }
+
+/** Crops a trained splats.ply to the trimmed points' region (as the viewer does) and reports the counts. */
+fun cropSplats(dir: File, ply: File, out: File) {
+    val points = DataInputStream(File(dir, "points.bin").inputStream().buffered()).use { s -> FloatArray(s.readInt() * 3) { s.readFloat() } }
+    val keep = com.signmapper.app.geo.Trim.keep(points)
+    val region = com.signmapper.app.geo.Trim.region(points, keep, margin = (System.getenv("MARGIN") ?: "1").toInt())
+    val cloud = com.signmapper.app.splat.SplatCloud.parse(ply.readBytes())
+    val cropped = cloud.filter(region::contains)
+    println("points kept ${keep.count { it }} of ${keep.size}; splats kept ${cropped.count} of ${cloud.count}")
+    // Write the kept splats back as a PLY with the same header, for viewing.
+    val bytes = ply.readBytes()
+    val end = String(bytes, 0, 8000, Charsets.ISO_8859_1).indexOf("end_header\n") + 11
+    val header = String(bytes, 0, end, Charsets.ISO_8859_1)
+    val stride = header.lines().count { it.startsWith("property") } * 4
+    val n = Regex("element vertex (\\d+)").find(header)!!.groupValues[1].toInt()
+    val bb = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    val o = java.io.ByteArrayOutputStream()
+    var kept = 0
+    val body = java.io.ByteArrayOutputStream()
+    for (i in 0 until n) {
+        val at = end + i * stride
+        if (region.contains(bb.getFloat(at), bb.getFloat(at + 4), bb.getFloat(at + 8))) { body.write(bytes, at, stride); kept++ }
+    }
+    o.write(header.replace("element vertex $n", "element vertex $kept").toByteArray(Charsets.ISO_8859_1))
+    body.writeTo(o)
+    out.writeBytes(o.toByteArray())
+}

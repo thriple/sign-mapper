@@ -6,6 +6,7 @@ import java.io.File
 
 fun main(args: Array<String>) {
     if (args[0] == "colors") return colorFrames(File(args[1]), File(args[2]))
+    if (args[0] == "crop") return cropSplats(File(args[1]), File(args[2]), File(args[3]))
     val dir = File(args[0])
     val points = DataInputStream(File(dir, "points.bin").inputStream().buffered()).use { s ->
         FloatArray(s.readInt() * 3) { s.readFloat() }

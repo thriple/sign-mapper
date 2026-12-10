@@ -67,4 +67,13 @@ class SplatCloudTest {
         SplatSorter(4).sort(centers, floatArrayOf(0f, 0f, -1f), order) // looking down −z
         assertArrayEquals(intArrayOf(1, 2, 0, 3), order)
     }
+
+    @Test fun filterKeepsMatchingSplatsWithTheirData() {
+        val c = SplatCloud.parse(ply(listOf(row(1f, 0f), row(5f, 0f), row(9f, 0f))))
+        val f = c.filter { x, _, _ -> x > 3f }
+        assertEquals(2, f.count)
+        assertArrayEquals(floatArrayOf(5f, 2f, 3f, 9f, 2f, 3f), f.centers, 0f)
+        assertEquals(9f, f.texels[SplatCloud.FLOATS], 0f)
+        assertEquals(c, c.filter { _, _, _ -> true })
+    }
 }

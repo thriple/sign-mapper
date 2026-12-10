@@ -48,6 +48,28 @@ object Trim {
         return BooleanArray(n) { i -> group[keys[i]]?.let { keepGroup[it] } ?: false }
     }
 
+    /**
+     * The space the kept points fill, as cubes of [cell] metres, for cropping things that aren't points
+     * (trained splats). A position is inside when its cube, or one within [margin] cubes of it, holds a kept point.
+     */
+    class Region internal constructor(private val cells: HashSet<Long>, private val cell: Float, private val margin: Int) {
+        fun contains(x: Float, y: Float, z: Float): Boolean {
+            val k = key(x, y, z, cell)
+            val cx = (k shr 42) and MASK; val cy = (k shr 21) and MASK; val cz = k and MASK
+            for (dx in -margin..margin) for (dy in -margin..margin) for (dz in -margin..margin) {
+                if (((cx + dx) shl 42) or ((cy + dy) shl 21) or (cz + dz) in cells) return true
+            }
+            return false
+        }
+    }
+
+    /** The [Region] of the points [keep] marks (as returned by [keep]). */
+    fun region(points: FloatArray, keep: BooleanArray, cell: Float = 0.25f, margin: Int = 1): Region {
+        val cells = HashSet<Long>()
+        for (i in keep.indices) if (keep[i]) cells += key(points[i * 3], points[i * 3 + 1], points[i * 3 + 2], cell)
+        return Region(cells, cell, margin)
+    }
+
     private const val MASK = 0x1FFFFFL
 
     private fun key(x: Float, y: Float, z: Float, cell: Float): Long {

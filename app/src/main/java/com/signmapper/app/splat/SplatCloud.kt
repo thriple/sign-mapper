@@ -15,6 +15,23 @@ import kotlin.math.sqrt
  * Splats with almost no opacity are dropped when loading.
  */
 class SplatCloud(val count: Int, val centers: FloatArray, val texels: FloatArray) {
+    /** The splats whose centres pass [inside]; this cloud itself if all do. */
+    fun filter(inside: (Float, Float, Float) -> Boolean): SplatCloud {
+        val keep = BooleanArray(count) { inside(centers[it * 3], centers[it * 3 + 1], centers[it * 3 + 2]) }
+        val n = keep.count { it }
+        if (n == count) return this
+        val c = FloatArray(n * 3)
+        val t = FloatArray(n * FLOATS)
+        var k = 0
+        for (i in 0 until count) {
+            if (!keep[i]) continue
+            System.arraycopy(centers, i * 3, c, k * 3, 3)
+            System.arraycopy(texels, i * FLOATS, t, k * FLOATS, FLOATS)
+            k++
+        }
+        return SplatCloud(n, c, t)
+    }
+
     companion object {
         const val TEXELS = 7
         const val FLOATS = TEXELS * 4

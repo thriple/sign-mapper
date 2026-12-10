@@ -340,7 +340,8 @@ fun ScanViewerScreen(
     var hasKeyframes by remember { mutableStateOf(false) }
     // Trained splats, drawn by OpenGL under the Canvas overlays in 3D (loaded when first shown).
     var showSplats by rememberSaveable { mutableStateOf(false) }
-    var splatCloud by remember { mutableStateOf<SplatCloud?>(null) }
+    var splatCloud by remember { mutableStateOf<SplatCloud?>(null) } // as trained
+    var splatShown by remember { mutableStateOf<SplatCloud?>(null) }  // cropped like the points when Trimmed is on
     var splatError by remember { mutableStateOf<String?>(null) }
     val splatsDone = SplatJobs.statuses[scanId]?.state == SplatState.DONE
     val splatsReady = remember(splatsDone) { splatsDone && scanStore.splatsFile(scanId).exists() }
@@ -461,6 +462,15 @@ fun ScanViewerScreen(
             .onFailure { splatError = "Couldn't open the splats: ${it.message}" }
     }
 
+    // Trimmed also crops the splats: only those whose 25 cm cube holds kept points stay. That drops the
+    // haze trained outside the room and floaters in empty space (9% of scan 8's splats).
+    LaunchedEffect(splatCloud, trim, ownPoints) {
+        val raw = splatCloud
+        val own = ownPoints
+        splatShown = if (raw == null || !trim || own == null) raw
+        else withContext(Dispatchers.Default) { raw.filter(Trim.region(own, Trim.keep(own), margin = 0)::contains) }
+    }
+
     BackHandler { if (selectedId != null) selectedId = null else onBack() }
 
     val s = scan
@@ -534,7 +544,7 @@ fun ScanViewerScreen(
                 val tapR = with(density) { 24.dp.toPx() }
                 if (mode == ViewMode.THREE_D && splatMode) {
                     val cam = OrbitCamera(yaw, pitch, dist, floatArrayOf(p.center[0] + panX, p.center[1] + panY, p.center[2] + panZ))
-                    val cloud = splatCloud
+                    val cloud = splatShown
                     AndroidView(
                         factory = { SplatGlView(it) },
                         update = { it.show(cloud, cam) },
@@ -701,7 +711,7 @@ fun ScanViewerScreen(
                         }
                     }
                 }
-                if (mode == ViewMode.THREE_D && splatMode && splatCloud == null) {
+                if (mode == ViewMode.THREE_D && splatMode && splatShown == null) {
                     Text(splatError ?: "Loading splats…", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
                 }
                 if (mode == ViewMode.THREE_D && selected == null) {

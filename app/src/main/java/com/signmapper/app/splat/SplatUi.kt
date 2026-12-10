@@ -14,6 +14,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlin.math.roundToInt
 
 /**
  * The viewer's splat row: Make splats, progress with Cancel, or the result with Redo.
@@ -85,6 +87,9 @@ fun SplatBar(scanId: String, scanName: String) {
 fun MakeSplatsDialog(scanIds: List<String>, title: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var charging by remember { mutableStateOf(SplatJobs.onlyWhileCharging) }
+    var choice by remember { mutableStateOf(SplatJobs.MINUTES.indexOf(SplatJobs.minutes).coerceAtLeast(0)) }
+    val minutes = SplatJobs.MINUTES[choice]
+    val steps = SplatJobs.stepsFor(context, minutes)
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -95,6 +100,21 @@ fun MakeSplatsDialog(scanIds: List<String>, title: String, onDismiss: () -> Unit
                     "Trains a photo-real 3D view of $title from its scan frames, on the phone. " +
                         "It runs in the background, one scan at a time, and takes a few minutes per scan. " +
                         "If it's interrupted, it picks up where it left off.",
+                )
+                Text(
+                    "Training time: about ${formatMinutes(minutes)} per scan ($steps steps)",
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                Slider(
+                    value = choice.toFloat(),
+                    onValueChange = { choice = it.roundToInt() },
+                    valueRange = 0f..(SplatJobs.MINUTES.size - 1).toFloat(),
+                    steps = SplatJobs.MINUTES.size - 2,
+                )
+                Text(
+                    "Longer gives sharper detail where you pointed the camera. Views from places you didn't stand " +
+                        "improve less. The time is an estimate from this phone's last run.",
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = charging, onCheckedChange = { charging = it })
@@ -107,7 +127,7 @@ fun MakeSplatsDialog(scanIds: List<String>, title: String, onDismiss: () -> Unit
                 if (Build.VERSION.SDK_INT >= 33 &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                SplatJobs.start(context, scanIds, charging)
+                SplatJobs.start(context, scanIds, charging, minutes)
                 onDismiss()
             }) { Text("Start") }
         },
@@ -118,3 +138,6 @@ fun MakeSplatsDialog(scanIds: List<String>, title: String, onDismiss: () -> Unit
 /** One line for the scan list, or null if the scan has no splat job. */
 @Composable
 fun splatListLabel(scanId: String): String? = SplatJobs.statuses[scanId]?.label()
+
+private fun formatMinutes(m: Float): String =
+    if (m < 1f) "under a minute" else if (m % 1f == 0f) "${m.toInt()} min" else "$m min"

@@ -9,6 +9,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
+import com.signmapper.app.geo.Trim
 import com.signmapper.app.splat.ColorMatch
 import com.signmapper.app.splat.SplatInit
 import org.json.JSONArray
@@ -175,9 +176,21 @@ class ScanStore(context: Context) {
      */
     fun prepareSplatDataset(id: String): Boolean {
         val frames = keyframes(id).filter { File(dir(id), it.file).exists() }
-        val pts = loadPoints(id)
+        val all = loadPoints(id)
+        val allColors = loadColors(id)?.takeIf { it.size == all.size / 3 }
+        // Train from the trimmed points only, so stray points (through windows, depth noise) seed no splats.
+        val keep = Trim.keep(all)
+        val n = keep.count { it }
+        val pts = FloatArray(n * 3)
+        val colors = allColors?.let { IntArray(n) }
+        var k = 0
+        for (i in keep.indices) {
+            if (!keep[i]) continue
+            System.arraycopy(all, i * 3, pts, k * 3, 3)
+            if (colors != null && allColors != null) colors[k] = allColors[i]
+            k++
+        }
         if (frames.size < 3 || pts.size < 9) return false
-        val colors = loadColors(id)?.takeIf { it.size == pts.size / 3 }
         val settings = SplatInit.Settings()
         writeAtomically(File(dir(id), "init.ply"), SplatInit.toPly(SplatInit.build(pts, colors, settings), settings.opacity))
         val matched = if (colors != null) matchFrameColours(id, frames, pts, colors) else frames

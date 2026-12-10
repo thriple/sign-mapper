@@ -67,8 +67,9 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 return Outcome.NEXT
             }
         }
-        val settings = if (resumeIter == 0) SplatJobs.SETTINGS
-        else SplatJobs.SETTINGS.trimEnd('}', ' ') + """, "resume-ply": "${checkpoint.path}", "start-iter": $resumeIter}"""
+        val steps = before?.total?.takeIf { it > 0 } ?: SplatJobs.MIN_STEPS
+        val settings = if (resumeIter == 0) SplatJobs.settings(steps)
+        else SplatJobs.settings(steps).trimEnd('}', ' ') + """, "resume-ply": "${checkpoint.path}", "start-iter": $resumeIter}"""
 
         var status = (before ?: SplatStatus(SplatState.TRAINING)).copy(state = SplatState.TRAINING, iter = resumeIter, note = null)
         SplatJobs.setStatus(ctx, id, status)
@@ -109,6 +110,7 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             }
             result == "finished" -> {
                 SplatJobs.setStatus(ctx, id, status.copy(state = SplatState.DONE, iter = status.total, note = null))
+                SplatJobs.recordSpeed(ctx, status.total, status.seconds)
                 SplatJobs.finish(ctx, id)
                 store.deleteSplatInputs(id) // rebuilt from the scan if needed again
                 Outcome.NEXT
@@ -174,7 +176,7 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     companion object {
         private const val CHANNEL = "splats"
         private const val NOTIFICATION_ID = 4242
-        /** Must match "export-every" in [SplatJobs.SETTINGS]. */
+        /** Must match "export-every" in [SplatJobs.settings]. */
         const val EXPORT_EVERY = 50
     }
 }

@@ -67,11 +67,38 @@ data class SplatStatus(
  */
 object SplatJobs {
     /**
-     * Training settings: Brush's own names plus Memap's (see native/memap-splat/src/lib.rs).
-     * PocketGS-style short run from the soft starting splats; growth on with a cap. Tuned on scan 8 at
-     * 480 px (SPLAT_PLAN.md); 960 px is half the keyframe size.
+     * Training settings for [steps] steps: Brush's own names plus Memap's (see native/memap-splat/src/lib.rs).
+     * Soft starting splats, growth on with a cap; 960 px is half the keyframe size. Brush's learning
+     * rates and growth follow the step count, so it's fixed when a scan is queued (kept in its status).
      */
-    const val SETTINGS = """{"total-train-iters": 500, "max-resolution": 960, "max-splats": 300000, "sh-degree": 1, "export-every": 50}"""
+    fun settings(steps: Int) =
+        """{"total-train-iters": $steps, "max-resolution": 960, "max-splats": 300000, "sh-degree": 1, "export-every": 50}"""
+
+    /** The shortest run (the stage 2 recipe) and the longest offered. */
+    const val MIN_STEPS = 500
+    const val MAX_STEPS = 30000
+
+    /** Training time choices in the Make splats dialog, in minutes. */
+    val MINUTES = listOf(2.5f, 5f, 10f, 20f, 40f, 60f)
+
+    /** Steps that fit in [minutes] at this phone's measured speed, in whole checkpoints. */
+    fun stepsFor(context: Context, minutes: Float): Int {
+        val raw = minutes * 60f * stepsPerSecond(context)
+        return ((raw / 50f).toInt() * 50).coerceIn(MIN_STEPS, MAX_STEPS)
+    }
+
+    /** Training speed of the last finished run on this phone (build 34 on a Pixel 6 Pro: 500 steps in 149 s). */
+    fun stepsPerSecond(context: Context): Float =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("stepsPerSecond", 3.3f)
+
+    /** Remembers a finished run's speed for the next time estimate. */
+    fun recordSpeed(context: Context, steps: Int, seconds: Float) {
+        if (steps < MIN_STEPS || seconds < 10f) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat("stepsPerSecond", steps / seconds).apply()
+    }
+
+    var minutes: Float = MINUTES[0]
+        private set
     const val WORK_NAME = "splats"
     private const val PREFS = "splats"
 
@@ -122,13 +149,21 @@ object SplatJobs {
         private set
 
     fun loadPrefs(context: Context) {
-        onlyWhileCharging = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("charging", false)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        onlyWhileCharging = prefs.getBoolean("charging", false)
+        minutes = prefs.getFloat("minutes", MINUTES[0])
     }
 
-    /** Queues scans for training (again, from the start, if they already have splats). */
-    fun start(context: Context, scanIds: Collection<String>, whileCharging: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("charging", whileCharging).apply()
+    /**
+     * Queues scans for training (again, from the start, if they already have splats), each for about
+     * [trainMinutes]. A paused scan resumes with the length it was queued with.
+     */
+    fun start(context: Context, scanIds: Collection<String>, whileCharging: Boolean, trainMinutes: Float = minutes) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("charging", whileCharging).putFloat("minutes", trainMinutes).apply()
         onlyWhileCharging = whileCharging
+        minutes = trainMinutes
+        val steps = stepsFor(context, trainMinutes)
         val store = ScanStore(context)
         synchronized(lock) {
             val q = queue(context).toMutableList()
@@ -139,7 +174,7 @@ object SplatJobs {
                 if (current?.state != SplatState.PAUSED) store.splatDir(id).deleteRecursively()
                 q += id
                 setStatus(context, id, current?.takeIf { it.state == SplatState.PAUSED }?.copy(state = SplatState.QUEUED)
-                    ?: SplatStatus(SplatState.QUEUED))
+                    ?: SplatStatus(SplatState.QUEUED, total = steps))
             }
             saveQueue(context, q)
         }
