@@ -27,6 +27,8 @@ _Last updated: 2026-12-10_
 
 5. Build 10+ (user feedback after first AR test): editor top bar no longer covered by a zoomed photo; camera badges for photos; camera-coloured points in 3D (`ColorSampler` in `ArRenderer.kt`, `colors.bin`); plan auto-straightened (`wallAngle`) with two-finger twist; plan zoom ignores stray far points. **Untested on the phone**: check colours line up with the real objects (if they look shifted or mirrored, the image-intrinsics projection in `ColorSampler` is the place to look), the plan straightening on a real room, and 3D frame rate in colour mode.
 
+6. Build 11+: **Trim** toggle in the viewer (`geo/Trim.kt`), sharper smoothed plan, **Export** zip (Share icon in the viewer). The user plans to send exported scans from build 9 (no colours yet; the PLY is grey). Use them to tune `Trim.keep` (cell 0.25 m, minCount 4, minShare 0.15) and check plan straightening.
+
 ## Open questions for the user
 - None blocking. Possible extras listed under "Ideas, not agreed" in FEATURES.md.
 

@@ -1,6 +1,13 @@
 package com.signmapper.app.map
 
 import android.graphics.Bitmap
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.core.content.FileProvider
+import com.signmapper.app.geo.Trim
+import java.io.File
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -104,7 +111,7 @@ private fun prepare(points: FloatArray, colors: IntArray?): Prepared {
         minX = min(minX, x); maxX = max(maxX, x); minZ = min(minZ, z); maxZ = max(maxZ, z)
         sx += x; sy += y; sz += z
     }
-    val cell = max(0.03f, max(maxX - minX, maxZ - minZ) / 1500f)
+    val cell = max(0.03f, max(maxX - minX, maxZ - minZ) / 2048f)
     val w = ((maxX - minX) / cell).toInt() + 1
     val h = ((maxZ - minZ) / cell).toInt() + 1
     val counts = IntArray(w * h)
@@ -280,6 +287,8 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
     var ownColors by remember { mutableStateOf<IntArray?>(null) }
     var linked by remember { mutableStateOf<List<Linked>>(emptyList()) }
     var showLinked by remember { mutableStateOf(false) }
+    var trim by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(scanId) {
         // Read through the write queue, so a scan that was just finished is fully saved first.
@@ -296,7 +305,7 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
     }
 
     // Build the plan and 3D data: this scan, plus linked scans moved into place when shown.
-    LaunchedEffect(ownPoints, showLinked, linked) {
+    LaunchedEffect(ownPoints, showLinked, linked, trim) {
         val own = ownPoints ?: return@LaunchedEffect
         val others = if (showLinked) linked else emptyList()
         val p = withContext(Dispatchers.Default) {
@@ -314,7 +323,22 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
                 if (allColors != null && cp != null && cp.size == part.size / 3) cp.copyInto(allColors, k / 3)
                 part.copyInto(all, k); k += part.size
             }
-            prepare(all, allColors)
+            if (trim) {
+                val keep = Trim.keep(all)
+                val kept = keep.count { it }
+                val pts = FloatArray(kept * 3)
+                val cols = allColors?.let { IntArray(kept) }
+                var m = 0
+                for (i in keep.indices) {
+                    if (!keep[i]) continue
+                    if (cols != null && allColors != null) cols[m] = allColors[i]
+                    pts[m * 3] = all[i * 3]; pts[m * 3 + 1] = all[i * 3 + 1]; pts[m * 3 + 2] = all[i * 3 + 2]
+                    m++
+                }
+                prepare(pts, cols)
+            } else {
+                prepare(all, allColors)
+            }
         }
         prep = p
         dist = p.radius * 2.5f
@@ -393,7 +417,29 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
             FilterChip(selected = mode == ViewMode.PLAN, onClick = { mode = ViewMode.PLAN }, label = { Text("Plan") })
             Spacer(Modifier.width(6.dp))
             FilterChip(selected = mode == ViewMode.THREE_D, onClick = { mode = ViewMode.THREE_D }, label = { Text("3D") })
-            Spacer(Modifier.width(4.dp))
+            IconButton(onClick = {
+                val cur = s ?: return@IconButton
+                scope.launch {
+                    val result = AppState.io.async {
+                        runCatching {
+                            val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+                            dir.listFiles()?.forEach { it.delete() }
+                            val safe = cur.name.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().replace(' ', '_').ifEmpty { "scan" }
+                            val out = File(dir, "Memap_$safe.zip")
+                            scanStore.exportZip(cur.id, out)
+                            FileProvider.getUriForFile(context, "${context.packageName}.files", out)
+                        }
+                    }.await()
+                    result.onSuccess { uri ->
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(send, "Export scan"))
+                    }.onFailure { Toast.makeText(context, "Couldn't export: ${it.message}", Toast.LENGTH_LONG).show() }
+                }
+            }) { Icon(Icons.Filled.Share, "Export scan", tint = Color.White) }
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -476,7 +522,7 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
                             nc.translate(planOffset.x, planOffset.y)
                             nc.rotate(planAngle)
                             nc.scale(planScale, planScale)
-                            nc.drawBitmap(pl.bmp, null, RectF(pl.minX, pl.minZ, pl.minX + pl.bmp.width * pl.cell, pl.minZ + pl.bmp.height * pl.cell), null)
+                            nc.drawBitmap(pl.bmp, null, RectF(pl.minX, pl.minZ, pl.minX + pl.bmp.width * pl.cell, pl.minZ + pl.bmp.height * pl.cell), planPaint)
                             nc.restore()
                         }
                         for (m in markerList) {
@@ -527,6 +573,12 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
                 if (p.sample.isEmpty()) {
                     Text("No points were recorded in this scan.", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
                 }
+                FilterChip(
+                    selected = trim,
+                    onClick = { trim = !trim },
+                    label = { Text(if (trim) "Trimmed" else "All points") },
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                )
                 if (mode == ViewMode.THREE_D && p.sampleColors != null) {
                     FilterChip(
                         selected = colorMode,
@@ -639,6 +691,7 @@ private class SplatBuffer {
 }
 
 private val splatPaint = Paint()
+private val planPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
 /**
  * Draws the points in their camera colours as small squares sized to the 4 cm cells they stand for,

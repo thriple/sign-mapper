@@ -6,6 +6,10 @@ import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -178,5 +182,37 @@ class ScanStore(context: Context) {
                 IntArray(n) { inp.readInt() }
             }
         }.getOrNull()
+    }
+
+    /**
+     * Writes the scan to a zip: its own files (scan.json, points.bin, colors.bin) plus points.ply,
+     * a standard coloured point cloud that most 3D tools open. Grey where there is no colour.
+     */
+    fun exportZip(id: String, out: File) {
+        val pts = loadPoints(id)
+        val colors = loadColors(id)?.takeIf { it.size == pts.size / 3 }
+        ZipOutputStream(out.outputStream().buffered()).use { zip ->
+            for (name in listOf("scan.json", "points.bin", "colors.bin")) {
+                val f = File(dir(id), name)
+                if (!f.exists()) continue
+                zip.putNextEntry(ZipEntry(name))
+                f.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+            zip.putNextEntry(ZipEntry("points.ply"))
+            val n = pts.size / 3
+            val header = "ply\nformat binary_little_endian 1.0\nelement vertex $n\n" +
+                "property float x\nproperty float y\nproperty float z\n" +
+                "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n"
+            zip.write(header.toByteArray(Charsets.US_ASCII))
+            val buf = ByteBuffer.allocate(n * 15).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until n) {
+                val c = colors?.get(i)?.takeIf { it != 0 } ?: 0xFF808080.toInt()
+                buf.putFloat(pts[i * 3]).putFloat(pts[i * 3 + 1]).putFloat(pts[i * 3 + 2])
+                buf.put((c shr 16).toByte()).put((c shr 8).toByte()).put(c.toByte())
+            }
+            zip.write(buf.array())
+            zip.closeEntry()
+        }
     }
 }
