@@ -25,7 +25,15 @@ import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -80,6 +88,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -311,6 +320,10 @@ fun ScanViewerScreen(
     var yaw by remember { mutableFloatStateOf(0.6f) }
     var pitch by remember { mutableFloatStateOf(0.6f) }
     var dist by remember { mutableFloatStateOf(0f) }
+    // Two-finger pan in 3D moves the point the camera orbits around (offset from the scan's centre).
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+    var panZ by remember { mutableFloatStateOf(0f) }
     var ownPoints by remember { mutableStateOf<FloatArray?>(null) }
     var ownColors by remember { mutableStateOf<IntArray?>(null) }
     var linked by remember { mutableStateOf<List<Linked>>(emptyList()) }
@@ -371,6 +384,7 @@ fun ScanViewerScreen(
         }
         prep = p
         dist = p.radius * 2.5f
+        panX = 0f; panY = 0f; panZ = 0f
         planAngle = p.wallAngle
         planScale = 0f // refit
     }
@@ -496,7 +510,7 @@ fun ScanViewerScreen(
                         .fillMaxSize()
                         .onSizeChanged { viewSize = it }
                         .pointerInput(mode) {
-                            detectTransformGestures { centroid, pan, zoom, rotation ->
+                            detectTransformWithCount { centroid, pan, zoom, rotation, fingers ->
                                 if (mode == ViewMode.PLAN) {
                                     // Twist with two fingers to turn the plan about the fingers.
                                     val r = Math.toRadians(rotation.toDouble())
@@ -508,10 +522,18 @@ fun ScanViewerScreen(
                                     val z = ns / planScale
                                     planOffset = Offset(centroid.x - (centroid.x - turned.x) * z + pan.x, centroid.y - (centroid.y - turned.y) * z + pan.y)
                                     planScale = ns
+                                } else if (fingers >= 2) {
+                                    // Two fingers: drag the scene along the screen, pinch to zoom.
+                                    val k = dist / (min(size.width, size.height) * 0.9f)
+                                    val cy = cos(yaw); val sy = sin(yaw); val cp = cos(pitch); val sp = sin(pitch)
+                                    // Screen-right and screen-up directions in world space (see Orbit).
+                                    panX -= (cy * pan.x - sp * sy * pan.y) * k
+                                    panY -= (-cp * pan.y) * k
+                                    panZ -= (sy * pan.x + sp * cy * pan.y) * k
+                                    dist = (dist / zoom).coerceIn(0.3f, 500f)
                                 } else {
                                     yaw += pan.x * 0.008f
                                     pitch = (pitch + pan.y * 0.008f).coerceIn(-1.5f, 1.5f)
-                                    dist = (dist / zoom).coerceIn(0.3f, 500f)
                                 }
                             }
                         }
@@ -520,7 +542,7 @@ fun ScanViewerScreen(
                                 val cur = scan ?: return@detectTapGestures
                                 val w = size.width.toFloat()
                                 val h = size.height.toFloat()
-                                val o = Orbit(yaw, pitch, dist, p.center, w, h)
+                                val o = Orbit(yaw, pitch, dist, floatArrayOf(p.center[0] + panX, p.center[1] + panY, p.center[2] + panZ), w, h)
                                 val tmp = FloatArray(3)
                                 fun screenOf(x: Float, y: Float, z: Float): Offset? =
                                     if (mode == ViewMode.PLAN) planToScreen(x, z)
@@ -584,7 +606,7 @@ fun ScanViewerScreen(
                             drawPin(nc, at.x, at.y, pin, pin.id == selectedId, dp)
                         }
                     } else {
-                        val o = Orbit(yaw, pitch, dist, p.center, size.width, size.height)
+                        val o = Orbit(yaw, pitch, dist, floatArrayOf(p.center[0] + panX, p.center[1] + panY, p.center[2] + panZ), size.width, size.height)
                         val tmp = FloatArray(3)
                         if (colorMode && p.sampleColors != null) {
                             drawColored(nc, p.sample, p.sampleColors, o, size.width.toInt(), size.height.toInt(), splat)
@@ -852,4 +874,39 @@ private fun writeHtmlViewer(
     val out = File(sharedDir(context), "Memap_${safeName(name)}_3D.html")
     out.writeText(html)
     return out
+}
+
+/**
+ * Like Compose's detectTransformGestures, but also reports how many fingers are down, so the 3D view
+ * can rotate with one finger and pan with two. Waits for the touch slop first, so taps still work.
+ */
+private suspend fun PointerInputScope.detectTransformWithCount(
+    onGesture: (centroid: Offset, pan: Offset, zoom: Float, rotation: Float, fingers: Int) -> Unit,
+) {
+    awaitEachGesture {
+        var pastSlop = false
+        var panSum = Offset.Zero
+        var zoomSum = 1f
+        val slop = viewConfiguration.touchSlop
+        awaitFirstDown(requireUnconsumed = false)
+        do {
+            val event = awaitPointerEvent()
+            if (event.changes.any { it.isConsumed }) break
+            val fingers = event.changes.count { it.pressed }
+            val zoom = event.calculateZoom()
+            val pan = event.calculatePan()
+            val rotation = event.calculateRotation()
+            if (!pastSlop) {
+                panSum += pan
+                zoomSum *= zoom
+                val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                if (panSum.getDistance() > slop || abs(1 - zoomSum) * centroidSize > slop) pastSlop = true
+            }
+            if (pastSlop) {
+                val centroid = event.calculateCentroid(useCurrent = false)
+                if (zoom != 1f || pan != Offset.Zero || rotation != 0f) onGesture(centroid, pan, zoom, rotation, fingers)
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+    }
 }

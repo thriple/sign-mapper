@@ -44,7 +44,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] **Shutter button**: grabs the AR camera frame (largest CPU image, ~1080p), saves it as a photo with its camera pose, opens it in the mode 1 editor; Back returns to the scan.
 - [x] Saved scan (pins, photo poses, points) reopens in the viewer.
 - [x] **Plan** view (top-down): walls and objects from the points (floor and ceiling left out), pins with labels, photo markers with the direction they faced. Pinch to zoom, drag to pan.
-- [x] **3D** view: points in **camera colours** (sampled from the live feed every 3rd frame and averaged over repeated sightings; drawn as depth-sorted squares sized to their 4 cm cells) or by height (toggle). Scans made before colours show by height only. Drag to rotate, pinch to zoom.
+- [x] **3D** view: points in **camera colours** (sampled from the live feed every 3rd frame and averaged over repeated sightings; drawn as depth-sorted squares sized to their 4 cm cells) or by height (toggle). Scans made before colours show by height only. One finger rotates, two fingers pan (drag) and zoom (pinch).
 - [x] Plan view **straightens itself** to the main walls, and turns with a two-finger twist. Its starting zoom ignores the farthest 2% of points (windows, reflections).
 - [x] **Trim** (on by default, toggle "Trimmed / All points"): drops lone stray points and clusters not touching the main space (things seen through windows, reflections). View only; saved points are untouched.
 - [x] Plan picture up to 2048 cells across (min 3 cm), drawn smoothed, **shaded by how many points stack in each cell** (walls strong, stray streaks faint or hidden).

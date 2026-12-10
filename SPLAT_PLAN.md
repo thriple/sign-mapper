@@ -71,7 +71,7 @@ the raw export carry the splats too.
   standard 3DGS projection of each Gaussian to a 2D ellipse, back-to-front blending.
 - Sorting by depth on a background thread, re-sorted only when the view has moved enough; the last
   order keeps drawing meanwhile.
-- **Splats** joins Points in the 3D view; the same orbit controls; pins, photo badges and markers
+- **Splats** joins Points in the 3D view; the same controls (one finger rotates, two fingers pan and pinch-zoom); pins, photo badges and markers
   drawn on top with the same camera; tap to open/edit as now. Linked scans show their splats moved
   into place. Scans without splats offer Make splats.
 
