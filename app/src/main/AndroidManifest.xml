@@ -12,7 +12,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.SignMapper">
+        android:theme="@style/Theme.Memap">
         <!-- AR is optional: the app installs and mode 1 works without ARCore. -->
         <meta-data android:name="com.google.ar.core" android:value="optional" />
         <activity

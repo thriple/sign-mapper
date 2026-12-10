@@ -251,11 +251,11 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
                         if (share) {
                             val dir = File(context.cacheDir, "shared").apply { mkdirs() }
                             dir.listFiles()?.forEach { it.delete() }
-                            val f = File(dir, "SignMapper_${System.currentTimeMillis()}.jpg")
+                            val f = File(dir, "Memap_${System.currentTimeMillis()}.jpg")
                             f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
                             FileProvider.getUriForFile(context, "${context.packageName}.files", f)
                         } else {
-                            store.saveToGallery(bmp, "SignMapper", "SignMapper_") ?: error("gallery refused the file")
+                            store.saveToGallery(bmp, "Memap", "Memap_") ?: error("gallery refused the file")
                         }
                     } finally {
                         bmp.recycle()
@@ -271,7 +271,7 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
                     }
                     context.startActivity(Intent.createChooser(send, "Share marked photo"))
                 } else {
-                    Toast.makeText(context, "Saved to Pictures/SignMapper", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Saved to Pictures/Memap", Toast.LENGTH_SHORT).show()
                 }
             }.onFailure {
                 Toast.makeText(context, "Export failed: ${it.message}", Toast.LENGTH_LONG).show()

@@ -113,7 +113,7 @@ private fun App() {
         if (ok && f != null && f.length() > 0) {
             importAndOpen {
                 // Keep the untouched original in the gallery too, as the phone camera would.
-                store.copyFileToGallery(f, "SignMapper/Originals")
+                store.copyFileToGallery(f, "Memap/Originals")
                 store.importPhoto(f).also { f.delete() }
             }
         }

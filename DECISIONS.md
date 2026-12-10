@@ -31,7 +31,7 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - **Photos are copied into app storage**, upright and capped at 4096 px on the long edge (the Pixel's 12.5 MP photos fit uncapped). Marks are stored in image pixel coordinates.
 - **One renderer** (`MarkRenderer`) draws marks on screen, in exports and in thumbnails, so what you see is what is saved. Sizes are relative to the photo's long edge.
 - **Storage is JSON per photo** (`files/photos/<id>/doc.json`), so mode 2 can add fields (pose, pin links) without migrations.
-- **The camera original is also copied to `Pictures/SignMapper/Originals`**, so photos aren't only inside the app (uninstalling the app deletes its storage).
+- **The camera original is also copied to `Pictures/Memap/Originals`**, so photos aren't only inside the app (uninstalling the app deletes its storage).
 - **Labels are horizontal**, offset beside the line, not rotated along it: easier to read.
 
 ## 2026-12-10: Mode 1 tweaks after first use
@@ -51,6 +51,14 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - **The shutter button grabs a ~1080p photo from the AR feed** and auto-pins it with its pose; the user accepted the lower resolution. Switching to the full camera would break tracking.
 - **Pins can be placed live and later** (from saved frames), and edited afterwards.
 - **Build order:** mode 1 first (usable sooner), then AR, then markers.
+
+## 2026-12-10: Name and markers
+
+- **The app is called Memap** (the user's logo). Visible names changed: app label, home title, `Pictures/Memap` folders, file and build names. The package ID stays `com.signmapper.app` (changing it would install as a separate app and lose saved data) and the repository keeps its name.
+- **Markers are random high-contrast patterns, not QR codes.** ARCore's image tracking (Augmented Images) needs many distinct corners and no repeated tiles; QR codes are grids of identical squares and different codes look alike to it. Each marker is a seeded random shape pattern with a thick frame and a big number in one corner (for people, and to break symmetry).
+- **One marker per sheet, pattern 7.5 in (190.5 mm) wide.** ARCore detects an image only once it fills a good part of the camera view (Google's guidance: about a quarter of the frame), so bigger markers are found from farther away (roughly arm's length for a full page, versus a few inches for a quarter page). The app will be told the printed size, so pages must be printed at 100%.
+- **The pattern files are part of the app** (`assets/markers/`), and the generator is seeded, so printed markers and the app always match. Don't change a pattern after it's been printed and used.
+- Not yet verified with Google's image-quality tool (`arcoreimg`), which can't be downloaded here; check detection on the phone when Phase 3 is built.
 
 ## 2026-12-10: Mode 2, first version
 

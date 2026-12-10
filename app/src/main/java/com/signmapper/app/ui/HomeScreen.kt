@@ -85,7 +85,7 @@ fun HomeScreen(
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Sign Mapper", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+        Text("Memap", style = MaterialTheme.typography.headlineMedium, color = Color.White)
         Spacer(Modifier.height(8.dp))
         TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Photos") })

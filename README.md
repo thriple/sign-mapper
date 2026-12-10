@@ -1,4 +1,4 @@
-# Sign Mapper
+# Memap
 
 An Android app (built for the Pixel 6 Pro) for recording field measurements on photos, with a planned AR mode for mapping where things are in a room or around a building. Everything runs on the phone, offline: no computer or data connection needed in the field.
 

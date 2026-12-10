@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SignMapper"
+rootProject.name = "Memap"
 
 include(":app")

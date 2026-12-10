@@ -18,6 +18,14 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Scan storage | `…/data/ScanStore.kt` | `Scan`, `Pin`, `PhotoPin` models and JSON; `points.bin`. |
 | Tests | `app/src/test/java/com/signmapper/app/measure/MeasureTest.kt` | Parser and formatter unit tests; run in CI before every build. |
 
+## Markers (Phase 3 prep)
+
+| File | What |
+|---|---|
+| `tools/make_markers.py` | Generates the markers (seeded, reproducible). Run from the repo root. |
+| `markers/Memap-markers.pdf` | Print file: 8 markers, one per US Letter page, print at 100%. |
+| `app/src/main/assets/markers/marker_NN.png` | The same patterns, bundled for the app's future marker tracking (printed width 0.1905 m). |
+
 ## Data on the phone
 
 | Where | What |
@@ -27,8 +35,8 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | `files/photos/<id>/thumb.jpg` | 480 px thumbnail with marks. |
 | `cache/captures/` | Temporary camera output before import. |
 | `cache/shared/` | Temporary file for Share. |
-| `Pictures/SignMapper/` | Exported marked-up copies. |
-| `Pictures/SignMapper/Originals/` | Unmarked camera originals. |
+| `Pictures/Memap/` | Exported marked-up copies. |
+| `Pictures/Memap/Originals/` | Unmarked camera originals. |
 | `files/scans/<id>/scan.json` | `{id, name, created, pins: [{id, x, y, z, color, inches?, note}], photos: [{photoId, pose[7], intrinsics[6], rotation}]}`; world coordinates in metres, Y up (ARCore). |
 | `files/scans/<id>/points.bin` | Point count (int) then x, y, z floats (big-endian, `DataOutputStream`). |
 | Shared preferences `editor` | Last-used colour (`color`) and pin colour (`pinColor`). |

@@ -6,7 +6,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 ## Phase 1: Mode 1, photo measurement (built)
 
 ### Photos
-- [x] Take a photo with the phone's camera app (full resolution); the original is also saved to `Pictures/SignMapper/Originals`.
+- [x] Take a photo with the phone's camera app (full resolution); the original is also saved to `Pictures/Memap/Originals`.
 - [x] Pick a photo from the gallery (Android photo picker, no permissions).
 - [x] "Next photo" button in the editor goes straight to the camera for the next angle or closeup.
 - [x] Photo list on the home screen with marked-up thumbnails; tap to reopen and edit, long-press to delete.
@@ -32,7 +32,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 
 ### Saving
 - [x] Marks are saved as you go and can be edited later.
-- [x] **Save** writes a marked-up copy to `Pictures/SignMapper`; saving again after edits makes a new copy.
+- [x] **Save** writes a marked-up copy to `Pictures/Memap`; saving again after edits makes a new copy.
 - [x] **Share** sends a marked-up copy to any app.
 
 ## Phase 2: Mode 2, AR mapping (first version built, not yet tested on the phone)
@@ -52,7 +52,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [ ] Move a pin after placing it (delete and re-add for now).
 
 ## Phase 3: Markers (planned)
-- [ ] Printable black-and-white markers (put on doorways).
+- [x] Printable black-and-white markers: `markers/Memap-markers.pdf`, 8 markers, one per US Letter page (pattern 7.5 in wide). Made by `tools/make_markers.py`; the app's copies are in `app/src/main/assets/markers/`.
 - [ ] Marker tracking to reduce drift and re-align a scan.
 - [ ] Use shared markers to connect neighbouring scans.
 

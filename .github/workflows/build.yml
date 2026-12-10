@@ -39,19 +39,19 @@ jobs:
           echo "::error title=Build failed::${msg:-see log}"
 
       - name: Name the APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "signmapper-${{ github.run_number }}.apk"
+        run: cp app/build/outputs/apk/debug/app-debug.apk "memap-${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: signmapper-apk
-          path: signmapper-*.apk
+          name: memap-apk
+          path: memap-*.apk
 
       - name: Publish to Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "build-${{ github.run_number }}" "signmapper-${{ github.run_number }}.apk"
+          gh release create "build-${{ github.run_number }}" "memap-${{ github.run_number }}.apk"
           --target "${{ github.sha }}"
-          --title "Sign Mapper build ${{ github.run_number }}"
+          --title "Memap build ${{ github.run_number }}"
           --notes "Built from ${{ github.ref_name }} @ ${{ github.sha }}. Open this page on your phone, download the APK below and tap it to install."
           --latest

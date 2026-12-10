@@ -1,4 +1,4 @@
-# Sign Mapper
+# Memap
 
 Android app (Kotlin, Jetpack Compose) for photo measurement markup and, later, AR mapping. Start with:
 
