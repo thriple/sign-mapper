@@ -181,3 +181,17 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - Limits: only drift between visits to a marker is fixed, and the blend assumes drift grows evenly
   in time. Points are de-duplicated in 4 cm cubes while scanning, so a doubled wall becomes two
   overlapping layers after the fix rather than merging; trimming and splat training handle that.
+
+## 2026-12-10: Filling blank surfaces from ARCore planes
+
+- Plain walls, ceilings and floors came out with few or no points, so splats had nothing to start
+  from there. Without lidar, depth needs texture; ARCore's planes are found from textured edges and
+  stretched across the blank middle.
+- Chosen (user agreed): in the depth pass (every 15th frame), pixels with no confident depth are
+  cast onto ARCore's tracked planes (`geo/PlaneFill.kt`, pure and tested); a hit inside a plane's
+  outline, 0.2–5 m away, becomes a point coloured from the camera, with the usual 4 cm
+  de-duplication and its time for drift correction. If the unsure depth says something stands
+  more than 15 cm in front of the plane, the pixel is skipped, so furniture colours aren't painted
+  onto the wall behind.
+- Not done: guessing flat surfaces after the scan from the points (can bridge doorways and windows),
+  or ARCore's smoothed depth (interpolated guesses that bulge). Revisit if planes leave gaps.

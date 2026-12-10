@@ -25,6 +25,8 @@ import com.google.ar.core.ImageMetadata
 import com.google.ar.core.Plane
 import com.google.ar.core.Point
 import com.google.ar.core.Session
+import com.signmapper.app.geo.FlatPlane
+import com.signmapper.app.geo.PlaneFill
 import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.NotYetAvailableException
@@ -199,7 +201,7 @@ class ArRenderer(
         } else null
         try {
             collectFeaturePoints(frame, sampler)
-            if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler)
+            if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler, flatPlanes(session))
             // Keyframe candidates on every 6th frame (5 a second) keep the render thread light.
             if (sampler != null && frameNo % 6 == 0L && live.keyframeCount < MAX_KEYFRAMES) {
                 val exposure = try {
@@ -398,7 +400,18 @@ class ArRenderer(
     }
 
     /** Back-projects confident raw depth samples into world points (denser walls than feature points). */
-    private fun collectDepth(frame: Frame, camera: Camera, sampler: ColorSampler?) {
+    /** ARCore's current floors, walls and ceilings, for filling blank stretches the depth misses. */
+    private fun flatPlanes(session: Session): List<FlatPlane> = try {
+        session.getAllTrackables(Plane::class.java)
+            .filter { it.trackingState == TrackingState.TRACKING && it.subsumedBy == null }
+            .map { p ->
+                val c = p.centerPose
+                val poly = p.polygon
+                FlatPlane(c.translation, c.xAxis, c.yAxis, c.zAxis, FloatArray(poly.remaining()).also { poly.get(it) })
+            }
+    } catch (e: Exception) { emptyList() }
+
+    private fun collectDepth(frame: Frame, camera: Camera, sampler: ColorSampler?, planes: List<FlatPlane>) {
         val now = live.now()
         val depth: Image
         val conf: Image
@@ -431,6 +444,8 @@ class ArRenderer(
             val pose = camera.pose
             val local = FloatArray(3)
             val world = FloatArray(3)
+            val eye = pose.translation
+            val ray = FloatArray(3)
             fun mmAt(uu: Int, vv: Int): Int =
                 if (uu < 0 || vv < 0 || uu >= dw || vv >= dh) 0
                 else dBuf.getShort(vv * dPlane.rowStride + uu * dPlane.pixelStride).toInt() and 0xFFFF
@@ -458,6 +473,21 @@ class ArRenderer(
                         local[2] = -d
                         pose.transformPoint(local, 0, world, 0)
                         live.points.add(world[0], world[1], world[2], sampler?.colorAt(world[0], world[1], world[2]) ?: 0, now)
+                    } else if (planes.isNotEmpty() && sampler != null && (mm == 0 || cf < 200)) {
+                        // No sure depth here (blank wall, ceiling, floor): if the pixel looks onto one of
+                        // ARCore's planes, put a point where it lands. Skipped when even the unsure depth
+                        // says something stands well in front of the plane (furniture, a person).
+                        local[0] = (u - cx) / fx; local[1] = (cy - v) / fy; local[2] = -1f
+                        val len = kotlin.math.sqrt(local[0] * local[0] + local[1] * local[1] + 1f)
+                        local[0] /= len; local[1] /= len; local[2] /= len
+                        pose.rotateVector(local, 0, ray, 0)
+                        val t = PlaneFill.hit(eye, ray, planes)
+                        val depthAlongRay = if (mm == 0) Float.MAX_VALUE else mm / 1000f * len
+                        if (t > 0f && depthAlongRay > t - 0.15f) {
+                            world[0] = eye[0] + ray[0] * t; world[1] = eye[1] + ray[1] * t; world[2] = eye[2] + ray[2] * t
+                            val color = sampler.colorAt(world[0], world[1], world[2])
+                            if (color != 0) live.points.add(world[0], world[1], world[2], color, now)
+                        }
                     }
                     u += 2
                 }

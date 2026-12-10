@@ -22,6 +22,7 @@ _Last updated: 2026-12-10_
 - 3D view pans with two fingers (one finger rotates); built on CI, not yet tried on the phone.
 - Linked-rooms test is still pending from the user.
 
+- **Blank-surface fill from ARCore planes** (after build 54, untested): ask whether plain walls and ceilings now show up in points and splats, and whether anything wrong appears (points through doorways or windows, a second layer behind furniture).
 - **Drift correction with markers** (after build 54, untested): test by seeing a marker for 2–3 s at the start of a scan, walking a loop, and looking at it again before Done; the View options sheet then says how much was corrected. Ask for the raw zip (it now has `times.bin` and the uncorrected `points.raw.bin`) to compare before/after walls.
 - **UI refinement plan** in `UI_PLAN.md`: all 8 items built (2026-12-10, user said "continue with the UI plan"); untested on the phone. Ask: does the Plan | Points | Splats switch and the options sheet feel right, are the Home thumbnails upright, is "min left" close.
 
