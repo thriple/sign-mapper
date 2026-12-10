@@ -1,7 +1,7 @@
 # Features
 
 Status: **built** = code written; **verified** = tested on the phone; **planned** = not started.
-Nothing has been verified on a phone yet (see HANDOFF.md).
+Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a phone yet (see HANDOFF.md).
 
 ## Phase 1: Mode 1, photo measurement (built)
 

@@ -4,13 +4,12 @@ _Last updated: 2026-12-10_
 
 ## Where we are
 
-- **Phase 1 (mode 1, photo measurement) is written but has never been compiled or run.** The development container can't download the Android SDK, so the first compile happens on GitHub Actions.
-- The spoken-number parser (`Measure.kt`) **is tested**: all 8 test groups in `MeasureTest.kt` pass locally on the JVM.
-- **The first push was refused** by GitHub (the Claude GitHub App doesn't cover `thriple/sign-mapper` yet). The commits are on branch `claude/practical-wright-kh3c6r` in the session's local clone. Once access is fixed: push that branch; the workflow runs on any branch.
+- **Phase 1 (mode 1, photo measurement) builds on GitHub Actions** (build-1 green: unit tests pass, APK published to Releases). **Not yet tested on the phone.**
+- Work is on branch `claude/practical-wright-kh3c6r`; the workflow builds every branch.
 
 ## Next steps
 
-1. Get the push through, then watch the first build. Expect compile errors on a first build; fix from the red `e:` lines in the Actions log. Check results: `gh api repos/thriple/sign-mapper/releases --jq '.[0].tag_name'` (the Actions API is blocked from the container).
+1. After each push, check the build: `gh api "repos/thriple/sign-mapper/commits/<branch>/check-runs" --jq '.check_runs[] | {status, conclusion}'` and `gh api repos/thriple/sign-mapper/releases --jq '.[0].tag_name'`. Run logs can't be read from the container; ask the user for the red `e:` lines if a build fails.
 2. User installs from `https://github.com/thriple/sign-mapper/releases/latest` and tests mode 1 on the Pixel 6 Pro. Things to check:
    - voice entry offline (airplane mode) and how Google formats spoken fractions;
    - drawing precision with a finger, label sizes on real photos, colours in sunlight;
