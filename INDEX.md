@@ -19,6 +19,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Scan groups | `…/data/ScanStore.kt` (`ScanGroup`, `groups`, `setGroup`, `updateGroup`), `…/ui/HomeScreen.kt` (`ScansTab`, `ScanRow`, `GroupDialog`) | Select scans (long-press), group with a name and colour, list sorted under group headers. |
 | 3D view for sharing | `…/export/HtmlExport.kt` (pure Kotlin), `app/src/main/assets/viewer/viewer.html` (WebGL viewer template), `writeHtmlViewer` in `…/map/ScanViewerScreen.kt` | One self-contained HTML file; test: `app/src/test/…/export/HtmlExportTest.kt`. |
 | Splat plan | `SPLAT_PLAN.md` | Phase 4 plan, research and status. |
+| Splat trainer (native) | `native/memap-splat/src/lib.rs` (training loop, settings as JSON, checkpoints), `native/memap-splat/src/jni_api.rs` (JNI), `native/memap-splat/src/bin/memap-splat-train.rs` (desktop runner for tests), `native/crates/` (vendored Brush, cuts listed in `native/NOTICE.md`), `…/splat/SplatNative.kt` (Kotlin side) | Rust, built for arm64 by CI with cargo-ndk into `app/src/main/jniLibs/` (not committed). Settings: Brush's own names in kebab-case (e.g. `total-train-iters`) plus Memap's (`export-every`, `eval-every`, `eval-save-images`, `resume-ply`, `start-iter`, `seed`); unknown names are an error. |
 | Keyframes | `…/ar/KeyframeRecorder.kt` (picks frames: motion gate, sharpness, spacing; render thread), `LiveScan.addKeyframe` (JPEG in background), `ScanStore.addKeyframe` / `keyframes`, `…/export/Transforms.kt` (Nerfstudio `transforms.json`, tested in `TransformsTest.kt`) | Camera frames + poses for splat training. |
 | Point trimming | `…/geo/Trim.kt` | Pure Kotlin: keeps points in connected dense groups (drops strays, window/reflection clusters). Tests: `app/src/test/…/geo/TrimTest.kt`. |
 | Marker alignment | `…/geo/Align.kt` | `YawTransform` (turn about Y + shift), `Align.between()` (one shared marker), `Align.link()` (chains of scans). Pure Kotlin; tests in `app/src/test/java/com/signmapper/app/geo/AlignTest.kt`. |
@@ -54,7 +55,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 
 | File | Purpose |
 |---|---|
-| `.github/workflows/build.yml` | On every push: run unit tests, build the debug APK (kept as a run artifact). A manual run with `release` ticked also publishes it to Releases as `build-<run number>`. On failure, the error lines become an annotation: read them with `gh api repos/thriple/sign-mapper/check-runs/<id>/annotations`. |
+| `.github/workflows/build.yml` | On every push: build the splat trainer (Rust, cargo-ndk, cached), run unit tests, build the debug APK (kept as a run artifact). A manual run with `release` ticked also publishes it to Releases as `build-<run number>`. On failure, the error lines become an annotation: read them with `gh api repos/thriple/sign-mapper/check-runs/<id>/annotations`. |
 | `app/build.gradle.kts` | App config: package `com.signmapper.app`, minSdk 29, versionCode = GitHub run number, signing with `debug.keystore`. |
 | `gradle/libs.versions.toml` | Dependency versions. |
 | `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `gradle/wrapper/` | Gradle setup (CI installs Gradle 9.3.1; no wrapper jar needed). |

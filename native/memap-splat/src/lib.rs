@@ -1,0 +1,371 @@
+//! Memap's splat trainer.
+//!
+//! Trains Gaussian splats for one scan with Brush's training core (vendored in `../crates`).
+//! Input: a Nerfstudio dataset folder (`transforms.json`, `keyframes/`, and the starting splats
+//! named by `ply_file_path`). Output: `checkpoint.ply` every few steps and `splats.ply` at the end,
+//! both standard 3DGS PLY files.
+//!
+//! Settings come as JSON. Every Brush training, model and dataset setting can be set by its
+//! kebab-case name (for example `"total-train-iters": 500`), plus Memap's own keys in
+//! [`RunConfig`]. Unknown keys are an error, so a typo doesn't silently fall back to a default.
+
+use anyhow::{Context, Result, anyhow, bail};
+use brush_dataset::{load_dataset, scene_loader::SceneLoader};
+use brush_render::gaussian_splats::{SplatRenderMode, Splats};
+use brush_train::{
+    eval::eval_stats,
+    msg::RefineStats,
+    to_init_splats,
+    train::{BOUND_PERCENTILE, SplatTrainer, get_splat_bounds},
+};
+use brush_vfs::BrushVfs;
+use burn::module::Module;
+use burn_wgpu::{RuntimeOptions, WgpuDevice, graphics::AutoGraphicsApi};
+use clap::{Args, Parser};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use web_time::{Duration, Instant};
+
+#[cfg(target_os = "android")]
+mod jni_api;
+
+/// Memap's own settings (Brush's are flattened alongside in [`Settings`]).
+#[derive(Clone, Debug, Args, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct RunConfig {
+    /// Random seed.
+    #[arg(long, default_value = "42")]
+    pub seed: u64,
+    /// Write `checkpoint.ply` every this many steps (0 = only at the end).
+    #[arg(long, default_value = "100")]
+    pub export_every: u32,
+    /// Measure held-out views every this many steps (0 = only at the end). Needs
+    /// `eval-split-every` so some keyframes are held out.
+    #[arg(long, default_value = "0")]
+    pub eval_every: u32,
+    /// Save held-out renders as PNG under `<out>/eval_<step>/`.
+    #[arg(long, default_value = "false")]
+    pub eval_save_images: bool,
+    /// Continue from this splat PLY (a checkpoint) instead of the dataset's starting splats.
+    #[arg(long)]
+    pub resume_ply: Option<String>,
+    /// Step to continue from (with `resume-ply`).
+    #[arg(long, default_value = "0")]
+    pub start_iter: u32,
+}
+
+#[derive(Clone, Parser, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Settings {
+    #[clap(flatten)]
+    #[serde(flatten)]
+    pub train: brush_train::config::TrainConfig,
+    #[clap(flatten)]
+    #[serde(flatten)]
+    pub model: brush_dataset::config::ModelConfig,
+    #[clap(flatten)]
+    #[serde(flatten)]
+    pub load: brush_dataset::config::LoadDatasetConfig,
+    #[clap(flatten)]
+    #[serde(flatten)]
+    pub run: RunConfig,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::parse_from([""])
+    }
+}
+
+impl Settings {
+    /// Brush's defaults with the given JSON object's keys applied on top.
+    pub fn from_json(json: &str) -> Result<Self> {
+        let mut base = serde_json::to_value(Self::default())?;
+        let overrides: serde_json::Value = if json.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(json).context("Settings are not valid JSON")?
+        };
+        let (Some(base_map), Some(over_map)) = (base.as_object_mut(), overrides.as_object()) else {
+            bail!("Settings must be a JSON object");
+        };
+        for (key, value) in over_map {
+            if !base_map.contains_key(key) {
+                bail!("Unknown setting: {key}");
+            }
+            base_map.insert(key.clone(), value.clone());
+        }
+        Ok(serde_json::from_value(base)?)
+    }
+}
+
+/// Progress reported to the caller.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Progress {
+    /// Steps done.
+    pub iter: u32,
+    /// Steps in the whole run.
+    pub total: u32,
+    pub splats: u32,
+    /// Training time so far.
+    pub elapsed: Duration,
+    /// Latest held-out average, when measured.
+    pub eval: Option<EvalResult>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EvalResult {
+    pub iter: u32,
+    pub psnr: f32,
+    pub ssim: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Finished,
+    /// The caller asked to stop; `checkpoint.ply` holds the latest state.
+    Cancelled,
+}
+
+pub const CHECKPOINT_NAME: &str = "checkpoint.ply";
+pub const FINAL_NAME: &str = "splats.ply";
+
+fn burn_options() -> RuntimeOptions {
+    RuntimeOptions {
+        tasks_max: 64,
+        memory_config: burn_wgpu::MemoryConfiguration::ExclusivePages,
+    }
+}
+
+static DEVICE: std::sync::OnceLock<burn::tensor::Device> = std::sync::OnceLock::new();
+
+/// The GPU device (Vulkan on Android), set up once per process.
+pub async fn device() -> burn::tensor::Device {
+    if let Some(d) = DEVICE.get() {
+        return d.clone();
+    }
+    burn_wgpu::init_setup_async::<AutoGraphicsApi>(&WgpuDevice::default(), burn_options()).await;
+    let d: burn::tensor::Device = WgpuDevice::default().into();
+    let _ = DEVICE.set(d.clone());
+    DEVICE.get().cloned().unwrap_or(d)
+}
+
+/// Runs one training job to the end or until `progress` returns false.
+pub fn train_blocking(
+    dataset_dir: &Path,
+    out_dir: &Path,
+    settings: &Settings,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<Outcome> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(train(dataset_dir, out_dir, settings, progress))
+}
+
+pub async fn train(
+    dataset_dir: &Path,
+    out_dir: &Path,
+    settings: &Settings,
+    progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<Outcome> {
+    let device = device().await;
+    device.seed(settings.run.seed);
+    tokio::fs::create_dir_all(out_dir)
+        .await
+        .with_context(|| format!("Creating {}", out_dir.display()))?;
+
+    let vfs = Arc::new(
+        BrushVfs::from_path(dataset_dir)
+            .await
+            .with_context(|| format!("Reading {}", dataset_dir.display()))?,
+    );
+    let loaded = load_dataset(vfs.clone(), &settings.load).await?;
+    for warning in &loaded.warnings {
+        log::warn!("{warning}");
+    }
+    let dataset = loaded.dataset;
+
+    let render_mode = settings.train.render_mode.unwrap_or(SplatRenderMode::Default);
+    let max_splats = settings.train.max_splats as usize;
+
+    // Starting splats: a checkpoint to resume from, else the dataset's `ply_file_path`.
+    let (init_data, up_axis) = if let Some(path) = &settings.run.resume_ply {
+        let file = tokio::fs::File::open(path)
+            .await
+            .with_context(|| format!("Opening {path}"))?;
+        let msg = brush_serde::load_splat_from_ply(tokio::io::BufReader::new(file), None).await?;
+        (msg.data, msg.meta.up_axis)
+    } else {
+        let msg = loaded
+            .init_splat
+            .ok_or_else(|| anyhow!("The dataset names no starting splats (ply_file_path)"))?;
+        (msg.data, msg.meta.up_axis)
+    };
+    let init = to_init_splats(init_data.subsample(max_splats), render_mode, &device)
+        .with_sh_degree(settings.model.sh_degree);
+    let up_axis = up_axis.or(Some(dataset.estimate_up()));
+
+    let mut splats: Splats = init;
+    let bounds = get_splat_bounds(splats.clone(), BOUND_PERCENTILE).await;
+    device.memory_cleanup();
+
+    let mut loader = SceneLoader::new(&dataset.train, settings.run.seed, &settings.load);
+    let mut view_cams = Vec::with_capacity(dataset.train.views.len());
+    for view in dataset.train.views.iter() {
+        let (w, h) = view.image.dimensions().await.unwrap_or((1, 1));
+        view_cams.push((view.camera.position, view.camera.focal(glam::uvec2(w, h)).x));
+    }
+    let mut trainer = SplatTrainer::new_seeded(&settings.train, &device, bounds, settings.run.seed);
+    trainer.set_view_cams(view_cams);
+
+    let total = settings.train.total_train_iters;
+    let units = settings.load.units_per_meter;
+    let mut elapsed = Duration::ZERO;
+    let mut last_eval = None;
+    let mut iter = settings.run.start_iter.min(total);
+
+    while iter < total {
+        let t0 = Instant::now();
+        let batch = loader.next_batch().await;
+        let (stepped, _stats) = trainer.step(batch, splats.train()).await;
+        splats = stepped.valid();
+
+        let progress_frac = iter as f32 / total as f32;
+        let refine: Option<RefineStats> = if iter > 0
+            && iter.is_multiple_of(settings.train.refine_every)
+            && progress_frac <= 0.95
+        {
+            let (refined, stats) = trainer.refine(iter, splats).await;
+            splats = refined;
+            Some(stats)
+        } else {
+            None
+        };
+        if let Some(r) = refine {
+            log::info!(
+                "step {iter}: refine +{} -{} = {}",
+                r.num_added,
+                r.num_pruned,
+                r.total_splats
+            );
+        }
+
+        iter += 1;
+        elapsed += t0.elapsed();
+        let last = iter == total;
+
+        let every = settings.run.eval_every;
+        if dataset.eval.is_some() && ((every > 0 && iter.is_multiple_of(every)) || last) {
+            let save = settings.run.eval_save_images.then(|| out_dir.join(format!("eval_{iter}")));
+            last_eval = run_eval(&device, &splats, dataset.eval.as_ref(), iter, save).await?;
+            if let Some(e) = last_eval {
+                log::info!("step {iter}: held-out PSNR {:.2}, SSIM {:.3}", e.psnr, e.ssim);
+            }
+        }
+
+        let export_every = settings.run.export_every;
+        if !last && export_every > 0 && iter.is_multiple_of(export_every) {
+            write_ply(&splats, out_dir, CHECKPOINT_NAME, up_axis, units).await?;
+        }
+
+        let keep_going = progress(Progress {
+            iter,
+            total,
+            splats: splats.num_splats(),
+            elapsed,
+            eval: last_eval,
+        });
+        if !keep_going && !last {
+            write_ply(&splats, out_dir, CHECKPOINT_NAME, up_axis, units).await?;
+            return Ok(Outcome::Cancelled);
+        }
+    }
+
+    write_ply(&splats, out_dir, FINAL_NAME, up_axis, units).await?;
+    let _ = tokio::fs::remove_file(out_dir.join(CHECKPOINT_NAME)).await;
+    Ok(Outcome::Finished)
+}
+
+async fn run_eval(
+    device: &burn::tensor::Device,
+    splats: &Splats,
+    scene: Option<&brush_dataset::scene::Scene>,
+    iter: u32,
+    save_dir: Option<PathBuf>,
+) -> Result<Option<EvalResult>> {
+    let Some(scene) = scene.filter(|s| !s.views.is_empty()) else {
+        return Ok(None);
+    };
+    let (mut psnr, mut ssim) = (0.0, 0.0);
+    for view in scene.views.iter() {
+        let img = view.image.load().await?;
+        let sample = eval_stats(
+            splats.clone(),
+            &view.camera,
+            img,
+            view.image.alpha_mode(),
+            device,
+        )
+        .await?;
+        psnr += sample.psnr.clone().into_scalar_async::<f32>().await?;
+        ssim += sample.ssim.clone().into_scalar_async::<f32>().await?;
+        if let Some(dir) = &save_dir {
+            let name = view
+                .image
+                .path()
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "view".into());
+            tokio::fs::create_dir_all(dir).await?;
+            sample.save_to_disk(&dir.join(format!("{name}.png"))).await?;
+        }
+    }
+    let n = scene.views.len() as f32;
+    Ok(Some(EvalResult {
+        iter,
+        psnr: psnr / n,
+        ssim: ssim / n,
+    }))
+}
+
+/// Writes atomically (temp file, then rename) so a killed process never leaves half a file.
+async fn write_ply(
+    splats: &Splats,
+    dir: &Path,
+    name: &str,
+    up_axis: Option<glam::Vec3>,
+    units_per_meter: f32,
+) -> Result<()> {
+    let bytes = brush_serde::splat_to_ply(splats.clone().scaled(units_per_meter), up_axis).await?;
+    let tmp = dir.join(format!("{name}.tmp"));
+    tokio::fs::write(&tmp, bytes).await?;
+    tokio::fs::rename(&tmp, dir.join(name)).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_overrides_brush_defaults() {
+        let s = Settings::from_json(r#"{"total-train-iters": 500, "export-every": 50}"#).unwrap();
+        assert_eq!(s.train.total_train_iters, 500);
+        assert_eq!(s.run.export_every, 50);
+        // Untouched keys keep Brush's defaults.
+        assert_eq!(s.train.refine_every, Settings::default().train.refine_every);
+    }
+
+    #[test]
+    fn unknown_setting_is_an_error() {
+        assert!(Settings::from_json(r#"{"total-train-itres": 500}"#).is_err());
+    }
+
+    #[test]
+    fn empty_json_is_defaults() {
+        let s = Settings::from_json("").unwrap();
+        assert_eq!(s.train.total_train_iters, 30000);
+    }
+}

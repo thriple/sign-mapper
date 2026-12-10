@@ -12,12 +12,14 @@ _Last updated: 2026-12-10_
 
 ## Start here next session
 
-**Phase 4 is one plan to one release: `SPLAT_PLAN.md`, "The plan to the release".** Current stage: **1 (Brush as a native library), not started.**
+**Phase 4 is one plan to one release: `SPLAT_PLAN.md`, "The plan to the release".** Current stage: **2 (starting splats and recipe)**. Stage 1 is done; see SPLAT_PLAN Status for the local test recipe. First check that CI built the native library (the check run turns red with `error` lines if cargo-ndk failed).
 
 - Pushes no longer publish releases (only a manual workflow run with "release" does). Don't release until stage 6.
 - Scan 8 (build 21) is the test scan: keyframes OK (61 in 161 s, sharpness 745–4193, points project onto frames). The user's zip was in this session's uploads; ask for it again if a new session needs it.
 - Brush for reading: `git clone --depth 1 https://github.com/ArthurBrussee/brush` (commit d43bd1e). Its C interface is `apps/brush-c/src/lib.rs`; config in `crates/brush-train/src/config.rs`; init PLY with scale/rotation/opacity is read by `crates/brush-serde/src/import.rs`.
 - arxiv.org is allowed in the Default environment (PocketGS paper read in full; notes in SPLAT_PLAN).
+- 3D view pans with two fingers (one finger rotates); built on CI, not yet tried on the phone.
+- The user wants a test APK (Actions artifact, not a release) at the stage 3 checkpoint to check Brush on the Mali GPU.
 - Linked-rooms test is still pending from the user.
 
 ## History and older checklists

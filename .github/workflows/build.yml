@@ -28,6 +28,28 @@ jobs:
         with:
           gradle-version: 9.3.1
 
+      # Splat trainer (Rust, native/) for the phone's 64-bit ARM, packed into the APK.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build splat trainer
+        working-directory: native
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: |
+          set -o pipefail
+          cargo ndk -t arm64-v8a -P 29 -o ../app/src/main/jniLibs build --release -p memap-splat --lib 2>&1 | tee ../native-build.log
+          ls -la ../app/src/main/jniLibs/arm64-v8a
+
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
@@ -40,7 +62,7 @@ jobs:
       - name: Report build errors
         if: failure()
         run: |
-          msg=$(grep -E '^e: |FAILED|What went wrong|^> [^T]' build.log | head -40 | sed -e 's/%/%25/g' | sed -e ':a;N;$!ba;s/\n/%0A/g')
+          msg=$(grep -E '^e: |^error|FAILED|What went wrong|^> [^T]' build.log native-build.log 2>/dev/null | head -40 | sed -e 's/%/%25/g' | sed -e ':a;N;$!ba;s/\n/%0A/g')
           echo "::error title=Build failed::${msg:-see log}"
 
       - name: Name the APK
