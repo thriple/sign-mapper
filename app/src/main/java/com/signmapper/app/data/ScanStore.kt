@@ -98,7 +98,10 @@ private fun scanFromJson(o: JSONObject): Scan {
     )
 }
 
-/** Scans live in files/scans/<id>/ as scan.json and points.bin (float x, y, z triples). */
+/**
+ * Scans live in files/scans/<id>/ as scan.json, points.bin (float x, y, z triples) and
+ * colors.bin (one ARGB int per point, 0 = no colour; missing in scans made before colours).
+ */
 class ScanStore(context: Context) {
 
     private val root = File(context.filesDir, "scans").apply { mkdirs() }
@@ -153,5 +156,27 @@ class ScanStore(context: Context) {
                 FloatArray(n * 3) { inp.readFloat() }
             }
         }.getOrDefault(FloatArray(0))
+    }
+
+    fun saveColors(id: String, argb: IntArray) {
+        dir(id).mkdirs()
+        val tmp = File(dir(id), "colors.bin.tmp")
+        DataOutputStream(tmp.outputStream().buffered()).use { out ->
+            out.writeInt(argb.size)
+            for (c in argb) out.writeInt(c)
+        }
+        tmp.renameTo(File(dir(id), "colors.bin"))
+    }
+
+    /** One colour per point, or null for scans saved before colours were recorded. */
+    fun loadColors(id: String): IntArray? {
+        val f = File(dir(id), "colors.bin")
+        if (!f.exists()) return null
+        return runCatching {
+            DataInputStream(f.inputStream().buffered()).use { inp ->
+                val n = inp.readInt()
+                IntArray(n) { inp.readInt() }
+            }
+        }.getOrNull()
     }
 }

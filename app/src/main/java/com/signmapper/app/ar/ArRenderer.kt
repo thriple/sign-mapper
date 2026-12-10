@@ -34,6 +34,54 @@ import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
+/**
+ * Reads the camera colour at world points for one frame. The CPU image, [Camera.getPose] and
+ * image intrinsics all share the sensor's orientation (camera looks along -Z, +Y up).
+ */
+private class ColorSampler(private val image: Image, camera: Camera) : AutoCloseable {
+    private val toCamera = camera.pose.inverse()
+    private val w = image.width
+    private val h = image.height
+    private val fx: Float
+    private val fy: Float
+    private val cx: Float
+    private val cy: Float
+    private val yP = image.planes[0]
+    private val uP = image.planes[1]
+    private val vP = image.planes[2]
+    private val world = FloatArray(3)
+    private val local = FloatArray(3)
+
+    init {
+        val intr = camera.imageIntrinsics
+        val dims = intr.imageDimensions
+        val sx = w.toFloat() / dims[0]
+        val sy = h.toFloat() / dims[1]
+        fx = intr.focalLength[0] * sx; fy = intr.focalLength[1] * sy
+        cx = intr.principalPoint[0] * sx; cy = intr.principalPoint[1] * sy
+    }
+
+    /** Opaque colour, or 0 when the point is outside this frame. */
+    fun colorAt(x: Float, y: Float, z: Float): Int {
+        world[0] = x; world[1] = y; world[2] = z
+        toCamera.transformPoint(world, 0, local, 0)
+        val d = -local[2]
+        if (d < 0.1f) return 0
+        val px = (fx * local[0] / d + cx).toInt()
+        val py = (cy - fy * local[1] / d).toInt()
+        if (px < 0 || py < 0 || px >= w || py >= h) return 0
+        val yy = (yP.buffer.get(py * yP.rowStride + px * yP.pixelStride).toInt() and 0xFF).toFloat()
+        val u = (uP.buffer.get((py / 2) * uP.rowStride + (px / 2) * uP.pixelStride).toInt() and 0xFF) - 128f
+        val v = (vP.buffer.get((py / 2) * vP.rowStride + (px / 2) * vP.pixelStride).toInt() and 0xFF) - 128f
+        val r = (yy + 1.402f * v).toInt().coerceIn(0, 255)
+        val g = (yy - 0.344f * u - 0.714f * v).toInt().coerceIn(0, 255)
+        val b = (yy + 1.772f * u).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
+    override fun close() = image.close()
+}
+
 /** A frame grabbed by the shutter: NV21 bytes plus where the camera was. */
 class CapturedFrame(
     val nv21: ByteArray,
@@ -140,9 +188,17 @@ class ArRenderer(
         if (camera.trackingState != TrackingState.TRACKING) return
         frameNo++
 
-        collectFeaturePoints(frame)
+        // Every 3rd frame, colour new and old points from the camera image (averaged over time).
+        val sampler = if (frameNo % 3 == 0L) {
+            try { ColorSampler(frame.acquireCameraImage(), camera) } catch (e: Exception) { null }
+        } else null
+        try {
+            collectFeaturePoints(frame, sampler)
+            if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler)
+        } finally {
+            sampler?.close() // before capture(), which needs the camera image too
+        }
         trackMarkers(frame)
-        if (frameNo % 15 == 0L) collectDepth(frame, camera)
         if (live.wantPin) {
             live.wantPin = false
             dropPin(frame)
@@ -265,6 +321,7 @@ class ArRenderer(
         }
         for (p in live.pinsForGl) put(p.id, p.x, p.y, p.z)
         for (m in live.markersForGl) put("marker:${m.number}", m.pose[0], m.pose[1], m.pose[2])
+        for (ph in live.photosForGl) put("photo:${ph.photoId}", ph.pose[0], ph.pose[1], ph.pose[2])
         main.post { live.pinScreen = out }
     }
 
@@ -308,13 +365,13 @@ class ArRenderer(
         }
     }
 
-    private fun collectFeaturePoints(frame: Frame) {
+    private fun collectFeaturePoints(frame: Frame, sampler: ColorSampler?) {
         val cloud = frame.acquirePointCloud()
         try {
             val b = cloud.points
             while (b.remaining() >= 4) {
                 val x = b.get(); val y = b.get(); val z = b.get(); val c = b.get()
-                if (c >= 0.3f) live.points.add(x, y, z)
+                if (c >= 0.3f) live.points.add(x, y, z, sampler?.colorAt(x, y, z) ?: 0)
             }
         } finally {
             cloud.close()
@@ -322,7 +379,7 @@ class ArRenderer(
     }
 
     /** Back-projects confident raw depth samples into world points (denser walls than feature points). */
-    private fun collectDepth(frame: Frame, camera: Camera) {
+    private fun collectDepth(frame: Frame, camera: Camera, sampler: ColorSampler?) {
         val depth: Image
         val conf: Image
         try {
@@ -367,7 +424,7 @@ class ArRenderer(
                         local[1] = d * (cy - v) / fy
                         local[2] = -d
                         pose.transformPoint(local, 0, world, 0)
-                        live.points.add(world[0], world[1], world[2])
+                        live.points.add(world[0], world[1], world[2], sampler?.colorAt(world[0], world[1], world[2]) ?: 0)
                     }
                     u += 2
                 }

@@ -44,7 +44,9 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] **Shutter button**: grabs the AR camera frame (largest CPU image, ~1080p), saves it as a photo with its camera pose, opens it in the mode 1 editor; Back returns to the scan.
 - [x] Saved scan (pins, photo poses, points) reopens in the viewer.
 - [x] **Plan** view (top-down): walls and objects from the points (floor and ceiling left out), pins with labels, photo markers with the direction they faced. Pinch to zoom, drag to pan.
-- [x] **3D** view: points coloured by height, pins, photo markers. Drag to rotate, pinch to zoom.
+- [x] **3D** view: points in **camera colours** (sampled from the live feed every 3rd frame and averaged over repeated sightings; drawn as depth-sorted squares sized to their 4 cm cells) or by height (toggle). Scans made before colours show by height only. Drag to rotate, pinch to zoom.
+- [x] Plan view **straightens itself** to the main walls, and turns with a two-finger twist. Its starting zoom ignores the farthest 2% of points (windows, reflections).
+- [x] Photos show as **camera badges**: in the live AR view (tap to open the photo) and in the viewer.
 - [x] Tap a pin to edit it; tap a photo marker to open the photo.
 - [x] Add pins later: in 3D, **Add pin**, then tap a point.
 - [x] Only tape-measured numbers are shown; no AR-estimated distances.
@@ -60,7 +62,9 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 
 ## Other
 - [x] App icon from the user's "M" artwork (text removed, cropped for the round mask).
+- [x] Editor: a zoomed photo stays below the top bar (Back, Save, Share stay visible).
 
 ## Ideas, not agreed
+- True Gaussian splats (trained on the phone). See DECISIONS.md: not practical offline on a phone; colour splat-like squares are used instead.
 - Label size control per photo.
 - Joining scans into one combined map.

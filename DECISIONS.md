@@ -80,3 +80,10 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - **Viewer is plain Compose drawing**, no OpenGL: the plan is a pre-built picture (one cell per 3 cm or more, floor and ceiling bands left out so walls show); the 3D view projects up to 60k sampled points in software.
 - **Pins added later in 3D snap to the nearest point** under the finger.
 - **Jobs deferred:** scans are a flat list with automatic names, renamed later. Grouping into jobs can come once real use shows how scans are grouped.
+
+## 2026-12-10: After the first AR test
+
+- **Point colours from the camera:** every 3rd frame the CPU camera image is sampled at each new or re-seen point; each point keeps a running average over up to 15 sightings, so colours settle as you walk. Stored in a separate `colors.bin`, so older scans still open (height colours only).
+- **No true Gaussian splats.** Training splats needs many passes of GPU optimisation over the whole set of frames; on a phone, offline, from Kotlin, that is hours of work per room and a large new system. Instead the colour view draws each point as a square sized to its 4 cm cell, nearest in front (software depth buffer at half screen resolution). It looks splat-like up close and costs nothing extra while scanning. Revisit only if the colour view isn't enough.
+- **Plan straightening:** the plan turns by the angle (0–89°) where the counts of wall points per row and per column are most bunched (walls lined up with the screen). The user can twist it further with two fingers. View only; nothing is saved.
+- **Plan zoom ignores the farthest 2% of points** each way, since windows and reflections add stray far points. Pins, photos and markers are always kept in view.

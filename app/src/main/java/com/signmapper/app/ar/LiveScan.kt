@@ -176,37 +176,72 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     }
 
     private fun savePoints() {
-        val snap = points.snapshot()
+        val (snap, colors) = points.snapshotWithColors()
         if (snap.isEmpty()) return
         val id = scan.id
-        AppState.io.launch { store.savePoints(id, snap, snap.size / 3) }
+        AppState.io.launch {
+            store.savePoints(id, snap, snap.size / 3)
+            store.saveColors(id, colors)
+        }
     }
 }
 
-/** Keeps at most one point per small cube of space, so walking around doesn't pile up duplicates. */
+/**
+ * Keeps at most one point per small cube of space, so walking around doesn't pile up duplicates.
+ * Each point also keeps a colour from the camera, averaged over every time it is seen (0 = none yet).
+ */
 class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 400_000) {
-    private val seen = HashSet<Long>()
+    private val index = HashMap<Long, Int>()
     private var xyz = FloatArray(30_000)
+    private var rgb = IntArray(10_000)
+    private var seenCount = ByteArray(10_000)
     var count = 0
         private set
     @Volatile var version = 0
         private set
 
     @Synchronized
-    fun add(x: Float, y: Float, z: Float) {
-        if (count >= max) return
+    fun add(x: Float, y: Float, z: Float, color: Int = 0) {
         val key = key(x, y, z)
-        if (!seen.add(key)) return
+        val old = index[key]
+        if (old != null) {
+            if (color != 0) blend(old, color)
+            return
+        }
+        if (count >= max) return
         if ((count + 1) * 3 > xyz.size) xyz = xyz.copyOf(xyz.size * 2)
+        if (count + 1 > rgb.size) {
+            rgb = rgb.copyOf(rgb.size * 2)
+            seenCount = seenCount.copyOf(seenCount.size * 2)
+        }
+        index[key] = count
         xyz[count * 3] = x
         xyz[count * 3 + 1] = y
         xyz[count * 3 + 2] = z
+        if (color != 0) blend(count, color)
         count++
         version++
     }
 
+    /** Running average, capped so later views still shift the colour a little. */
+    private fun blend(i: Int, color: Int) {
+        val n = seenCount[i].toInt()
+        if (n == 0) {
+            rgb[i] = color or (0xFF shl 24)
+        } else {
+            val c = rgb[i]
+            fun mix(shift: Int) = (((c shr shift) and 0xFF) * n + ((color shr shift) and 0xFF)) / (n + 1)
+            rgb[i] = (0xFF shl 24) or (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
+        }
+        if (n < 15) seenCount[i] = (n + 1).toByte()
+    }
+
     @Synchronized
     fun snapshot(): FloatArray = xyz.copyOf(count * 3)
+
+    /** Points and their colours, taken together. */
+    @Synchronized
+    fun snapshotWithColors(): Pair<FloatArray, IntArray> = xyz.copyOf(count * 3) to rgb.copyOf(count)
 
     private fun key(x: Float, y: Float, z: Float): Long {
         val off = 1 shl 20

@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
@@ -72,6 +73,8 @@ private enum class ViewMode { PLAN, THREE_D }
 private class Prepared(
     val plan: PlanRaster?,
     val sample: FloatArray,     // up to ~60k points, x y z triples, for the 3D view
+    val sampleColors: IntArray?, // one colour per sample point (0 = none), or null if the scan has none
+    val wallAngle: Float,       // degrees to turn the plan so the main walls run straight across and down
     val floorY: Float,
     val ceilY: Float,
     val center: FloatArray,     // x y z
@@ -83,9 +86,9 @@ private class PlanRaster(val bmp: Bitmap, val minX: Float, val minZ: Float, val 
 
 private fun percentile(sorted: FloatArray, p: Float) = sorted[((sorted.size - 1) * p).toInt()]
 
-private fun prepare(points: FloatArray): Prepared {
+private fun prepare(points: FloatArray, colors: IntArray?): Prepared {
     val n = points.size / 3
-    if (n == 0) return Prepared(null, FloatArray(0), 0f, 2.5f, floatArrayOf(0f, 0f, 0f), 3f)
+    if (n == 0) return Prepared(null, FloatArray(0), null, 0f, 0f, 2.5f, floatArrayOf(0f, 0f, 0f), 3f)
     val ys = FloatArray(n) { points[it * 3 + 1] }.also { it.sort() }
     val floorY = percentile(ys, 0.05f)
     val ceilY = percentile(ys, 0.95f)
@@ -120,9 +123,11 @@ private fun prepare(points: FloatArray): Prepared {
 
     val stride = max(1, n / 60_000)
     val sample = FloatArray(((n + stride - 1) / stride) * 3)
+    val sampleColors = colors?.let { IntArray(sample.size / 3) }
     var k = 0
     var i = 0
     while (i < n) {
+        if (colors != null && sampleColors != null) sampleColors[k / 3] = colors[i]
         sample[k++] = points[i * 3]; sample[k++] = points[i * 3 + 1]; sample[k++] = points[i * 3 + 2]
         i += stride
     }
@@ -131,7 +136,47 @@ private fun prepare(points: FloatArray): Prepared {
     for (j in 0 until k / 3) {
         r = max(r, hypot(hypot(sample[j * 3] - c[0], sample[j * 3 + 1] - c[1]), sample[j * 3 + 2] - c[2]))
     }
-    return Prepared(plan, sample.copyOf(k), floorY, ceilY, c, max(r, 1f))
+    val angle = wallAngle(sample, k / 3, lo, hi)
+    return Prepared(plan, sample.copyOf(k), sampleColors, angle, floorY, ceilY, c, max(r, 1f))
+}
+
+/**
+ * The turn (0 to 89 degrees) that lines the walls up with the screen: walls are long straight runs
+ * of points, so when they line up, the counts per column and per row bunch into a few sharp peaks.
+ */
+private fun wallAngle(sample: FloatArray, n: Int, lo: Float, hi: Float): Float {
+    val xs = FloatArray(n); val zs = FloatArray(n)
+    var m = 0
+    for (j in 0 until n) {
+        val y = sample[j * 3 + 1]
+        if (y < lo || y > hi) continue
+        xs[m] = sample[j * 3]; zs[m] = sample[j * 3 + 2]; m++
+    }
+    if (m < 50) return 0f
+    var mx = 0f; var mz = 0f
+    for (j in 0 until m) { mx += xs[j]; mz += zs[j] }
+    mx /= m; mz /= m
+    var rad = 0f
+    for (j in 0 until m) rad = max(rad, hypot(xs[j] - mx, zs[j] - mz))
+    val bins = 2000
+    val bin = max(0.05f, 2f * rad / (bins - 1))
+    val hx = IntArray(bins); val hz = IntArray(bins)
+    var best = 0
+    var bestScore = -1L
+    for (deg in 0 until 90) {
+        val a = Math.toRadians(deg.toDouble())
+        val c = cos(a).toFloat(); val sn = sin(a).toFloat()
+        hx.fill(0); hz.fill(0)
+        for (j in 0 until m) {
+            val dx = xs[j] - mx; val dz = zs[j] - mz
+            hx[((c * dx - sn * dz + rad) / bin).toInt().coerceIn(0, bins - 1)]++
+            hz[((sn * dx + c * dz + rad) / bin).toInt().coerceIn(0, bins - 1)]++
+        }
+        var score = 0L
+        for (b in 0 until bins) score += hx[b].toLong() * hx[b] + hz[b].toLong() * hz[b]
+        if (score > bestScore) { bestScore = score; best = deg }
+    }
+    return best.toFloat()
 }
 
 /** Which way a photo was facing, on the floor plane (x, z). */
@@ -147,7 +192,7 @@ private fun facing(p: PhotoPin): Pair<Float, Float> {
 /** Simple orbit camera for the 3D view. Returns screen x, y and depth, or null if behind. */
 private class Orbit(val yaw: Float, val pitch: Float, val dist: Float, val c: FloatArray, val w: Float, val h: Float) {
     private val cy = cos(yaw); private val sy = sin(yaw); private val cp = cos(pitch); private val sp = sin(pitch)
-    private val f = min(w, h) * 0.9f
+    val f = min(w, h) * 0.9f
     fun project(x: Float, y: Float, z: Float, out: FloatArray): Boolean {
         val dx = x - c[0]; val dy = y - c[1]; val dz = z - c[2]
         val x1 = cy * dx + sy * dz
@@ -224,17 +269,22 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
     // Plan view: screen = planOffset + (x, z) * planScale
     var planScale by remember { mutableFloatStateOf(0f) }
     var planOffset by remember { mutableStateOf(Offset.Zero) }
+    var planAngle by remember { mutableFloatStateOf(0f) } // degrees, clockwise on screen
+    var colorMode by remember { mutableStateOf(true) }
+    val splat = remember { SplatBuffer() }
     // 3D view
     var yaw by remember { mutableFloatStateOf(0.6f) }
     var pitch by remember { mutableFloatStateOf(0.6f) }
     var dist by remember { mutableFloatStateOf(0f) }
     var ownPoints by remember { mutableStateOf<FloatArray?>(null) }
+    var ownColors by remember { mutableStateOf<IntArray?>(null) }
     var linked by remember { mutableStateOf<List<Linked>>(emptyList()) }
     var showLinked by remember { mutableStateOf(false) }
 
     LaunchedEffect(scanId) {
         // Read through the write queue, so a scan that was just finished is fully saved first.
         val (s, pts, all) = AppState.io.async { Triple(scanStore.load(scanId), scanStore.loadPoints(scanId), scanStore.list()) }.await()
+        ownColors = AppState.io.async { scanStore.loadColors(scanId) }.await()
         if (s == null) {
             onBack()
             return@LaunchedEffect
@@ -250,14 +300,25 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
         val own = ownPoints ?: return@LaunchedEffect
         val others = if (showLinked) linked else emptyList()
         val p = withContext(Dispatchers.Default) {
-            val parts = listOf(own) + others.map { l -> movedPoints(AppState.io.async { scanStore.loadPoints(l.scan.id) }.await(), l.t) }
+            val loaded = others.map { l ->
+                AppState.io.async { scanStore.loadPoints(l.scan.id) to scanStore.loadColors(l.scan.id) }.await()
+            }
+            val parts = listOf(own) + loaded.mapIndexed { j, (pts, _) -> movedPoints(pts, others[j].t) }
+            // Scans saved before colours were recorded count as uncoloured (0).
+            val colorParts = listOf(ownColors) + loaded.map { it.second }
             val all = FloatArray(parts.sumOf { it.size })
+            val allColors = if (colorParts.any { it != null }) IntArray(all.size / 3) else null
             var k = 0
-            for (part in parts) { part.copyInto(all, k); k += part.size }
-            prepare(all)
+            for ((j, part) in parts.withIndex()) {
+                val cp = colorParts[j]
+                if (allColors != null && cp != null && cp.size == part.size / 3) cp.copyInto(allColors, k / 3)
+                part.copyInto(all, k); k += part.size
+            }
+            prepare(all, allColors)
         }
         prep = p
         dist = p.radius * 2.5f
+        planAngle = p.wallAngle
         planScale = 0f // refit
     }
 
@@ -283,8 +344,20 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
         val s = scan ?: return@LaunchedEffect
         if (planScale != 0f || viewSize.width == 0) return@LaunchedEffect
         var x0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var z0 = Float.MAX_VALUE; var z1 = -Float.MAX_VALUE
-        fun include(x: Float, z: Float) { x0 = min(x0, x); x1 = max(x1, x); z0 = min(z0, z); z1 = max(z1, z) }
-        p.plan?.let { include(it.minX, it.minZ); include(it.minX + it.bmp.width * it.cell, it.minZ + it.bmp.height * it.cell) }
+        val a = Math.toRadians(planAngle.toDouble())
+        val c = cos(a).toFloat(); val sn = sin(a).toFloat()
+        fun include(x: Float, z: Float) {
+            val rx = c * x - sn * z; val rz = sn * x + c * z
+            x0 = min(x0, rx); x1 = max(x1, rx); z0 = min(z0, rz); z1 = max(z1, rz)
+        }
+        // Points: skip the farthest 2% each way, so a few stray points (a window, a reflection) don't shrink the room.
+        val n = p.sample.size / 3
+        if (n > 0) {
+            val rxs = FloatArray(n) { c * p.sample[it * 3] - sn * p.sample[it * 3 + 2] }.also { it.sort() }
+            val rzs = FloatArray(n) { sn * p.sample[it * 3] + c * p.sample[it * 3 + 2] }.also { it.sort() }
+            x0 = percentile(rxs, 0.02f); x1 = percentile(rxs, 0.98f)
+            z0 = percentile(rzs, 0.02f); z1 = percentile(rzs, 0.98f)
+        }
         s.pins.forEach { include(it.x, it.z) }
         otherPins.forEach { include(it.x, it.z) }
         photoList.forEach { include(it.x, it.z) }
@@ -301,6 +374,11 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
     val s = scan
     val p = prep
     val selected = s?.pins?.firstOrNull { it.id == selectedId }
+    val planCos = cos(Math.toRadians(planAngle.toDouble())).toFloat()
+    val planSin = sin(Math.toRadians(planAngle.toDouble())).toFloat()
+    /** Plan view: floor (x, z) to screen. */
+    fun planToScreen(x: Float, z: Float) =
+        Offset(planOffset.x + (planCos * x - planSin * z) * planScale, planOffset.y + (planSin * x + planCos * z) * planScale)
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -318,7 +396,7 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
             Spacer(Modifier.width(4.dp))
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             if (s != null && p != null) {
                 val tapR = with(density) { 24.dp.toPx() }
                 Canvas(
@@ -326,11 +404,17 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
                         .fillMaxSize()
                         .onSizeChanged { viewSize = it }
                         .pointerInput(mode) {
-                            detectTransformGestures { centroid, pan, zoom, _ ->
+                            detectTransformGestures { centroid, pan, zoom, rotation ->
                                 if (mode == ViewMode.PLAN) {
+                                    // Twist with two fingers to turn the plan about the fingers.
+                                    val r = Math.toRadians(rotation.toDouble())
+                                    val rc = cos(r).toFloat(); val rs = sin(r).toFloat()
+                                    val ox = planOffset.x - centroid.x; val oy = planOffset.y - centroid.y
+                                    val turned = Offset(centroid.x + rc * ox - rs * oy, centroid.y + rs * ox + rc * oy)
+                                    planAngle += rotation
                                     val ns = (planScale * zoom).coerceIn(5f, 5000f)
                                     val z = ns / planScale
-                                    planOffset = Offset(centroid.x - (centroid.x - planOffset.x) * z + pan.x, centroid.y - (centroid.y - planOffset.y) * z + pan.y)
+                                    planOffset = Offset(centroid.x - (centroid.x - turned.x) * z + pan.x, centroid.y - (centroid.y - turned.y) * z + pan.y)
                                     planScale = ns
                                 } else {
                                     yaw += pan.x * 0.008f
@@ -347,7 +431,7 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
                                 val o = Orbit(yaw, pitch, dist, p.center, w, h)
                                 val tmp = FloatArray(3)
                                 fun screenOf(x: Float, y: Float, z: Float): Offset? =
-                                    if (mode == ViewMode.PLAN) Offset(planOffset.x + x * planScale, planOffset.y + z * planScale)
+                                    if (mode == ViewMode.PLAN) planToScreen(x, z)
                                     else if (o.project(x, y, z, tmp)) Offset(tmp[0], tmp[1]) else null
 
                                 // Adding a pin in 3D: snap to the nearest point under the finger.
@@ -387,39 +471,47 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
                     if (mode == ViewMode.PLAN) {
                         if (planScale == 0f) return@Canvas
                         p.plan?.let { pl ->
-                            val r = RectF(
-                                planOffset.x + pl.minX * planScale, planOffset.y + pl.minZ * planScale,
-                                planOffset.x + (pl.minX + pl.bmp.width * pl.cell) * planScale,
-                                planOffset.y + (pl.minZ + pl.bmp.height * pl.cell) * planScale,
-                            )
-                            nc.drawBitmap(pl.bmp, null, r, null)
+                            // Draw in floor metres, turned and scaled like planToScreen.
+                            nc.save()
+                            nc.translate(planOffset.x, planOffset.y)
+                            nc.rotate(planAngle)
+                            nc.scale(planScale, planScale)
+                            nc.drawBitmap(pl.bmp, null, RectF(pl.minX, pl.minZ, pl.minX + pl.bmp.width * pl.cell, pl.minZ + pl.bmp.height * pl.cell), null)
+                            nc.restore()
                         }
                         for (m in markerList) {
-                            drawMarker(nc, planOffset.x + m.x * planScale, planOffset.y + m.z * planScale, m.number, dp)
+                            val at = planToScreen(m.x, m.z)
+                            drawMarker(nc, at.x, at.y, m.number, dp)
                         }
                         for (ph in photoList) {
-                            drawPhotoMarker(nc, planOffset.x + ph.x * planScale, planOffset.y + ph.z * planScale, ph.fx, ph.fz, dp)
+                            val at = planToScreen(ph.x, ph.z)
+                            drawPhotoMarker(nc, at.x, at.y, planCos * ph.fx - planSin * ph.fz, planSin * ph.fx + planCos * ph.fz, dp)
                         }
                         for (pin in otherPins + s.pins) {
-                            drawPin(nc, planOffset.x + pin.x * planScale, planOffset.y + pin.z * planScale, pin, pin.id == selectedId, dp)
+                            val at = planToScreen(pin.x, pin.z)
+                            drawPin(nc, at.x, at.y, pin, pin.id == selectedId, dp)
                         }
                     } else {
                         val o = Orbit(yaw, pitch, dist, p.center, size.width, size.height)
                         val tmp = FloatArray(3)
-                        val bins = Array(heightColors.size) { FloatArray(p.sample.size / 3 * 2) }
-                        val lens = IntArray(heightColors.size)
-                        val span = max(p.ceilY - p.floorY, 0.5f)
-                        for (j in 0 until p.sample.size / 3) {
-                            val y = p.sample[j * 3 + 1]
-                            if (!o.project(p.sample[j * 3], y, p.sample[j * 3 + 2], tmp)) continue
-                            val b = (((y - p.floorY) / span) * heightColors.size).toInt().coerceIn(0, heightColors.size - 1)
-                            bins[b][lens[b]++] = tmp[0]
-                            bins[b][lens[b]++] = tmp[1]
-                        }
-                        val paint = Paint().apply { strokeWidth = 2.5f * dp; strokeCap = Paint.Cap.SQUARE }
-                        for (b in bins.indices) {
-                            paint.color = heightColors[b]
-                            nc.drawPoints(bins[b], 0, lens[b], paint)
+                        if (colorMode && p.sampleColors != null) {
+                            drawColored(nc, p.sample, p.sampleColors, o, size.width.toInt(), size.height.toInt(), splat)
+                        } else {
+                            val bins = Array(heightColors.size) { FloatArray(p.sample.size / 3 * 2) }
+                            val lens = IntArray(heightColors.size)
+                            val span = max(p.ceilY - p.floorY, 0.5f)
+                            for (j in 0 until p.sample.size / 3) {
+                                val y = p.sample[j * 3 + 1]
+                                if (!o.project(p.sample[j * 3], y, p.sample[j * 3 + 2], tmp)) continue
+                                val b = (((y - p.floorY) / span) * heightColors.size).toInt().coerceIn(0, heightColors.size - 1)
+                                bins[b][lens[b]++] = tmp[0]
+                                bins[b][lens[b]++] = tmp[1]
+                            }
+                            val paint = Paint().apply { strokeWidth = 2.5f * dp; strokeCap = Paint.Cap.SQUARE }
+                            for (b in bins.indices) {
+                                paint.color = heightColors[b]
+                                nc.drawPoints(bins[b], 0, lens[b], paint)
+                            }
                         }
                         for (m in markerList) {
                             if (o.project(m.x, m.y, m.z, tmp)) drawMarker(nc, tmp[0], tmp[1], m.number, dp)
@@ -434,6 +526,14 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
                 }
                 if (p.sample.isEmpty()) {
                     Text("No points were recorded in this scan.", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
+                }
+                if (mode == ViewMode.THREE_D && p.sampleColors != null) {
+                    FilterChip(
+                        selected = colorMode,
+                        onClick = { colorMode = !colorMode },
+                        label = { Text(if (colorMode) "Camera colours" else "Height colours") },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    )
                 }
                 if (mode == ViewMode.THREE_D && selected == null) {
                     FilterChip(
@@ -515,11 +615,68 @@ private fun drawMarker(nc: android.graphics.Canvas, x: Float, y: Float, number: 
     nc.drawText(number.toString(), x, y + 4f * dp, p)
 }
 
-/** A white dot for a photo, with a short line showing which way it faced (plan view). */
+/** A camera badge for a photo, with a short line showing which way it faced (plan view). */
 private fun drawPhotoMarker(nc: android.graphics.Canvas, x: Float, y: Float, fx: Float, fz: Float, dp: Float) {
-    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; strokeWidth = 2.5f * dp }
-    if (fx != 0f || fz != 0f) nc.drawLine(x, y, x + fx * 18f * dp, y + fz * 18f * dp, p)
-    nc.drawCircle(x, y, 6f * dp, p)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; strokeWidth = 3f * dp }
+    if (fx != 0f || fz != 0f) nc.drawLine(x, y, x + fx * 24f * dp, y + fz * 24f * dp, p)
+    nc.drawRoundRect(x - 11f * dp, y - 9f * dp, x + 11f * dp, y + 9f * dp, 4f * dp, 4f * dp, p)
     p.color = android.graphics.Color.BLACK
-    nc.drawCircle(x, y, 3f * dp, p)
+    nc.drawRoundRect(x - 8f * dp, y - 4.5f * dp, x + 8f * dp, y + 6.5f * dp, 2f * dp, 2f * dp, p) // body
+    nc.drawRect(x - 3.5f * dp, y - 7f * dp, x + 3.5f * dp, y - 4f * dp, p)                          // top bump
+    p.color = android.graphics.Color.WHITE
+    nc.drawCircle(x, y + 1f * dp, 3.5f * dp, p)                                                    // lens
+    p.color = android.graphics.Color.BLACK
+    nc.drawCircle(x, y + 1f * dp, 2f * dp, p)
+}
+
+/** Reused pixel and depth buffers for [drawColored]. */
+private class SplatBuffer {
+    var w = 0
+    var h = 0
+    var pix = IntArray(0)
+    var depth = FloatArray(0)
+    var bmp: Bitmap? = null
+}
+
+private val splatPaint = Paint()
+
+/**
+ * Draws the points in their camera colours as small squares sized to the 4 cm cells they stand for,
+ * nearest in front, at half the screen resolution. Uncoloured points are grey.
+ */
+private fun drawColored(nc: android.graphics.Canvas, sample: FloatArray, colors: IntArray, o: Orbit, w: Int, h: Int, buf: SplatBuffer) {
+    val sw = max(1, w / 2)
+    val sh = max(1, h / 2)
+    if (buf.w != sw || buf.h != sh) {
+        buf.w = sw; buf.h = sh
+        buf.pix = IntArray(sw * sh)
+        buf.depth = FloatArray(sw * sh)
+        buf.bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+    }
+    val pix = buf.pix
+    val depth = buf.depth
+    pix.fill(0)
+    depth.fill(Float.MAX_VALUE)
+    val tmp = FloatArray(3)
+    val cellPx = o.f * 0.04f / 2f // 4 cm at 1 m, in half-resolution pixels
+    for (j in 0 until sample.size / 3) {
+        if (!o.project(sample[j * 3], sample[j * 3 + 1], sample[j * 3 + 2], tmp)) continue
+        val d = tmp[2]
+        val r = (cellPx / d / 2f).toInt().coerceIn(0, 4)
+        val cx = (tmp[0] / 2f).toInt()
+        val cy = (tmp[1] / 2f).toInt()
+        val col = colors[j].takeIf { it != 0 } ?: 0xFF808080.toInt()
+        for (yy in max(0, cy - r)..min(sh - 1, cy + r)) {
+            val row = yy * sw
+            for (xx in max(0, cx - r)..min(sw - 1, cx + r)) {
+                if (d < depth[row + xx]) {
+                    depth[row + xx] = d
+                    pix[row + xx] = col
+                }
+            }
+        }
+    }
+    val bmp = buf.bmp ?: return
+    bmp.setPixels(pix, 0, sw, 0, 0, sw, sh)
+    nc.drawBitmap(bmp, null, android.graphics.Rect(0, 0, w, h), splatPaint)
 }

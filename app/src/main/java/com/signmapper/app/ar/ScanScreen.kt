@@ -178,6 +178,19 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
             )
         }
 
+        // Photos taken in this scan: a camera badge; tap to open the photo.
+        scan.photos.forEach { ph ->
+            val pos: Offset = live.pinScreen["photo:${ph.photoId}"] ?: return@forEach
+            Box(
+                Modifier
+                    .offset { IntOffset(pos.x.toInt() - 18.dp.roundToPx(), pos.y.toInt() - 18.dp.roundToPx()) }
+                    .size(36.dp)
+                    .background(Color.White, RoundedCornerShape(8.dp))
+                    .clickable { photoTaken(ph.photoId) },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.PhotoCamera, "Open photo", tint = Color.Black, modifier = Modifier.size(22.dp)) }
+        }
+
         // Printed markers seen in this scan.
         scan.markers.forEach { m ->
             val pos: Offset = live.pinScreen["marker:${m.number}"] ?: return@forEach
