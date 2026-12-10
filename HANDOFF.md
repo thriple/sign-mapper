@@ -6,6 +6,7 @@ _Last updated: 2026-12-10_
 
 - **The app is now called Memap** (package ID unchanged).
 - **Phase 1 (mode 1) is installed and in use on the user's Pixel**: "working mostly well". The user's first feedback has been addressed: box "24 by 12" (voice and typed), keep the mark visible above the keyboard, and the new app icon.
+- **Phase 3 (markers) written**, see step 4 below.
 - **Phase 2 (AR mapping), first version written**: live scan with crosshair pins, shutter photos opened in the editor, point cloud, and a viewer with plan and 3D views. Builds green (build-5). See FEATURES.md for what is in and what is deferred. **Untested on the phone.**
 - Work is on branch `claude/practical-wright-kh3c6r`; the workflow builds every branch.
 
@@ -22,7 +23,7 @@ _Last updated: 2026-12-10_
    - Shutter photo is upright and sharp enough; editor opens; Back returns to a tracking scan.
    - Plan view shows walls recognisably; 3D view orientation; photo markers face the right way (the pose maths in `facing()` and the depth back-projection in `ArRenderer.collectDepth()` are unverified).
    - Performance with many points (cap 400k; drawing in 3D samples 60k).
-4. Phase 3: marker tracking. The printable markers exist (`markers/Memap-markers.pdf`, assets in `app/src/main/assets/markers/`, width 0.1905 m). Still to do: an `AugmentedImageDatabase` from those assets in `LiveScan`, show detected markers, save their poses in the scan, and use shared markers to line up scans.
+4. Phase 3 (marker tracking) is written: markers are recognised in live scans, saved, drawn in the viewer, and scans sharing a marker can be shown together ("Linked"). **Untested on the phone.** Check: markers are found at about arm's length; "Linked" puts neighbouring rooms in the right place and facing; whether ARCore rejected any pattern (a rejected one is never "found").
 
 ## Open questions for the user
 - None blocking. Possible extras listed under "Ideas, not agreed" in FEATURES.md.

@@ -34,12 +34,16 @@ data class PhotoPin(
     val rotation: Int,
 )
 
+/** A printed marker seen during a scan: its number and pose (tx, ty, tz, qx, qy, qz, qw) in this scan. */
+data class MarkerSighting(val number: Int, val pose: FloatArray)
+
 data class Scan(
     val id: String,
     val name: String,
     val created: Long,
     val pins: List<Pin> = emptyList(),
     val photos: List<PhotoPin> = emptyList(),
+    val markers: List<MarkerSighting> = emptyList(),
 )
 
 private fun FloatArray.toJson() = JSONArray().apply { this@toJson.forEach { put(it.toDouble()) } }
@@ -69,11 +73,15 @@ private fun Scan.toJson() = JSONObject().apply {
             })
         }
     })
+    put("markers", JSONArray().apply {
+        markers.forEach { m -> put(JSONObject().apply { put("number", m.number); put("pose", m.pose.toJson()) }) }
+    })
 }
 
 private fun scanFromJson(o: JSONObject): Scan {
     val pins = o.optJSONArray("pins") ?: JSONArray()
     val photos = o.optJSONArray("photos") ?: JSONArray()
+    val markers = o.optJSONArray("markers") ?: JSONArray()
     return Scan(
         id = o.getString("id"),
         name = o.getString("name"),
@@ -82,6 +90,10 @@ private fun scanFromJson(o: JSONObject): Scan {
         photos = (0 until photos.length()).map {
             val p = photos.getJSONObject(it)
             PhotoPin(p.getString("photoId"), p.getJSONArray("pose").toFloats(), p.getJSONArray("intrinsics").toFloats(), p.getInt("rotation"))
+        },
+        markers = (0 until markers.length()).map {
+            val m = markers.getJSONObject(it)
+            MarkerSighting(m.getInt("number"), m.getJSONArray("pose").toFloats())
         },
     )
 }

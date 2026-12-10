@@ -9,12 +9,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import android.graphics.BitmapFactory
 import com.google.ar.core.ArCoreApk
+import com.google.ar.core.AugmentedImageDatabase
 import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
 import com.google.ar.core.Session
 import com.signmapper.app.AppState
+import com.signmapper.app.data.MarkerSighting
 import com.signmapper.app.data.Pin
 import com.signmapper.app.data.PhotoPin
 import com.signmapper.app.data.Scan
@@ -45,6 +48,8 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     @Volatile var pinsForGl: List<Pin> = initial.pins
         private set
     @Volatile var photosForGl: List<PhotoPin> = initial.photos
+        private set
+    @Volatile var markersForGl: List<MarkerSighting> = initial.markers
         private set
     @Volatile var wantPin = false
     @Volatile var wantPhoto = false
@@ -80,6 +85,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
                 config.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
                 config.lightEstimationMode = Config.LightEstimationMode.DISABLED
                 if (ns.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) config.depthMode = Config.DepthMode.AUTOMATIC
+                markerDatabase(activity, ns)?.let { config.augmentedImageDatabase = it }
                 ns.configure(config)
                 val cm = activity.getSystemService(Context.CAMERA_SERVICE) as CameraManager
                 sensorOrientation = try {
@@ -142,10 +148,25 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
 
     fun addPhoto(p: PhotoPin) = commitScan(scan.copy(photos = scan.photos + p))
 
+    /**
+     * A printed marker was seen at [pose]. Keeps the latest pose per marker (saving only when it
+     * moved more than 2 cm). Returns true the first time this marker is seen in this scan.
+     */
+    fun markerSeen(number: Int, pose: FloatArray): Boolean {
+        val old = scan.markers.firstOrNull { it.number == number }
+        if (old != null) {
+            val dx = old.pose[0] - pose[0]; val dy = old.pose[1] - pose[1]; val dz = old.pose[2] - pose[2]
+            if (dx * dx + dy * dy + dz * dz < 0.02f * 0.02f) return false
+        }
+        commitScan(scan.copy(markers = scan.markers.filter { it.number != number } + MarkerSighting(number, pose)))
+        return old == null
+    }
+
     private fun commitScan(s: Scan) {
         scan = s
         pinsForGl = s.pins
         photosForGl = s.photos
+        markersForGl = s.markers
         save()
     }
 
@@ -195,3 +216,28 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
         return (ix shl 42) or (iy shl 21) or iz
     }
 }
+
+/** Printed width of the marker patterns (tools/make_markers.py: 7.5 in). */
+const val MARKER_WIDTH_M = 0.1905f
+
+/** The bundled marker patterns (assets/markers/marker_NN.png), named "marker_N". Null if none load. */
+private fun markerDatabase(activity: Activity, session: Session): AugmentedImageDatabase? {
+    val names = activity.assets.list("markers")?.filter { it.endsWith(".png") }?.sorted() ?: return null
+    if (names.isEmpty()) return null
+    val db = AugmentedImageDatabase(session)
+    var added = 0
+    for (file in names) {
+        val n = file.removePrefix("marker_").removeSuffix(".png").toIntOrNull() ?: continue
+        val bmp = activity.assets.open("markers/$file").use { BitmapFactory.decodeStream(it) } ?: continue
+        try {
+            db.addImage("marker_$n", bmp, MARKER_WIDTH_M)
+            added++
+        } catch (e: Exception) {
+            // ARCore rejected this pattern (too few features); the others still work.
+        }
+    }
+    return if (added > 0) db else null
+}
+
+/** Marker number from an augmented image name ("marker_3" -> 3). */
+fun markerNumber(name: String): Int? = name.removePrefix("marker_").toIntOrNull()

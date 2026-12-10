@@ -60,6 +60,14 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - **The pattern files are part of the app** (`assets/markers/`), and the generator is seeded, so printed markers and the app always match. Don't change a pattern after it's been printed and used.
 - Not yet verified with Google's image-quality tool (`arcoreimg`), which can't be downloaded here; check detection on the phone when Phase 3 is built.
 
+## 2026-12-10: Phase 3, marker tracking
+
+- **Augmented Images database built at session start** from `assets/markers/*.png`, each 0.1905 m wide; patterns ARCore rejects are skipped. A marker counts only when ARCore reports **full tracking** (not "last known pose").
+- **One pose per marker per scan:** the latest, saved when it moves more than 2 cm.
+- **Lining up scans turns only about the vertical axis** (plus a shift), from the marker's position and the direction of its printed width. ARCore already aligns Y with gravity, so this keeps a slightly misread marker tilt from tilting a whole room. Math in `geo/Align.kt`, unit-tested.
+- **Links are found through any chain of shared markers** (room A to hall to room B), from the scan being viewed. If two scans share several markers, the first shared one is used (no averaging yet).
+- **Linked scans are view-only in the viewer**; their pins are edited in their own scan. Nothing is merged on disk, so each scan stays independent.
+
 ## 2026-12-10: Mode 2, first version
 
 - **Raw ARCore with OpenGL ES 2**, not SceneView/Sceneform. The drawing needed is simple (camera feed, dots), the ARCore API is stable, and builds can only be checked in CI, so fewer moving parts is safer. ARCore 1.44.0, marked **optional** so the app installs and mode 1 works without it.

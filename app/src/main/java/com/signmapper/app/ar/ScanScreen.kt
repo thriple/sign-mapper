@@ -118,6 +118,9 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
                         }
                     },
                     onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+                    onMarker = { n, pose ->
+                        if (live.markerSeen(n, pose)) Toast.makeText(context, "Marker $n found", Toast.LENGTH_SHORT).show()
+                    },
                 )
             )
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
@@ -175,6 +178,20 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
             )
         }
 
+        // Printed markers seen in this scan.
+        scan.markers.forEach { m ->
+            val pos: Offset = live.pinScreen["marker:${m.number}"] ?: return@forEach
+            Text(
+                "Marker ${m.number}",
+                color = Color.Black,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .offset { IntOffset(pos.x.toInt() + 24, pos.y.toInt() - 20) }
+                    .background(Color(ArRenderer.MARKER_COLOR), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            )
+        }
+
         // Crosshair: pins go where it points.
         Canvas(Modifier.align(Alignment.Center).size(44.dp)) {
             val c = Offset(size.width / 2, size.height / 2)
@@ -193,7 +210,8 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
             Column(Modifier.weight(1f)) {
                 Text(scan.name, color = Color.White, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "${live.status} · ${live.pointCount} pts · ${scan.pins.size} pins · ${scan.photos.size} photos",
+                    "${live.status} · ${live.pointCount} pts · ${scan.pins.size} pins · ${scan.photos.size} photos" +
+                        if (scan.markers.isEmpty()) "" else " · markers ${scan.markers.map { it.number }.sorted().joinToString(",")}",
                     color = if (live.tracking) Color(0xFFB2FF59) else Color(0xFFFFD180),
                     style = MaterialTheme.typography.bodySmall,
                 )

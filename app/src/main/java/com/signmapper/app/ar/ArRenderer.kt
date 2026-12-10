@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.ui.geometry.Offset
 import androidx.core.content.ContextCompat
+import com.google.ar.core.AugmentedImage
 import com.google.ar.core.Camera
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.DepthPoint
@@ -53,6 +54,7 @@ class ArRenderer(
     private val onPinPlaced: (x: Float, y: Float, z: Float) -> Unit,
     private val onCaptured: (CapturedFrame) -> Unit,
     private val onMessage: (String) -> Unit,
+    private val onMarker: (number: Int, pose: FloatArray) -> Unit,
 ) : GLSurfaceView.Renderer {
 
     private val main = Handler(Looper.getMainLooper())
@@ -70,6 +72,7 @@ class ArRenderer(
     private var uvReady = false
     private var frameNo = 0L
     private var lastStatus = ""
+    private val markerReported = HashMap<Int, Long>()
 
     private val ndc: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
     private val uv: FloatBuffer = floatBuffer(FloatArray(8))
@@ -138,6 +141,7 @@ class ArRenderer(
         frameNo++
 
         collectFeaturePoints(frame)
+        trackMarkers(frame)
         if (frameNo % 15 == 0L) collectDepth(frame, camera)
         if (live.wantPin) {
             live.wantPin = false
@@ -208,7 +212,7 @@ class ArRenderer(
     private fun drawPins() {
         val pins = live.pinsForGl
         val photos = live.photosForGl
-        if (pins.isEmpty() && photos.isEmpty()) return
+        if (pins.isEmpty() && photos.isEmpty() && live.markersForGl.isEmpty()) return
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glUseProgram(ptProgram)
@@ -223,6 +227,10 @@ class ArRenderer(
             GLES20.glDrawArrays(GLES20.GL_POINTS, 0, 1)
         }
         val density = context.resources.displayMetrics.density
+        for (m in live.markersForGl) {
+            dot(m.pose[0], m.pose[1], m.pose[2], Color.BLACK, 30f * density)
+            dot(m.pose[0], m.pose[1], m.pose[2], MARKER_COLOR, 24f * density)
+        }
         for (p in photos) {
             dot(p.pose[0], p.pose[1], p.pose[2], Color.BLACK, 22f * density)
             dot(p.pose[0], p.pose[1], p.pose[2], Color.WHITE, 16f * density)
@@ -249,14 +257,14 @@ class ArRenderer(
         val out = HashMap<String, Offset>()
         val v = FloatArray(4)
         val r = FloatArray(4)
-        for (p in live.pinsForGl) {
-            v[0] = p.x; v[1] = p.y; v[2] = p.z; v[3] = 1f
+        fun put(key: String, x: Float, y: Float, z: Float) {
+            v[0] = x; v[1] = y; v[2] = z; v[3] = 1f
             android.opengl.Matrix.multiplyMV(r, 0, vp, 0, v, 0)
-            if (r[3] <= 0f) continue
-            val sx = (r[0] / r[3] + 1f) / 2f * viewW
-            val sy = (1f - r[1] / r[3]) / 2f * viewH
-            out[p.id] = Offset(sx, sy)
+            if (r[3] <= 0f) return
+            out[key] = Offset((r[0] / r[3] + 1f) / 2f * viewW, (1f - r[1] / r[3]) / 2f * viewH)
         }
+        for (p in live.pinsForGl) put(p.id, p.x, p.y, p.z)
+        for (m in live.markersForGl) put("marker:${m.number}", m.pose[0], m.pose[1], m.pose[2])
         main.post { live.pinScreen = out }
     }
 
@@ -281,6 +289,22 @@ class ArRenderer(
                 live.status = msg
                 live.tracking = tracking
             }
+        }
+    }
+
+    /** Reports fully tracked printed markers, at most twice a second each. */
+    private fun trackMarkers(frame: Frame) {
+        val now = System.currentTimeMillis()
+        for (img in frame.getUpdatedTrackables(AugmentedImage::class.java)) {
+            if (img.trackingState != TrackingState.TRACKING) continue
+            if (img.trackingMethod != AugmentedImage.TrackingMethod.FULL_TRACKING) continue
+            val n = markerNumber(img.name) ?: continue
+            if (now - (markerReported[n] ?: 0L) < 500) continue
+            markerReported[n] = now
+            val p = img.centerPose
+            val q = p.rotationQuaternion
+            val pose = floatArrayOf(p.tx(), p.ty(), p.tz(), q[0], q[1], q[2], q[3])
+            main.post { onMarker(n, pose) }
         }
     }
 
@@ -404,6 +428,9 @@ class ArRenderer(
     }
 
     companion object {
+        /** Orange, for printed markers (pins use the user's colours, photos white). */
+        val MARKER_COLOR = 0xFFFF9100.toInt()
+
         private const val BG_VS = """
             attribute vec4 a_Position;
             attribute vec2 a_TexCoord;

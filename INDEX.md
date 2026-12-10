@@ -12,11 +12,12 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Spoken numbers | `…/measure/Measure.kt` | `parseInches()` (speech/typed text to inches), `parseDims()` (box "24 by 12"), `convertNote()` (rewrites numbers in notes), `formatInches()` / `formatFeetInches()`. Tokenizer, then a small recursive parser (`Parser`). Pure Kotlin, no Android. |
 | Drawing marks | `…/render/MarkRenderer.kt` | Draws lines, boxes, labels, handles on an `android.graphics.Canvas` in image pixels. `labelBounds()` is shared with hit-testing. Sizes use `unit()` = long edge / 1000. |
 | Storage and export | `…/data/PhotoStore.kt` | `Mark`, `PhotoDoc` models and their JSON; import (decode, upright, cap 4096 px); thumbnails; `renderMarked()`; `saveToGallery()`; `copyFileToGallery()`. |
-| Live AR scan (mode 2) | `…/ar/LiveScan.kt`, `…/ar/ArRenderer.kt`, `…/ar/ScanScreen.kt` | `LiveScan`: the ARCore session (created, configured, resumed, paused, closed), the scan's pins and photos, and `PointAccumulator` (4 cm voxel de-dup). `ArRenderer`: GLSurfaceView renderer on the render thread: camera background, point cloud, pins, tracking status, point collection (feature + raw depth), crosshair hit-test, shutter frame grab (`yuvToNv21`, `toBitmap`). `ScanScreen`: Compose UI over the GL view: crosshair, pin labels, Pin / Shutter / Done, `PinPanel`. |
-| Scan viewer (mode 2) | `…/map/ScanViewerScreen.kt` | Plan view (pre-built `PlanRaster`) and 3D view (`Orbit` software projection), pin and photo taps, add pin in 3D, rename. |
+| Live AR scan (mode 2) | `…/ar/LiveScan.kt`, `…/ar/ArRenderer.kt`, `…/ar/ScanScreen.kt` | `LiveScan`: the ARCore session (created, configured incl. the marker image database, resumed, paused, closed), the scan's pins, photos and marker sightings, and `PointAccumulator` (4 cm voxel de-dup). `ArRenderer`: GLSurfaceView renderer on the render thread: camera background, point cloud, pins, tracking status, point collection (feature + raw depth), crosshair hit-test, shutter frame grab (`yuvToNv21`, `toBitmap`), marker tracking (`trackMarkers`). `ScanScreen`: Compose UI over the GL view: crosshair, pin labels, Pin / Shutter / Done, `PinPanel`. |
+| Scan viewer (mode 2) | `…/map/ScanViewerScreen.kt` | Plan view (pre-built `PlanRaster`) and 3D view (`Orbit` software projection), pin and photo taps, add pin in 3D, rename, markers, **Linked** toggle (other scans moved into place via `Align.link`). |
 | Pin panel | `…/ui/PinPanel.kt` | Note (voice/typed), optional measurement, colour, delete; shared by the live screen and the viewer. `pinLabel()`. |
-| Scan storage | `…/data/ScanStore.kt` | `Scan`, `Pin`, `PhotoPin` models and JSON; `points.bin`. |
-| Tests | `app/src/test/java/com/signmapper/app/measure/MeasureTest.kt` | Parser and formatter unit tests; run in CI before every build. |
+| Scan storage | `…/data/ScanStore.kt` | `Scan`, `Pin`, `PhotoPin`, `MarkerSighting` models and JSON; `points.bin`. |
+| Marker alignment | `…/geo/Align.kt` | `YawTransform` (turn about Y + shift), `Align.between()` (one shared marker), `Align.link()` (chains of scans). Pure Kotlin; tests in `app/src/test/java/com/signmapper/app/geo/AlignTest.kt`. |
+| Tests | `app/src/test/java/com/signmapper/app/measure/MeasureTest.kt`, `…/geo/AlignTest.kt` | Parser, formatter and alignment unit tests; run in CI before every build. |
 
 ## Markers (Phase 3 prep)
 
@@ -37,7 +38,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | `cache/shared/` | Temporary file for Share. |
 | `Pictures/Memap/` | Exported marked-up copies. |
 | `Pictures/Memap/Originals/` | Unmarked camera originals. |
-| `files/scans/<id>/scan.json` | `{id, name, created, pins: [{id, x, y, z, color, inches?, note}], photos: [{photoId, pose[7], intrinsics[6], rotation}]}`; world coordinates in metres, Y up (ARCore). |
+| `files/scans/<id>/scan.json` | `{id, name, created, pins: [{id, x, y, z, color, inches?, note}], photos: [{photoId, pose[7], intrinsics[6], rotation}], markers: [{number, pose[7]}]}`; world coordinates in metres, Y up (ARCore). |
 | `files/scans/<id>/points.bin` | Point count (int) then x, y, z floats (big-endian, `DataOutputStream`). |
 | Shared preferences `editor` | Last-used colour (`color`) and pin colour (`pinColor`). |
 
