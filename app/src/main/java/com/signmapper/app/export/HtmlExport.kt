@@ -1,0 +1,90 @@
+package com.signmapper.app.export
+
+import java.util.Base64
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+class ExportPin(val x: Float, val y: Float, val z: Float, val label: String, val color: Int)
+class ExportMarker(val number: Int, val x: Float, val y: Float, val z: Float)
+class ExportPhoto(val x: Float, val y: Float, val z: Float, val jpeg: ByteArray?)
+
+/**
+ * Builds a single self-contained HTML page (template in assets/viewer/viewer.html) that shows a scan
+ * in 3D in any browser, offline: points, pins, markers and photos. Points are packed as 16 bits per
+ * axis within the scan's box (about 1 mm steps in a 60 m box) plus one RGB byte triple each.
+ */
+object HtmlExport {
+    const val PLACEHOLDER = "/*MEMAP_DATA*/"
+
+    fun build(
+        template: String,
+        name: String,
+        points: FloatArray,
+        colors: IntArray?,
+        pins: List<ExportPin>,
+        markers: List<ExportMarker>,
+        photos: List<ExportPhoto>,
+        planAngle: Float = 0f,
+    ): String {
+        val n = points.size / 3
+        val lo = FloatArray(3) { Float.MAX_VALUE }
+        val hi = FloatArray(3) { -Float.MAX_VALUE }
+        for (i in 0 until n) for (a in 0..2) {
+            lo[a] = min(lo[a], points[i * 3 + a]); hi[a] = max(hi[a], points[i * 3 + a])
+        }
+        if (n == 0) for (a in 0..2) { lo[a] = 0f; hi[a] = 1f }
+        val span = FloatArray(3) { max(hi[it] - lo[it], 1e-3f) }
+        val pos = ByteArray(n * 6)
+        for (i in 0 until n * 3) {
+            val q = ((points[i] - lo[i % 3]) / span[i % 3] * 65535f).roundToInt().coerceIn(0, 65535)
+            pos[i * 2] = q.toByte()
+            pos[i * 2 + 1] = (q shr 8).toByte()
+        }
+        val col = colors?.takeIf { it.size == n }?.let { c ->
+            ByteArray(n * 3).also { out ->
+                for (i in 0 until n) {
+                    val v = if (c[i] == 0) 0xFF808080.toInt() else c[i]
+                    out[i * 3] = (v shr 16).toByte(); out[i * 3 + 1] = (v shr 8).toByte(); out[i * 3 + 2] = v.toByte()
+                }
+            }
+        }
+        val b64 = Base64.getEncoder()
+        val sb = StringBuilder(pos.size * 2 + 4096)
+        sb.append("window.MEMAP = {")
+        sb.append("\"name\":").append(str(name))
+        sb.append(",\"n\":").append(n)
+        sb.append(",\"angle\":").append(planAngle)
+        sb.append(",\"min\":[").append(lo.joinToString(",")).append(']')
+        sb.append(",\"span\":[").append(span.joinToString(",")).append(']')
+        sb.append(",\"pos\":\"").append(b64.encodeToString(pos)).append('"')
+        sb.append(",\"col\":").append(if (col == null) "null" else "\"" + b64.encodeToString(col) + "\"")
+        sb.append(",\"pins\":[").append(pins.joinToString(",") {
+            "{\"x\":${it.x},\"y\":${it.y},\"z\":${it.z},\"label\":${str(it.label)},\"color\":${it.color}}"
+        }).append(']')
+        sb.append(",\"markers\":[").append(markers.joinToString(",") {
+            "{\"number\":${it.number},\"x\":${it.x},\"y\":${it.y},\"z\":${it.z}}"
+        }).append(']')
+        sb.append(",\"photos\":[").append(photos.joinToString(",") {
+            val img = it.jpeg?.let { j -> "\"data:image/jpeg;base64," + b64.encodeToString(j) + "\"" } ?: "null"
+            "{\"x\":${it.x},\"y\":${it.y},\"z\":${it.z},\"img\":$img}"
+        }).append(']')
+        sb.append("};")
+        return template.replace(PLACEHOLDER, sb.toString())
+    }
+
+    /** A JSON string that is also safe inside a script tag. */
+    private fun str(s: String): String {
+        val out = StringBuilder("\"")
+        for (ch in s) {
+            when {
+                ch == '"' -> out.append("\\\"")
+                ch == '\\' -> out.append("\\\\")
+                ch == '<' || ch == '>' || ch == '&' || ch < ' ' || ch == ' ' || ch == ' ' ->
+                    out.append("\\u").append(String.format("%04x", ch.code))
+                else -> out.append(ch)
+            }
+        }
+        return out.append('"').toString()
+    }
+}

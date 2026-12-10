@@ -1,6 +1,21 @@
 package com.signmapper.app.ui
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import com.signmapper.app.data.ScanGroup
+import java.util.UUID
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -159,18 +174,65 @@ fun HomeScreen(
     }
 }
 
+/** Colour codes offered for scan groups. */
+private val groupColors = listOf(
+    0xFFF44336, 0xFFFF9800, 0xFFFFEB3B, 0xFF4CAF50, 0xFF00BCD4, 0xFF2196F3, 0xFF9C27B0, 0xFFE91E63,
+).map { it.toInt() }
+
+/** What the group dialog is doing: grouping the selected scans, or editing an existing group. */
+private sealed class GroupEdit {
+    object NewFromSelection : GroupEdit()
+    class Existing(val group: ScanGroup) : GroupEdit()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (String) -> Unit) {
     var scans by remember { mutableStateOf<List<Scan>>(emptyList()) }
+    var groups by remember { mutableStateOf<List<ScanGroup>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
-    var confirmDelete by remember { mutableStateOf<Scan?>(null) }
-    LaunchedEffect(reload) { scans = withContext(Dispatchers.IO) { scanStore.list() } }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<GroupEdit?>(null) }
+    LaunchedEffect(reload) {
+        val (s, g) = withContext(Dispatchers.IO) { scanStore.list() to scanStore.groups() }
+        scans = s
+        groups = g
+        selected = selected.filter { id -> s.any { it.id == id } }.toSet()
+    }
+    fun change(work: () -> Unit) {
+        AppState.io.launch {
+            work()
+            withContext(Dispatchers.Main) { reload++ }
+        }
+    }
 
-    Button(onClick = onNewScan, modifier = Modifier.fillMaxWidth().height(64.dp)) {
-        Icon(Icons.Filled.ViewInAr, null)
-        Spacer(Modifier.width(8.dp))
-        Text("New AR scan")
+    BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
+
+    if (selected.isEmpty()) {
+        Button(onClick = onNewScan, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+            Icon(Icons.Filled.ViewInAr, null)
+            Spacer(Modifier.width(8.dp))
+            Text("New AR scan")
+        }
+    } else {
+        // Selection bar, in place of the New scan button.
+        Row(
+            Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2E3B4E)).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Filled.Close, "Cancel", tint = Color.White) }
+            Text("${selected.size} selected", color = Color.White, modifier = Modifier.weight(1f))
+            TextButton(onClick = { editing = GroupEdit.NewFromSelection }) { Text("Group") }
+            if (scans.any { it.id in selected && it.groupId != null }) {
+                TextButton(onClick = {
+                    val ids = selected
+                    selected = emptySet()
+                    change { scanStore.setGroup(ids, null) }
+                }) { Text("Ungroup") }
+            }
+            TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
+        }
     }
     Spacer(Modifier.height(16.dp))
     if (scans.isEmpty()) {
@@ -179,44 +241,155 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (S
         }
         return
     }
+
+    // Groups first (newest activity first), then scans in no group.
+    val byGroup = scans.groupBy { sc -> groups.firstOrNull { it.id == sc.groupId } }
+    val orderedGroups = byGroup.keys.filterNotNull().sortedByDescending { g -> byGroup.getValue(g).maxOf { it.created } }
+    val loose = byGroup[null].orEmpty()
+    if (selected.isEmpty()) {
+        Text("Long-press scans to select them, then group them.", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(8.dp))
+    }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(scans, key = { it.id }) { sc ->
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF1E1E1E))
-                    .combinedClickable(onClick = { onOpenScan(sc.id) }, onLongClick = { confirmDelete = sc })
-                    .padding(12.dp)
-            ) {
-                Text(sc.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "${sc.pins.size} pins \u00b7 ${sc.photos.size} photos \u00b7 " +
-                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(sc.created)),
-                    color = Color.LightGray,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+        for (g in orderedGroups) {
+            item(key = "group:${g.id}") {
+                Row(
+                    Modifier.fillMaxWidth().clickable { editing = GroupEdit.Existing(g) }.padding(top = 8.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(14.dp).clip(CircleShape).background(Color(g.color)))
+                    Spacer(Modifier.width(8.dp))
+                    Text(g.name, color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Text("${byGroup.getValue(g).size} scans", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            items(byGroup.getValue(g), key = { it.id }) { sc -> ScanRow(sc, Color(g.color), sc.id in selected, selected.isNotEmpty(), onOpenScan) { selected = selected.toggle(sc.id) } }
+        }
+        if (orderedGroups.isNotEmpty() && loose.isNotEmpty()) {
+            item(key = "loose") {
+                Text("Not grouped", color = Color.Gray, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
             }
         }
+        items(loose, key = { it.id }) { sc -> ScanRow(sc, null, sc.id in selected, selected.isNotEmpty(), onOpenScan) { selected = selected.toggle(sc.id) } }
     }
 
-    confirmDelete?.let { sc ->
+    if (confirmDelete) {
+        val n = selected.size
         AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text("Delete this scan?") },
-            text = { Text("Its pins and map are deleted. Photos taken during it stay in the Photos tab.") },
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(if (n == 1) "Delete this scan?" else "Delete $n scans?") },
+            text = { Text("Their pins and maps are deleted. Photos taken during them stay in the Photos tab.") },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmDelete = null
-                    AppState.io.launch {
-                        scanStore.delete(sc.id)
-                        withContext(Dispatchers.Main) { reload++ }
-                    }
+                    confirmDelete = false
+                    val ids = selected
+                    selected = emptySet()
+                    change { ids.forEach { scanStore.delete(it) }; scanStore.setGroup(emptyList(), null) }
                 }) { Text("Delete") }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
+
+    editing?.let { mode ->
+        GroupDialog(
+            mode = mode,
+            groups = groups,
+            count = selected.size,
+            onDismiss = { editing = null },
+            onSave = { group ->
+                editing = null
+                if (mode is GroupEdit.Existing) {
+                    change { scanStore.updateGroup(group) }
+                } else {
+                    val ids = selected
+                    selected = emptySet()
+                    change { scanStore.setGroup(ids, group) }
+                }
+            },
+        )
+    }
+}
+
+private fun Set<String>.toggle(id: String) = if (id in this) this - id else this + id
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ScanRow(sc: Scan, groupColor: Color?, isSelected: Boolean, selecting: Boolean, onOpenScan: (String) -> Unit, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isSelected) Color(0xFF2E3B4E) else Color(0xFF1E1E1E))
+            .combinedClickable(onClick = { if (selecting) onToggle() else onOpenScan(sc.id) }, onLongClick = onToggle)
+            .height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Colour code of the scan's group.
+        Box(Modifier.width(6.dp).fillMaxHeight().background(groupColor ?: Color.Transparent))
+        Column(Modifier.weight(1f).padding(12.dp)) {
+            Text(sc.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Text(
+                "${sc.pins.size} pins \u00b7 ${sc.photos.size} photos \u00b7 " +
+                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(sc.created)),
+                color = Color.LightGray,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (isSelected) Icon(Icons.Filled.CheckCircle, "Selected", tint = Color(0xFF00BCD4), modifier = Modifier.padding(12.dp))
+    }
+}
+
+@Composable
+private fun GroupDialog(mode: GroupEdit, groups: List<ScanGroup>, count: Int, onDismiss: () -> Unit, onSave: (ScanGroup) -> Unit) {
+    val start = (mode as? GroupEdit.Existing)?.group
+    var name by remember { mutableStateOf(start?.name ?: "") }
+    var color by remember { mutableIntStateOf(start?.color ?: groupColors[groups.size % groupColors.size]) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (start != null) "Edit group" else if (count == 1) "Group 1 scan" else "Group $count scans") },
+        text = {
+            Column {
+                if (start == null && groups.isNotEmpty()) {
+                    Text("Add to an existing group, or type a new name:", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        groups.forEach { g ->
+                            AssistChip(
+                                onClick = { name = g.name; color = g.color },
+                                label = { Text(g.name) },
+                                leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(Color(g.color))) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Group name") })
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    groupColors.forEach { c ->
+                        Box(
+                            Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color(c))
+                                .border(if (c == color) 3.dp else 0.dp, Color.White, CircleShape)
+                                .clickable { color = c },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = {
+                val n = name.trim()
+                // Same name as an existing group: add to that group (and take the chosen colour).
+                val base = start ?: groups.firstOrNull { it.name.equals(n, ignoreCase = true) }
+                onSave(base?.copy(name = n, color = color) ?: ScanGroup(UUID.randomUUID().toString(), n, color))
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

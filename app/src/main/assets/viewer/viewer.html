@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Memap 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #eee; font: 14px -apple-system, system-ui, sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 8px; align-items: center; padding: 8px; background: rgba(0,0,0,.55); z-index: 2; }
+  #title { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { background: #333; color: #eee; border: 1px solid #555; border-radius: 16px; padding: 6px 12px; font: inherit; }
+  button.on { background: #00838f; border-color: #00bcd4; }
+  #labels { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+  .pin { position: absolute; display: flex; align-items: center; gap: 4px; transform: translate(-8px, -8px); white-space: nowrap; }
+  .pin i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; display: block; }
+  .pin span { background: rgba(0,0,0,.65); padding: 1px 5px; border-radius: 4px; }
+  .mk { position: absolute; transform: translate(-50%, -50%); background: #ff9100; color: #000; font-weight: 700; padding: 1px 6px; border-radius: 3px; }
+  .ph { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; background: #fff; color: #000; border: 0; border-radius: 7px; padding: 3px 6px; font-size: 16px; }
+  #help { position: fixed; bottom: 8px; left: 8px; right: 8px; text-align: center; color: #aaa; font-size: 12px; z-index: 2; pointer-events: none; }
+  #photo { position: fixed; inset: 0; background: rgba(0,0,0,.92); display: none; align-items: center; justify-content: center; z-index: 5; }
+  #photo img { max-width: 100%; max-height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="labels"></div>
+<div id="bar">
+  <div id="title"></div>
+  <button id="top">Top view</button>
+  <button id="col">Height</button>
+</div>
+<div id="help">Drag to turn · two fingers or right-drag to move · pinch or scroll to zoom · tap 📷 to see a photo</div>
+<div id="photo"><img alt=""></div>
+<script>
+/*MEMAP_DATA*/
+(function () {
+  var D = window.MEMAP;
+  document.getElementById('title').textContent = D.name;
+  document.title = D.name + ' · Memap 3D';
+
+  // ----- decode points (uint16 per axis, scaled to the box min..min+span) -----
+  function b64(s) { var bin = atob(s), a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
+  var raw = b64(D.pos), n = D.n, dv = new DataView(raw.buffer);
+  var pos = new Float32Array(n * 3);
+  for (var i = 0; i < n * 3; i++) pos[i] = D.min[i % 3] + dv.getUint16(i * 2, true) / 65535 * D.span[i % 3];
+  var camCol = D.col ? b64(D.col) : null;
+
+  // Height colours (same ramp as the app), floor and ceiling from the 5th and 95th percentiles.
+  var ys = []; for (i = 0; i < n; i += Math.max(1, Math.floor(n / 20000))) ys.push(pos[i * 3 + 1]);
+  ys.sort(function (a, b) { return a - b; });
+  var floorY = ys.length ? ys[Math.floor(ys.length * 0.05)] : 0, ceilY = ys.length ? ys[Math.floor(ys.length * 0.95)] : 2.5;
+  var ramp = [[61,90,254],[0,176,255],[0,229,255],[100,255,218],[178,255,89],[255,235,59]];
+  var hCol = new Uint8Array(n * 3), span = Math.max(ceilY - floorY, 0.5);
+  for (i = 0; i < n; i++) {
+    var b = Math.min(ramp.length - 1, Math.max(0, Math.floor((pos[i * 3 + 1] - floorY) / span * ramp.length)));
+    hCol[i * 3] = ramp[b][0]; hCol[i * 3 + 1] = ramp[b][1]; hCol[i * 3 + 2] = ramp[b][2];
+  }
+  var useCam = !!camCol;
+  var colBtn = document.getElementById('col');
+  if (!camCol) colBtn.style.display = 'none';
+
+  // Centre and size of the scene.
+  var cx = 0, cy = 0, cz = 0;
+  for (i = 0; i < n; i++) { cx += pos[i * 3]; cy += pos[i * 3 + 1]; cz += pos[i * 3 + 2]; }
+  if (n) { cx /= n; cy /= n; cz /= n; }
+  // Size for the starting zoom: most points, so a few far strays don't shrink the room.
+  var ds = [];
+  for (i = 0; i < n; i += Math.max(1, Math.floor(n / 20000))) ds.push(Math.hypot(pos[i * 3] - cx, pos[i * 3 + 1] - cy, pos[i * 3 + 2] - cz));
+  ds.sort(function (a, b) { return a - b; });
+  var radius = Math.max(1, ds.length ? ds[Math.floor(ds.length * 0.9)] * 1.2 : 1);
+  // Top view turned like the app's plan, so the walls run straight across and down.
+  var ang = (D.angle || 0) * Math.PI / 180, ca = Math.cos(ang), sa = Math.sin(ang);
+
+  // ----- WebGL -----
+  var canvas = document.getElementById('c');
+  var gl = canvas.getContext('webgl', { antialias: true });
+  if (!gl) { document.getElementById('help').textContent = 'This browser cannot show 3D (WebGL is off).'; return; }
+  function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  var prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER,
+    'uniform mat4 m; uniform float sz; uniform float ortho; attribute vec3 p; attribute vec3 c; varying vec3 v;' +
+    'void main(){ gl_Position = m * vec4(p, 1.0); v = c;' +
+    ' gl_PointSize = ortho > 0.0 ? sz : clamp(sz / gl_Position.w, 1.5, 14.0); }'));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER,
+    'precision mediump float; varying vec3 v;' +
+    'void main(){ vec2 d = gl_PointCoord - 0.5; if (dot(d, d) > 0.25) discard; gl_FragColor = vec4(v, 1.0); }'));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  var pBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pBuf); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+  var aP = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 0, 0);
+  var cBuf = gl.createBuffer(), aC = gl.getAttribLocation(prog, 'c');
+  function setColors() {
+    gl.bindBuffer(gl.ARRAY_BUFFER, cBuf); gl.bufferData(gl.ARRAY_BUFFER, useCam ? camCol : hCol, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(aC); gl.vertexAttribPointer(aC, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+    colBtn.textContent = useCam ? 'Height' : 'Colours';
+  }
+  setColors();
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(0.07, 0.07, 0.07, 1);
+  var uM = gl.getUniformLocation(prog, 'm'), uS = gl.getUniformLocation(prog, 'sz'), uO = gl.getUniformLocation(prog, 'ortho');
+
+  // ----- camera: orbit around a target, or straight down (orthographic) -----
+  var yaw = 0.6, pitch = 0.6, dist = radius * 2.2, tx = cx, ty = cy, tz = cz, top = false, zoomTop = radius * 1.1;
+  function mul(a, b) { var o = new Float32Array(16); for (var r = 0; r < 4; r++) for (var c = 0; c < 4; c++) { var s = 0; for (var k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; }
+  function matrix(w, h) {
+    var asp = w / h, V, P;
+    if (top) {
+      // Looking straight down; +x right, +z down the screen, like the app's plan.
+      var s = zoomTop, l = -s * asp, r = s * asp, b = -s, t = s, nr = -1000, fr = 1000;
+      P = new Float32Array([2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, 0, 0, -2 / (fr - nr), 0, -(r + l) / (r - l), -(t + b) / (t - b), -(fr + nr) / (fr - nr), 1]);
+      V = new Float32Array([ca, -sa, 0, 0, 0, 0, 1, 0, -sa, -ca, 0, 0, -(ca * tx - sa * tz), sa * tx + ca * tz, -ty, 1]);
+      return mul(P, V);
+    }
+    var f = 1 / Math.tan(0.5), nr2 = 0.05, fr2 = radius * 20 + 100;
+    P = new Float32Array([f / asp, 0, 0, 0, 0, f, 0, 0, 0, 0, (fr2 + nr2) / (nr2 - fr2), -1, 0, 0, 2 * fr2 * nr2 / (nr2 - fr2), 0]);
+    var cyw = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    // Eye on a sphere around the target; build a look-at view matrix.
+    var ex = tx + dist * cp * syw, ey = ty + dist * sp, ez = tz + dist * cp * cyw;
+    var zx = ex - tx, zy = ey - ty, zz = ez - tz, zl = Math.hypot(zx, zy, zz); zx /= zl; zy /= zl; zz /= zl;
+    var xx = zz, xy = 0, xz = -zx, xl = Math.hypot(xx, xz) || 1; xx /= xl; xz /= xl;
+    var yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    V = new Float32Array([xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+      -(xx * ex + xy * ey + xz * ez), -(yx * ex + yy * ey + yz * ez), -(zx * ex + zy * ey + zz * ez), 1]);
+    return mul(P, V);
+  }
+
+  // ----- labels over the 3D view -----
+  var labels = document.getElementById('labels'), items = [];
+  function hex(c) { return '#' + ('000000' + (c & 0xFFFFFF).toString(16)).slice(-6); }
+  (D.pins || []).forEach(function (p) {
+    var el = document.createElement('div'); el.className = 'pin';
+    var dot = document.createElement('i'); dot.style.background = hex(p.color); el.appendChild(dot);
+    if (p.label) { var t = document.createElement('span'); t.textContent = p.label; t.style.color = hex(p.color); el.appendChild(t); }
+    labels.appendChild(el); items.push({ el: el, x: p.x, y: p.y, z: p.z });
+  });
+  (D.markers || []).forEach(function (m) {
+    var el = document.createElement('div'); el.className = 'mk'; el.textContent = m.number;
+    labels.appendChild(el); items.push({ el: el, x: m.x, y: m.y, z: m.z });
+  });
+  var photoBox = document.getElementById('photo'), photoImg = photoBox.querySelector('img');
+  photoBox.onclick = function () { photoBox.style.display = 'none'; };
+  (D.photos || []).forEach(function (p) {
+    var el = document.createElement('button'); el.className = 'ph'; el.textContent = '📷';
+    if (p.img) el.onclick = function () { photoImg.src = p.img; photoBox.style.display = 'flex'; };
+    labels.appendChild(el); items.push({ el: el, x: p.x, y: p.y, z: p.z });
+  });
+
+  var queued = false;
+  function draw() {
+    queued = false;
+    var dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    var M = matrix(w, h);
+    gl.uniformMatrix4fv(uM, false, M);
+    // Points about 4 cm across: in perspective sized by distance, from above sized by zoom.
+    gl.uniform1f(uS, top ? Math.max(1.5, 0.045 / (2 * zoomTop) * canvas.height) : 0.045 * canvas.height / (2 * Math.tan(0.5)) * 1.0);
+    gl.uniform1f(uO, top ? 1 : 0);
+    gl.drawArrays(gl.POINTS, 0, n);
+    items.forEach(function (it) {
+      var X = M[0] * it.x + M[4] * it.y + M[8] * it.z + M[12], Y = M[1] * it.x + M[5] * it.y + M[9] * it.z + M[13];
+      var W = M[3] * it.x + M[7] * it.y + M[11] * it.z + M[15];
+      if (W <= 0.01) { it.el.style.display = 'none'; return; }
+      it.el.style.display = '';
+      it.el.style.left = ((X / W + 1) / 2 * w) + 'px'; it.el.style.top = ((1 - Y / W) / 2 * h) + 'px';
+    });
+  }
+  function redraw() { if (!queued) { queued = true; requestAnimationFrame(draw); } }
+  window.addEventListener('resize', redraw);
+
+  // ----- input: drag to turn, two fingers / right-drag to move, pinch / wheel to zoom -----
+  function pan(dx, dy) {
+    var h = canvas.clientHeight;
+    if (top) { var k = 2 * zoomTop / h; tx -= (ca * dx + sa * dy) * k; tz -= (-sa * dx + ca * dy) * k; return; }
+    var k2 = dist * 2 * Math.tan(0.5) / h, c = Math.cos(yaw), s = Math.sin(yaw);
+    tx -= (c * dx) * k2; tz -= (-s * dx) * k2;
+    ty += dy * k2 * Math.cos(pitch);
+    tx -= s * dy * k2 * Math.sin(pitch); tz -= c * dy * k2 * Math.sin(pitch);
+  }
+  function zoom(f) { if (top) zoomTop = Math.min(500, Math.max(0.2, zoomTop * f)); else dist = Math.min(500, Math.max(0.2, dist * f)); }
+  var pts = {}, last = null;
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  canvas.addEventListener('pointerdown', function (e) { canvas.setPointerCapture(e.pointerId); pts[e.pointerId] = { x: e.clientX, y: e.clientY, b: e.button }; last = null; });
+  function end(e) { delete pts[e.pointerId]; last = null; }
+  canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('pointermove', function (e) {
+    var p = pts[e.pointerId]; if (!p) return;
+    var ids = Object.keys(pts);
+    if (ids.length === 1) {
+      var dx = e.clientX - p.x, dy = e.clientY - p.y;
+      if (p.b === 2 || e.shiftKey || top) pan(dx, dy);
+      else { yaw -= dx * 0.008; pitch = Math.min(1.5, Math.max(-1.5, pitch + dy * 0.008)); }
+    } else if (ids.length === 2) {
+      var a = pts[ids[0]], b = pts[ids[1]];
+      var before = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+      p.x = e.clientX; p.y = e.clientY;
+      var now = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+      if (before.d > 0 && now.d > 0) zoom(before.d / now.d);
+      pan(now.x - before.x, now.y - before.y);
+      redraw(); return;
+    }
+    p.x = e.clientX; p.y = e.clientY;
+    redraw();
+  });
+  canvas.addEventListener('wheel', function (e) { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.001)); redraw(); }, { passive: false });
+
+  document.getElementById('top').onclick = function () {
+    top = !top; this.className = top ? 'on' : '';
+    document.getElementById('help').textContent = top
+      ? 'Top view (true scale, no perspective) · drag to move · pinch or scroll to zoom'
+      : 'Drag to turn · two fingers or right-drag to move · pinch or scroll to zoom · tap 📷 to see a photo';
+    redraw();
+  };
+  colBtn.onclick = function () { useCam = !useCam; setColors(); redraw(); };
+  redraw();
+})();
+</script>
+</body>
+</html>

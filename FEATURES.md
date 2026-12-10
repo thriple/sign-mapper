@@ -49,12 +49,13 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] **Trim** (on by default, toggle "Trimmed / All points"): drops lone stray points and clusters not touching the main space (things seen through windows, reflections). View only; saved points are untouched.
 - [x] Plan picture up to 2048 cells across (min 3 cm), drawn smoothed, **shaded by how many points stack in each cell** (walls strong, stray streaks faint or hidden).
 - [x] Depth "flying pixels" (smeared samples on near/far edges, seen as streaks) are skipped while scanning.
-- [x] **Export** (Share button in the viewer): a zip with `scan.json`, `points.bin`, `colors.bin` and `points.ply` (coloured point cloud for any 3D tool).
+- [x] **Share 3D view**: one HTML file (no app, no internet) that opens in any browser: the trimmed points (camera or height colours), pins with labels, markers, and photo badges that open the marked photo; a **Top view** button gives a true-scale straight-down view turned like the app's plan. Exports linked scans too when Linked is on.
+- [x] **Export raw data** (same Share menu): a zip with `scan.json`, `points.bin`, `colors.bin` and `points.ply` (coloured point cloud for any 3D tool).
 - [x] Photos show as **camera badges**: in the live AR view (tap to open the photo) and in the viewer.
 - [x] Tap a pin to edit it; tap a photo marker to open the photo.
 - [x] Add pins later: in 3D, **Add pin**, then tap a point.
 - [x] Only tape-measured numbers are shown; no AR-estimated distances.
-- [ ] Group scans into jobs (deferred; scans are a flat list for now).
+- [x] **Scan groups**: long-press scans to select them, then Group: name the group (or pick an existing one) and choose a colour. The list shows each group under a coloured header (tap it to rename or recolour) with a colour strip on its scans; Ungroup and Delete work on the selection.
 - [ ] Move a pin after placing it (delete and re-add for now).
 
 ## Phase 3: Markers (planned)
@@ -71,4 +72,5 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 ## Ideas, not agreed
 - True Gaussian splats (trained on the phone). See DECISIONS.md: not practical offline on a phone; colour splat-like squares are used instead.
 - Label size control per photo.
-- Joining scans into one combined map.
+- Joining scans into one combined map (the user prefers groups; the Linked view already shows marker-linked scans together).
+- Apple Quick Look format (USDZ) for iPhones; see DECISIONS.md.

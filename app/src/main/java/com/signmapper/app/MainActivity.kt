@@ -167,7 +167,7 @@ private fun App() {
                     },
                 )
                 viewId != null -> key(viewId) {
-                    ScanViewerScreen(scanStore, viewId, onBack = { viewScanId = null }, onOpenPhoto = { openId = it })
+                    ScanViewerScreen(scanStore, store, viewId, onBack = { viewScanId = null }, onOpenPhoto = { openId = it })
                 }
                 else -> HomeScreen(
                     store, scanStore,

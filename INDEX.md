@@ -16,6 +16,8 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Scan viewer (mode 2) | `…/map/ScanViewerScreen.kt` | Plan view (pre-built `PlanRaster`) and 3D view (`Orbit` software projection), pin and photo taps, add pin in 3D, rename, markers, **Linked** toggle (other scans moved into place via `Align.link`), camera-colour 3D (`drawColored`), plan straightening (`wallAngle`). |
 | Pin panel | `…/ui/PinPanel.kt` | Note (voice/typed), optional measurement, colour, delete; shared by the live screen and the viewer. `pinLabel()`. |
 | Scan storage | `…/data/ScanStore.kt` | `Scan`, `Pin`, `PhotoPin`, `MarkerSighting` models and JSON; `points.bin`, `colors.bin`; `exportZip` (zip + `points.ply`). |
+| Scan groups | `…/data/ScanStore.kt` (`ScanGroup`, `groups`, `setGroup`, `updateGroup`), `…/ui/HomeScreen.kt` (`ScansTab`, `ScanRow`, `GroupDialog`) | Select scans (long-press), group with a name and colour, list sorted under group headers. |
+| 3D view for sharing | `…/export/HtmlExport.kt` (pure Kotlin), `app/src/main/assets/viewer/viewer.html` (WebGL viewer template), `writeHtmlViewer` in `…/map/ScanViewerScreen.kt` | One self-contained HTML file; test: `app/src/test/…/export/HtmlExportTest.kt`. |
 | Point trimming | `…/geo/Trim.kt` | Pure Kotlin: keeps points in connected dense groups (drops strays, window/reflection clusters). Tests: `app/src/test/…/geo/TrimTest.kt`. |
 | Marker alignment | `…/geo/Align.kt` | `YawTransform` (turn about Y + shift), `Align.between()` (one shared marker), `Align.link()` (chains of scans). Pure Kotlin; tests in `app/src/test/java/com/signmapper/app/geo/AlignTest.kt`. |
 | Tests | `app/src/test/java/com/signmapper/app/measure/MeasureTest.kt`, `…/geo/AlignTest.kt` | Parser, formatter and alignment unit tests; run in CI before every build. |
@@ -41,6 +43,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | `Pictures/Memap/Originals/` | Unmarked camera originals. |
 | `files/scans/<id>/scan.json` | `{id, name, created, pins: [{id, x, y, z, color, inches?, note}], photos: [{photoId, pose[7], intrinsics[6], rotation}], markers: [{number, pose[7]}]}`; world coordinates in metres, Y up (ARCore). |
 | `files/scans/<id>/points.bin` | Point count (int) then x, y, z floats (big-endian, `DataOutputStream`). |
+| `files/scan_groups.json` | Scan groups: id, name, colour. |
 | `files/scans/<id>/colors.bin` | Count (int) then one ARGB int per point, 0 = no colour. Missing in scans made before colours. |
 | Shared preferences `editor` | Last-used colour (`color`) and pin colour (`pinColor`). |
 

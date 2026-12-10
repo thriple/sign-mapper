@@ -31,6 +31,8 @@ _Last updated: 2026-12-10_
 
 7. Build 12+: user's office scans (build 9, no colours) analysed: feature points reached 100 m away (trim removes them), and walls blurred by depth streaks. Plan now shades by stacked count; capture rejects flying depth pixels (untested on the phone); straightening uses the smallest turn. Scratch analysis scripts were not kept in the repo.
 
+8. Build 13+: **scan groups** (long-press to select, Group / Ungroup / Delete, coloured headers) and **Share 3D view** (one HTML file, `export/HtmlExport.kt` + `assets/viewer/viewer.html`). The viewer was checked in headless Chromium with the user's office scan (3D, colours/height, top view, phone size, no errors). Not yet tested: on the phone, and opening the HTML on an iPhone/Mac (Quick Look likely won't run it; Safari should). Local tests now also cover `export/` (add it to the scratch JVM project's source folders).
+
 ## Open questions for the user
 - None blocking. Possible extras listed under "Ideas, not agreed" in FEATURES.md.
 

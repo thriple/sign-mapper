@@ -1,6 +1,14 @@
 package com.signmapper.app.map
 
+import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.signmapper.app.data.PhotoStore
+import com.signmapper.app.export.ExportMarker
+import com.signmapper.app.export.ExportPhoto
+import com.signmapper.app.export.ExportPin
+import com.signmapper.app.export.HtmlExport
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.material.icons.filled.Share
@@ -87,6 +95,8 @@ private class Prepared(
     val ceilY: Float,
     val center: FloatArray,     // x y z
     val radius: Float,
+    val points: FloatArray,     // every point shown (after trimming), for export
+    val colors: IntArray?,
 )
 
 /** Top-down picture of the scan: one pixel per cell, brighter where more points fell. */
@@ -96,7 +106,7 @@ private fun percentile(sorted: FloatArray, p: Float) = sorted[((sorted.size - 1)
 
 private fun prepare(points: FloatArray, colors: IntArray?): Prepared {
     val n = points.size / 3
-    if (n == 0) return Prepared(null, FloatArray(0), null, 0f, 0f, 2.5f, floatArrayOf(0f, 0f, 0f), 3f)
+    if (n == 0) return Prepared(null, FloatArray(0), null, 0f, 0f, 2.5f, floatArrayOf(0f, 0f, 0f), 3f, points, colors)
     val ys = FloatArray(n) { points[it * 3 + 1] }.also { it.sort() }
     val floorY = percentile(ys, 0.05f)
     val ceilY = percentile(ys, 0.95f)
@@ -152,7 +162,7 @@ private fun prepare(points: FloatArray, colors: IntArray?): Prepared {
         r = max(r, hypot(hypot(sample[j * 3] - c[0], sample[j * 3 + 1] - c[1]), sample[j * 3 + 2] - c[2]))
     }
     val angle = wallAngle(sample, k / 3, lo, hi)
-    return Prepared(plan, sample.copyOf(k), sampleColors, angle, floorY, ceilY, c, max(r, 1f))
+    return Prepared(plan, sample.copyOf(k), sampleColors, angle, floorY, ceilY, c, max(r, 1f), points, colors)
 }
 
 /**
@@ -271,7 +281,13 @@ private fun movedPoints(points: FloatArray, t: YawTransform): FloatArray {
 private val heightColors = intArrayOf(0xFF3D5AFE.toInt(), 0xFF00B0FF.toInt(), 0xFF00E5FF.toInt(), 0xFF64FFDA.toInt(), 0xFFB2FF59.toInt(), 0xFFFFEB3B.toInt())
 
 @Composable
-fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, onOpenPhoto: (String) -> Unit) {
+fun ScanViewerScreen(
+    scanStore: ScanStore,
+    photoStore: PhotoStore,
+    scanId: String,
+    onBack: () -> Unit,
+    onOpenPhoto: (String) -> Unit,
+) {
     val density = LocalDensity.current
     val context = LocalContext.current
     var scan by remember { mutableStateOf<Scan?>(null) }
@@ -296,6 +312,7 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
     var linked by remember { mutableStateOf<List<Linked>>(emptyList()) }
     var showLinked by remember { mutableStateOf(false) }
     var trim by remember { mutableStateOf(true) }
+    var exportMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(scanId) {
@@ -425,29 +442,49 @@ fun ScanViewerScreen(scanStore: ScanStore, scanId: String, onBack: () -> Unit, o
             FilterChip(selected = mode == ViewMode.PLAN, onClick = { mode = ViewMode.PLAN }, label = { Text("Plan") })
             Spacer(Modifier.width(6.dp))
             FilterChip(selected = mode == ViewMode.THREE_D, onClick = { mode = ViewMode.THREE_D }, label = { Text("3D") })
-            IconButton(onClick = {
-                val cur = s ?: return@IconButton
-                scope.launch {
-                    val result = AppState.io.async {
-                        runCatching {
-                            val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-                            dir.listFiles()?.forEach { it.delete() }
-                            val safe = cur.name.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().replace(' ', '_').ifEmpty { "scan" }
-                            val out = File(dir, "Memap_$safe.zip")
-                            scanStore.exportZip(cur.id, out)
-                            FileProvider.getUriForFile(context, "${context.packageName}.files", out)
-                        }
-                    }.await()
-                    result.onSuccess { uri ->
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/zip"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(send, "Export scan"))
-                    }.onFailure { Toast.makeText(context, "Couldn't export: ${it.message}", Toast.LENGTH_LONG).show() }
+            Box {
+                IconButton(onClick = { exportMenu = true }) { Icon(Icons.Filled.Share, "Share or export", tint = Color.White) }
+                DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Share 3D view (opens in any browser)") },
+                        onClick = {
+                            exportMenu = false
+                            val cur = s ?: return@DropdownMenuItem
+                            val pr = p ?: return@DropdownMenuItem
+                            val pins = otherPins + cur.pins
+                            val photos = photoList
+                            val markers = markerList
+                            val angle = planAngle
+                            scope.launch {
+                                Toast.makeText(context, "Preparing the 3D view…", Toast.LENGTH_SHORT).show()
+                                val result = AppState.io.async {
+                                    runCatching { writeHtmlViewer(context, photoStore, cur.name, pr, pins, markers, photos, angle) }
+                                }.await()
+                                result.onSuccess { shareFile(context, it, "text/html", "Share 3D view") }
+                                    .onFailure { Toast.makeText(context, "Couldn't export: ${it.message}", Toast.LENGTH_LONG).show() }
+                            }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Export raw scan data (zip)") },
+                        onClick = {
+                            exportMenu = false
+                            val cur = s ?: return@DropdownMenuItem
+                            scope.launch {
+                                val result = AppState.io.async {
+                                    runCatching {
+                                        val out = File(sharedDir(context), "Memap_${safeName(cur.name)}.zip")
+                                        scanStore.exportZip(cur.id, out)
+                                        out
+                                    }
+                                }.await()
+                                result.onSuccess { shareFile(context, it, "application/zip", "Export scan") }
+                                    .onFailure { Toast.makeText(context, "Couldn't export: ${it.message}", Toast.LENGTH_LONG).show() }
+                            }
+                        },
+                    )
                 }
-            }) { Icon(Icons.Filled.Share, "Export scan", tint = Color.White) }
+            }
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -740,4 +777,59 @@ private fun drawColored(nc: android.graphics.Canvas, sample: FloatArray, colors:
     val bmp = buf.bmp ?: return
     bmp.setPixels(pix, 0, sw, 0, 0, sw, sh)
     nc.drawBitmap(bmp, null, android.graphics.Rect(0, 0, w, h), splatPaint)
+}
+
+private fun sharedDir(context: Context): File =
+    File(context.cacheDir, "shared").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+
+private fun safeName(name: String) =
+    name.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().replace(' ', '_').ifEmpty { "scan" }
+
+private fun shareFile(context: Context, file: File, mime: String, title: String) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(send, title))
+}
+
+/**
+ * Writes a one-file 3D viewer of what the viewer shows (trimmed points, linked scans if shown,
+ * pins, markers and the marked photos at up to 1600 px). Call off the main thread.
+ */
+private fun writeHtmlViewer(
+    context: Context,
+    photoStore: PhotoStore,
+    name: String,
+    p: Prepared,
+    pins: List<Pin>,
+    markers: List<MarkerSpot>,
+    photos: List<PhotoSpot>,
+    planAngle: Float,
+): File {
+    val template = context.assets.open("viewer/viewer.html").bufferedReader().use { it.readText() }
+    val photoData = photos.map { ph ->
+        val jpeg = photoStore.load(ph.photoId)?.let { doc ->
+            val full = photoStore.renderMarked(doc)
+            val k = min(1f, 1600f / max(full.width, full.height))
+            val small = if (k < 1f) Bitmap.createScaledBitmap(full, (full.width * k).toInt(), (full.height * k).toInt(), true) else full
+            val bytes = java.io.ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+            if (small !== full) small.recycle()
+            full.recycle()
+            bytes
+        }
+        ExportPhoto(ph.x, ph.y, ph.z, jpeg)
+    }
+    val html = HtmlExport.build(
+        template, name, p.points, p.colors,
+        pins.map { ExportPin(it.x, it.y, it.z, pinLabel(it), it.color) },
+        markers.map { ExportMarker(it.number, it.x, it.y, it.z) },
+        photoData,
+        planAngle,
+    )
+    val out = File(sharedDir(context), "Memap_${safeName(name)}_3D.html")
+    out.writeText(html)
+    return out
 }

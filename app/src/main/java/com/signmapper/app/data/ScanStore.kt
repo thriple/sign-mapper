@@ -48,7 +48,11 @@ data class Scan(
     val pins: List<Pin> = emptyList(),
     val photos: List<PhotoPin> = emptyList(),
     val markers: List<MarkerSighting> = emptyList(),
+    val groupId: String? = null,
 )
+
+/** A named, colour-coded set of scans (a job or a site), chosen in the scan list. */
+data class ScanGroup(val id: String, val name: String, val color: Int)
 
 private fun FloatArray.toJson() = JSONArray().apply { this@toJson.forEach { put(it.toDouble()) } }
 private fun JSONArray.toFloats() = FloatArray(length()) { getDouble(it).toFloat() }
@@ -68,6 +72,7 @@ private fun pinFromJson(o: JSONObject) = Pin(
 
 private fun Scan.toJson() = JSONObject().apply {
     put("id", id); put("name", name); put("created", created)
+    groupId?.let { put("groupId", it) }
     put("pins", JSONArray().apply { pins.forEach { put(it.toJson()) } })
     put("photos", JSONArray().apply {
         photos.forEach { p ->
@@ -90,6 +95,7 @@ private fun scanFromJson(o: JSONObject): Scan {
         id = o.getString("id"),
         name = o.getString("name"),
         created = o.getLong("created"),
+        groupId = if (o.has("groupId")) o.getString("groupId") else null,
         pins = (0 until pins.length()).map { pinFromJson(pins.getJSONObject(it)) },
         photos = (0 until photos.length()).map {
             val p = photos.getJSONObject(it)
@@ -109,6 +115,34 @@ private fun scanFromJson(o: JSONObject): Scan {
 class ScanStore(context: Context) {
 
     private val root = File(context.filesDir, "scans").apply { mkdirs() }
+    private val groupsFile = File(context.filesDir, "scan_groups.json")
+
+    fun groups(): List<ScanGroup> = runCatching {
+        val a = JSONArray(groupsFile.readText())
+        (0 until a.length()).map { a.getJSONObject(it).let { o -> ScanGroup(o.getString("id"), o.getString("name"), o.getInt("color")) } }
+    }.getOrDefault(emptyList())
+
+    fun saveGroups(groups: List<ScanGroup>) {
+        val a = JSONArray()
+        groups.forEach { g -> a.put(JSONObject().apply { put("id", g.id); put("name", g.name); put("color", g.color) }) }
+        val tmp = File(groupsFile.path + ".tmp")
+        tmp.writeText(a.toString())
+        tmp.renameTo(groupsFile)
+    }
+
+    /**
+     * Puts the scans in [group] (or takes them out of any group when null), saves the group,
+     * and drops groups left with no scans.
+     */
+    fun setGroup(scanIds: Collection<String>, group: ScanGroup?) {
+        for (id in scanIds) load(id)?.let { save(it.copy(groupId = group?.id)) }
+        val used = list().mapNotNull { it.groupId }.toSet()
+        val all = groups().filter { it.id != group?.id } + listOfNotNull(group)
+        saveGroups(all.filter { it.id in used })
+    }
+
+    /** Renames or recolours a group. */
+    fun updateGroup(group: ScanGroup) = saveGroups(groups().map { if (it.id == group.id) group else it })
 
     private fun dir(id: String) = File(root, id)
 
