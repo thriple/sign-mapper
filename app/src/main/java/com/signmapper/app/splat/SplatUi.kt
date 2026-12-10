@@ -1,5 +1,6 @@
 package com.signmapper.app.splat
 
+import com.signmapper.app.ui.Ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -48,9 +49,9 @@ fun SplatBar(scanId: String, scanName: String) {
                 status?.label() ?: "Splats: photo-real 3D, trained on the phone",
                 Modifier.weight(1f),
                 color = when (status?.state) {
-                    SplatState.FAILED -> Color(0xFFFF8A80)
-                    SplatState.DONE -> Color(0xFFB2FF59)
-                    null -> Color.Gray
+                    SplatState.FAILED -> Ui.Bad
+                    SplatState.DONE -> Ui.Good
+                    null -> Ui.Muted
                     else -> Color.White
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -146,7 +147,7 @@ fun MakeSplatsDialog(scanIds: List<String>, title: String, more: Boolean = false
 
 /** One line for the scan list, or null if the scan has no splat job. */
 @Composable
-fun splatListLabel(scanId: String): String? = SplatJobs.statuses[scanId]?.label()
+fun splatListLabel(scanId: String): String? = SplatJobs.statuses[scanId]?.shortLabel()
 
 private fun formatMinutes(m: Float): String =
     if (m < 1f) "under a minute" else if (m % 1f == 0f) "${m.toInt()} min" else "$m min"

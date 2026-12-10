@@ -109,13 +109,18 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                         checkpointSeconds = if (checkpointed) time else status.checkpointSeconds,
                         // Real progress since the last death: the count starts over.
                         crashes = if (checkpointed && iter >= resumeIter + 2 * EXPORT_EVERY) 0 else status.crashes,
+                        // Time left at this run's own speed once it's warm, before that at the last run's.
+                        secondsLeft = (total - iter) / (
+                            if (warmIter in 0 until iter && time > warmSeconds) (iter - warmIter) / (time - warmSeconds)
+                            else SplatJobs.stepsPerSecond(ctx)
+                        ).coerceAtLeast(0.01f),
                     )
                     val queued = SplatJobs.inQueue(ctx, id)
                     if (queued) SplatJobs.setStatus(ctx, id, status, persist = checkpointed)
                     val pct = iter * 100 / total.coerceAtLeast(1)
                     if (pct != lastNotified) {
                         lastNotified = pct
-                        setForegroundSafely(name, pct)
+                        setForegroundSafely(name, pct, status.left())
                     }
                     if (iter % 10 == 0 && isHot()) stoppedForHeat = true
                     !isStopped && !stoppedForHeat && queued
@@ -175,13 +180,13 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         }
     }
 
-    private fun setForegroundSafely(name: String, pct: Int) {
+    private fun setForegroundSafely(name: String, pct: Int, left: String = "") {
         try {
-            setForegroundAsync(foregroundInfo(name, pct))
+            setForegroundAsync(foregroundInfo(name, pct, left))
         } catch (e: Exception) { }
     }
 
-    private fun foregroundInfo(name: String, pct: Int?): ForegroundInfo {
+    private fun foregroundInfo(name: String, pct: Int?, left: String = ""): ForegroundInfo {
         val ctx = applicationContext
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(CHANNEL) == null) {
@@ -190,7 +195,7 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Making splats: $name")
-            .setContentText(if (pct == null) "Preparing" else "$pct%")
+            .setContentText(if (pct == null) "Preparing" else "$pct%$left")
             .setProgress(100, pct ?: 0, pct == null)
             .setOngoing(true)
             .setSilent(true)

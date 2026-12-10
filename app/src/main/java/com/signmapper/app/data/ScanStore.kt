@@ -4,12 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
 import com.signmapper.app.geo.Trim
+import com.signmapper.app.geo.Upright
 import com.signmapper.app.splat.ColorMatch
 import com.signmapper.app.splat.SplatInit
 import org.json.JSONArray
@@ -336,6 +338,30 @@ class ScanStore(context: Context) {
         val tmp = File(dir(id), "keyframes.json.tmp")
         tmp.writeText(a.toString())
         tmp.renameTo(File(dir(id), "keyframes.json"))
+    }
+
+    /**
+     * A small upright picture for the scan list: the middle keyframe, made once and kept as thumb.jpg.
+     * Null for scans without keyframes.
+     */
+    fun thumbnail(id: String): File? {
+        val out = File(dir(id), "thumb.jpg")
+        if (out.exists()) return out
+        val frames = keyframes(id).filter { File(dir(id), it.file).exists() }
+        val f = frames.getOrNull(frames.size / 2) ?: return null
+        return runCatching {
+            val src = BitmapFactory.decodeFile(File(dir(id), f.file).path, BitmapFactory.Options().apply { inSampleSize = 8 })
+                ?: return null
+            val turn = Upright.degrees(f.pose)
+            val bmp = if (turn == 0) src else
+                Bitmap.createBitmap(src, 0, 0, src.width, src.height, Matrix().apply { postRotate(turn.toFloat()) }, true)
+            val tmp = File(dir(id), "thumb.jpg.tmp")
+            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            if (bmp !== src) bmp.recycle()
+            src.recycle()
+            tmp.renameTo(out)
+            out
+        }.getOrNull()
     }
 
     /** The scan's saved keyframes (empty for scans made before keyframes were recorded). */

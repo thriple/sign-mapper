@@ -4,6 +4,8 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.min
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
@@ -29,6 +31,14 @@ object SplatInit {
         val opacity: Float = 0.1f,
         /** Width = this × mean neighbour distance (Brush's own default is half the spacing). */
         val widthFactor: Float = 0.5f,
+        /**
+         * Sparse scans (close-ups: ARCore keeps about one point per 2–3 cm) start from at least this
+         * many splats: each surface splat is split into a k × k grid of smaller ones over the same
+         * patch. 0 = one splat per point.
+         */
+        val minSplats: Int = 0,
+        /** Most pieces per side when splitting (k ≤ this). */
+        val maxSplit: Int = 6,
     )
 
     /** One splat: position, unit quaternion (w, x, y, z), standard deviations, colour 0..1. */
@@ -49,7 +59,8 @@ object SplatInit {
         val idx = IntArray(settings.neighbours)
         val dist = FloatArray(settings.neighbours)
         val cov = DoubleArray(6)
-        val out = ArrayList<Splat>(n)
+        val split = if (settings.minSplats > n) min(settings.maxSplit, ceil(sqrt(settings.minSplats.toDouble() / n)).toInt()) else 1
+        val out = ArrayList<Splat>(n * split * split)
         for (i in 0 until n) {
             val px = points[i * 3]; val py = points[i * 3 + 1]; val pz = points[i * 3 + 2]
             val k = grid.nearest(i, idx, dist)
@@ -77,7 +88,24 @@ object SplatInit {
             val axes = eigenAxes(cov) // columns: largest, middle, smallest spread
             val width = max(dist.take(k).average().toFloat() * settings.widthFactor, 1e-4f)
             val q = matToQuat(axes)
-            out += Splat(px, py, pz, q[0], q[1], q[2], q[3], width, width, width * settings.thickness, r, g, b)
+            if (split == 1) {
+                out += Splat(px, py, pz, q[0], q[1], q[2], q[3], width, width, width * settings.thickness, r, g, b)
+                continue
+            }
+            // The patch this point stands for (about one neighbour spacing, 2 × width, across) as a
+            // split × split grid along the surface; each piece as wide as its share, same thinness.
+            val side = 2 * width
+            val w2 = width / split
+            for (a in 0 until split) for (bb in 0 until split) {
+                val du = ((a + 0.5f) / split - 0.5f) * side
+                val dv = ((bb + 0.5f) / split - 0.5f) * side
+                out += Splat(
+                    px + (axes[0] * du + axes[1] * dv).toFloat(),
+                    py + (axes[3] * du + axes[4] * dv).toFloat(),
+                    pz + (axes[6] * du + axes[7] * dv).toFloat(),
+                    q[0], q[1], q[2], q[3], w2, w2, w2 * settings.thickness, r, g, b,
+                )
+            }
         }
         return out
     }

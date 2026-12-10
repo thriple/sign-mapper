@@ -1,5 +1,6 @@
 package com.signmapper.app.map
 
+import com.signmapper.app.ui.Ui
 import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
@@ -104,6 +105,17 @@ import com.signmapper.app.splat.SplatState
 import com.signmapper.app.splat.PackedSplats
 import com.signmapper.app.splat.SplatPack
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 
 private enum class ViewMode { PLAN, THREE_D }
 
@@ -302,6 +314,7 @@ private fun movedPoints(points: FloatArray, t: YawTransform): FloatArray {
 
 private val heightColors = intArrayOf(0xFF3D5AFE.toInt(), 0xFF00B0FF.toInt(), 0xFF00E5FF.toInt(), 0xFF64FFDA.toInt(), 0xFFB2FF59.toInt(), 0xFFFFEB3B.toInt())
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScanViewerScreen(
     scanStore: ScanStore,
@@ -339,6 +352,7 @@ fun ScanViewerScreen(
     var showLinked by rememberSaveable { mutableStateOf(false) }
     var trim by rememberSaveable { mutableStateOf(true) }
     var exportMenu by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
     var hasKeyframes by remember { mutableStateOf(false) }
     // Trained splats, drawn by OpenGL under the Canvas overlays in 3D (loaded when first shown).
     var showSplats by rememberSaveable { mutableStateOf(false) }
@@ -500,13 +514,7 @@ fun ScanViewerScreen(
             TextButton(onClick = { renaming = true }, modifier = Modifier.weight(1f)) {
                 Text(s?.name ?: "", color = Color.White, maxLines = 1, style = MaterialTheme.typography.titleMedium)
             }
-            if (linked.isNotEmpty()) {
-                FilterChip(selected = showLinked, onClick = { showLinked = !showLinked }, label = { Text("Linked (${linked.size})") })
-                Spacer(Modifier.width(6.dp))
-            }
-            FilterChip(selected = mode == ViewMode.PLAN, onClick = { mode = ViewMode.PLAN }, label = { Text("Plan") })
-            Spacer(Modifier.width(6.dp))
-            FilterChip(selected = mode == ViewMode.THREE_D, onClick = { mode = ViewMode.THREE_D }, label = { Text("3D") })
+            IconButton(onClick = { options = true }) { Icon(Icons.Filled.Tune, "View options", tint = Color.White) }
             Box {
                 IconButton(onClick = { exportMenu = true }) { Icon(Icons.Filled.Share, "Share or export", tint = Color.White) }
                 DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
@@ -560,7 +568,44 @@ fun ScanViewerScreen(
             }
         }
 
-        if (s != null && hasKeyframes) SplatBar(s.id, s.name)
+        // One switch for the three ways of looking. Splats is there for scans with keyframes; until
+        // they're trained, tapping it opens the options sheet, where Make splats and progress live.
+        val splatStatus = SplatJobs.statuses[scanId]
+        val training = splatStatus?.state == SplatState.TRAINING || splatStatus?.state == SplatState.QUEUED ||
+            splatStatus?.state == SplatState.PAUSED
+        val views = if (hasKeyframes) 3 else 2
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+            SegmentedButton(
+                selected = mode == ViewMode.PLAN,
+                onClick = { mode = ViewMode.PLAN },
+                shape = SegmentedButtonDefaults.itemShape(0, views),
+            ) { Text("Plan") }
+            SegmentedButton(
+                selected = mode == ViewMode.THREE_D && !splatMode,
+                onClick = { mode = ViewMode.THREE_D; showSplats = false },
+                shape = SegmentedButtonDefaults.itemShape(1, views),
+            ) { Text("Points") }
+            if (hasKeyframes) {
+                SegmentedButton(
+                    selected = mode == ViewMode.THREE_D && splatMode,
+                    onClick = {
+                        if (splatsReady) { mode = ViewMode.THREE_D; showSplats = true } else options = true
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(2, views),
+                    icon = {
+                        if (training && splatStatus != null) {
+                            CircularProgressIndicator(progress = { splatStatus.fraction }, Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else SegmentedButtonDefaults.Icon(mode == ViewMode.THREE_D && splatMode)
+                    },
+                ) {
+                    Text(
+                        if (training && splatStatus != null) "Splats ${(splatStatus.fraction * 100).toInt()}%" else "Splats",
+                        color = if (splatsReady || training) Color.Unspecified else Ui.Muted,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
 
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             if (s != null && p != null) {
@@ -711,31 +756,13 @@ fun ScanViewerScreen(
                     }
                 }
                 if (p.sample.isEmpty()) {
-                    Text("No points were recorded in this scan.", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
-                }
-                FilterChip(
-                    selected = trim,
-                    onClick = { trim = !trim },
-                    label = { Text(if (trim) "Trimmed" else "All points") },
-                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                )
-                if (mode == ViewMode.THREE_D) {
-                    Row(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                        if (splatsReady) {
-                            FilterChip(selected = showSplats, onClick = { showSplats = !showSplats }, label = { Text("Splats") })
-                        }
-                        if (!splatMode && p.sampleColors != null) {
-                            Spacer(Modifier.width(6.dp))
-                            FilterChip(
-                                selected = colorMode,
-                                onClick = { colorMode = !colorMode },
-                                label = { Text(if (colorMode) "Camera colours" else "Height colours") },
-                            )
-                        }
-                    }
+                    Text("No points were recorded in this scan.", color = Ui.Muted, modifier = Modifier.align(Alignment.Center))
                 }
                 if (mode == ViewMode.THREE_D && splatMode && splatShown == null) {
-                    Text(splatError ?: "Loading splats…", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
+                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (splatError == null) CircularProgressIndicator(Modifier.size(32.dp))
+                        Text(splatError ?: "Loading splats…", color = Ui.Muted, modifier = Modifier.padding(top = 8.dp))
+                    }
                 }
                 if (mode == ViewMode.THREE_D && selected == null) {
                     FilterChip(
@@ -764,6 +791,25 @@ fun ScanViewerScreen(
         }
     }
 
+    if (options && s != null) {
+        // Everything that changes how the scan is shown, off the picture.
+        ModalBottomSheet(onDismissRequest = { options = false }) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                OptionRow("Trim outliers", "Hide stray points away from the room", trim) { trim = it }
+                if (p?.sampleColors != null) {
+                    OptionRow("Camera colours", "Off: colour points by height", colorMode) { colorMode = it }
+                }
+                if (linked.isNotEmpty()) {
+                    OptionRow("Linked scans (${linked.size})", "Show scans that share markers with this one", showLinked) { showLinked = it }
+                }
+                if (hasKeyframes) {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    SplatBar(s.id, s.name)
+                }
+            }
+        }
+    }
+
     if (renaming && s != null) {
         var name by remember { mutableStateOf(s.name) }
         AlertDialog(
@@ -778,6 +824,20 @@ fun ScanViewerScreen(
             },
             dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun OptionRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = Ui.Muted)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

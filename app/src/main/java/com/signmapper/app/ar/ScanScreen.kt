@@ -1,5 +1,6 @@
 package com.signmapper.app.ar
 
+import com.signmapper.app.ui.Ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -208,26 +209,38 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
         // Crosshair: pins go where it points.
         Canvas(Modifier.align(Alignment.Center).size(44.dp)) {
             val c = Offset(size.width / 2, size.height / 2)
-            val col = if (live.tracking) Color.White else Color.Gray
+            val col = if (live.tracking) Color.White else Ui.Muted
             drawCircle(Color.Black.copy(alpha = 0.5f), radius = 15.dp.toPx(), center = c, style = Stroke(4.dp.toPx()))
             drawCircle(col, radius = 15.dp.toPx(), center = c, style = Stroke(2.dp.toPx()))
             drawCircle(col, radius = 2.dp.toPx(), center = c)
         }
 
         // Top: close, name, status
+        var details by remember { mutableStateOf(false) }
         Row(
             Modifier.fillMaxWidth().background(Color(0x88000000)).padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onFinish) { Icon(Icons.Filled.Close, "Finish scan", tint = Color.White) }
-            Column(Modifier.weight(1f)) {
-                Text(scan.name, color = Color.White, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "${live.status} · ${live.pointCount} pts · ${live.keyframeCount} frames · ${scan.pins.size} pins · ${scan.photos.size} photos" +
-                        if (scan.markers.isEmpty()) "" else " · markers ${scan.markers.map { it.number }.sorted().joinToString(",")}",
-                    color = if (live.tracking) Color(0xFFB2FF59) else Color(0xFFFFD180),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            // A dot for tracking and the frame count; tap for the other counts.
+            Column(Modifier.weight(1f).clickable { details = !details }) {
+                Text(scan.name, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).background(if (live.tracking) Ui.Good else Ui.Warn, CircleShape))
+                    Text(
+                        if (live.tracking) "  ${live.keyframeCount} frames" else "  ${live.status}",
+                        color = if (live.tracking) Color.White else Ui.Warn,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (details) {
+                    Text(
+                        "${live.status} · ${live.pointCount} pts · ${scan.pins.size} pins · ${scan.photos.size} photos" +
+                            if (scan.markers.isEmpty()) "" else " · markers ${scan.markers.map { it.number }.sorted().joinToString(",")}",
+                        color = Ui.Soft,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
 
@@ -237,7 +250,7 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
                 "Turn slower",
                 Modifier.align(Alignment.TopCenter).padding(top = 72.dp)
                     .background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
-                color = Color(0xFFFFD180),
+                color = Ui.Warn,
                 style = MaterialTheme.typography.titleMedium,
             )
         }

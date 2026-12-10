@@ -56,6 +56,28 @@ class SplatInitTest {
     }
 
     @Test
+    fun sparseScansSplitIntoSmallerSplatsOnTheSurface() {
+        val pts = plane(0f, 1f, 0f) // 441 points on the floor plane
+        val one = SplatInit.build(pts, null)
+        val split = SplatInit.build(pts, null, SplatInit.Settings(minSplats = 4000))
+        // ceil(sqrt(4000 / 441)) = 4 pieces a side.
+        assertEquals(one.size * 16, split.size)
+        val mid = split.size / 2
+        val parent = one[mid / 16]
+        val pieces = split.subList(mid / 16 * 16, mid / 16 * 16 + 16)
+        for (p in pieces) {
+            assertEquals(0f, p.y, 1e-4f) // stays on the surface
+            assertEquals(parent.sx / 4, p.sx, 1e-6f)
+            assertTrue(kotlin.math.hypot(p.x - parent.x, p.z - parent.z) <= 1.1f * parent.sx) // corners: 0.75·√2 widths out
+        }
+        // Centred on the parent point.
+        assertEquals(parent.x, pieces.map { it.x }.average().toFloat(), 1e-4f)
+        assertEquals(parent.z, pieces.map { it.z }.average().toFloat(), 1e-4f)
+        // Dense enough already: no split.
+        assertEquals(one.size, SplatInit.build(pts, null, SplatInit.Settings(minSplats = 100)).size)
+    }
+
+    @Test
     fun loneAndUncolouredPointsGetSmallGreySplats() {
         val s = SplatInit.build(floatArrayOf(0f, 0f, 0f, 5f, 5f, 5f), intArrayOf(0, 0))
         assertEquals(2, s.size)

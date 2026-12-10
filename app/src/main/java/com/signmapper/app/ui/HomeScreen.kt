@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
 import com.signmapper.app.AppState
 import com.signmapper.app.data.PhotoDoc
 import com.signmapper.app.data.PhotoStore
@@ -113,7 +114,7 @@ fun HomeScreen(
             Text("Memap", style = MaterialTheme.typography.headlineMedium, color = Color.White)
             if (build != null) {
                 Spacer(Modifier.width(8.dp))
-                Text("build $build", style = MaterialTheme.typography.bodyMedium, color = Color.Gray, modifier = Modifier.padding(bottom = 4.dp))
+                Text("build $build", style = MaterialTheme.typography.bodyMedium, color = Ui.Muted, modifier = Modifier.padding(bottom = 4.dp))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -141,7 +142,7 @@ fun HomeScreen(
         Spacer(Modifier.height(16.dp))
         if (docs.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No photos yet", color = Color.Gray)
+                Text("No photos yet", color = Ui.Muted)
             }
         } else {
             LazyVerticalGrid(
@@ -161,7 +162,7 @@ fun HomeScreen(
                             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(doc.created)) +
                                 "  ·  ${doc.marks.size} marks",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.LightGray,
+                            color = Ui.Soft,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
@@ -235,7 +236,7 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (S
     } else {
         // Selection bar, in place of the New scan button.
         Row(
-            Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2E3B4E)).padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(8.dp)).background(Ui.Selected).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Filled.Close, "Cancel", tint = Color.White) }
@@ -255,7 +256,12 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (S
     Spacer(Modifier.height(16.dp))
     if (scans.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No scans yet. One scan per room or side of a building works best.", color = Color.Gray)
+            Text(
+                "No scans yet.\nTap New AR scan and walk slowly round the room. One scan per room or side of a building works best.",
+                color = Ui.Muted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(24.dp),
+            )
         }
         return
     }
@@ -265,7 +271,7 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (S
     val orderedGroups = byGroup.keys.filterNotNull().sortedByDescending { g -> byGroup.getValue(g).maxOf { it.created } }
     val loose = byGroup[null].orEmpty()
     if (selected.isEmpty()) {
-        Text("Long-press scans to select them, then group them.", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+        Text("Long-press scans to select them, then group them.", color = Ui.Muted, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(8.dp))
     }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -278,17 +284,17 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (S
                     Box(Modifier.size(14.dp).clip(CircleShape).background(Color(g.color)))
                     Spacer(Modifier.width(8.dp))
                     Text(g.name, color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    Text("${byGroup.getValue(g).size} scans", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                    Text("${byGroup.getValue(g).size} scans", color = Ui.Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            items(byGroup.getValue(g), key = { it.id }) { sc -> ScanRow(sc, Color(g.color), sc.id in selected, selected.isNotEmpty(), onOpenScan) { selected = selected.toggle(sc.id) } }
+            items(byGroup.getValue(g), key = { it.id }) { sc -> ScanRow(scanStore, sc, Color(g.color), sc.id in selected, selected.isNotEmpty(), onOpenScan) { selected = selected.toggle(sc.id) } }
         }
         if (orderedGroups.isNotEmpty() && loose.isNotEmpty()) {
             item(key = "loose") {
-                Text("Not grouped", color = Color.Gray, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                Text("Not grouped", color = Ui.Muted, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
             }
         }
-        items(loose, key = { it.id }) { sc -> ScanRow(sc, null, sc.id in selected, selected.isNotEmpty(), onOpenScan) { selected = selected.toggle(sc.id) } }
+        items(loose, key = { it.id }) { sc -> ScanRow(scanStore, sc, null, sc.id in selected, selected.isNotEmpty(), onOpenScan) { selected = selected.toggle(sc.id) } }
     }
 
     if (confirmDelete) {
@@ -342,30 +348,57 @@ private fun Set<String>.toggle(id: String) = if (id in this) this - id else this
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ScanRow(sc: Scan, groupColor: Color?, isSelected: Boolean, selecting: Boolean, onOpenScan: (String) -> Unit, onToggle: () -> Unit) {
+private fun ScanRow(store: ScanStore, sc: Scan, groupColor: Color?, isSelected: Boolean, selecting: Boolean, onOpenScan: (String) -> Unit, onToggle: () -> Unit) {
+    // The middle keyframe, made into thumb.jpg the first time; scans from before keyframes get an icon.
+    val thumb by produceState<ImageBitmap?>(null, sc.id) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { store.thumbnail(sc.id)?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() } }.getOrNull()
+        }
+    }
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isSelected) Color(0xFF2E3B4E) else Color(0xFF1E1E1E))
+            .background(if (isSelected) Ui.Selected else Ui.Panel)
             .combinedClickable(onClick = { if (selecting) onToggle() else onOpenScan(sc.id) }, onLongClick = onToggle)
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Colour code of the scan's group.
         Box(Modifier.width(6.dp).fillMaxHeight().background(groupColor ?: Color.Transparent))
+        val pic = Modifier.padding(start = 8.dp).size(56.dp).clip(RoundedCornerShape(6.dp)).background(Ui.Raised)
+        val img = thumb
+        if (img != null) Image(img, null, pic, contentScale = ContentScale.Crop)
+        else Box(pic, contentAlignment = Alignment.Center) { Icon(Icons.Filled.ViewInAr, null, tint = Ui.Muted) }
         Column(Modifier.weight(1f).padding(12.dp)) {
-            Text(sc.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Text(sc.name, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             Text(
                 "${sc.pins.size} pins \u00b7 ${sc.photos.size} photos \u00b7 " +
                     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(sc.created)),
-                color = Color.LightGray,
+                color = Ui.Soft,
                 style = MaterialTheme.typography.bodySmall,
             )
-            splatListLabel(sc.id)?.let { Text(it, color = Color(0xFF80DEEA), style = MaterialTheme.typography.bodySmall) }
+            splatListLabel(sc.id)?.let { StatusChip(it) }
         }
-        if (isSelected) Icon(Icons.Filled.CheckCircle, "Selected", tint = Color(0xFF00BCD4), modifier = Modifier.padding(12.dp))
+        if (isSelected) Icon(Icons.Filled.CheckCircle, "Selected", tint = Ui.Accent, modifier = Modifier.padding(12.dp))
     }
+}
+
+/** A small rounded label for the splat state: green when ready, red when it failed, accent otherwise. */
+@Composable
+private fun StatusChip(text: String) {
+    val color = when {
+        text.startsWith("Splats ready") -> Ui.Good
+        text.contains("failed", ignoreCase = true) -> Ui.Bad
+        else -> Ui.Accent
+    }
+    Text(
+        text,
+        Modifier.padding(top = 4.dp).border(1.dp, color.copy(alpha = 0.6f), RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+        color = color,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+    )
 }
 
 @Composable

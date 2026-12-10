@@ -136,7 +136,7 @@ fun PinPanel(pin: Pin, onChange: (Pin) -> Unit, onDelete: () -> Unit, onDone: ()
                     keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete pin", tint = Color(0xFFFF8A80)) }
+                IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete pin", tint = Ui.Bad) }
                 IconButton(onClick = { focus.clearFocus(); onDone() }) { Icon(Icons.Filled.Check, "Done", tint = Color.White) }
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -146,7 +146,7 @@ fun PinPanel(pin: Pin, onChange: (Pin) -> Unit, onDelete: () -> Unit, onDone: ()
                             .size(26.dp)
                             .clip(CircleShape)
                             .background(Color(c))
-                            .border(if (c == pin.color) 3.dp else 1.dp, if (c == pin.color) Color.White else Color.Gray, CircleShape)
+                            .border(if (c == pin.color) 3.dp else 1.dp, if (c == pin.color) Color.White else Ui.Muted, CircleShape)
                             .clickable { onChange(pin.copy(color = c)) }
                     )
                 }

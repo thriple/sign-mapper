@@ -468,7 +468,7 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
         }
 
         // Tools and colours
-        Surface(color = Color(0xFF1E1E1E)) {
+        Surface(color = Ui.Panel) {
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     ToolButton(Icons.Filled.PanTool, "Move", tool == Tool.MOVE) { tool = Tool.MOVE }
@@ -484,7 +484,7 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
                                 .size(30.dp)
                                 .clip(CircleShape)
                                 .background(Color(c))
-                                .border(if (c == current) 3.dp else 1.dp, if (c == current) Color.White else Color.Gray, CircleShape)
+                                .border(if (c == current) 3.dp else 1.dp, if (c == current) Color.White else Ui.Muted, CircleShape)
                                 .clickable {
                                     color = c
                                     prefs.edit().putInt("color", c).apply()
@@ -553,7 +553,7 @@ private fun ToolButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
                 contentColor = if (active) MaterialTheme.colorScheme.onPrimary else Color.White,
             ),
         ) { Icon(icon, label) }
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Ui.Soft)
     }
 }
 
@@ -568,7 +568,7 @@ private fun MarkPanel(
     onDone: () -> Unit,
 ) {
     val focus = LocalFocusManager.current
-    Surface(color = Color(0xFF2A2A2A)) {
+    Surface(color = Ui.Raised) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             if (mark.shape != Shape.TEXT) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -612,7 +612,7 @@ private fun MarkPanel(
                     Spacer(Modifier.width(10.dp))
                     Column(horizontalAlignment = Alignment.End) {
                         Text(valueText(mark), color = Color.White, style = MaterialTheme.typography.titleLarge)
-                        feetText(mark)?.let { Text("($it)", color = Color.LightGray, style = MaterialTheme.typography.bodySmall) }
+                        feetText(mark)?.let { Text("($it)", color = Ui.Soft, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -628,7 +628,7 @@ private fun MarkPanel(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onSpeakNote) { Icon(Icons.Filled.Mic, "Speak note", tint = Color.White) }
-                IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete", tint = Color(0xFFFF8A80)) }
+                IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete", tint = Ui.Bad) }
                 IconButton(onClick = { focus.clearFocus(); onDone() }) { Icon(Icons.Filled.Check, "Done", tint = Color.White) }
             }
         }

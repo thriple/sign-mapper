@@ -1,5 +1,6 @@
 package com.signmapper.app
 
+import com.signmapper.app.ui.MemapTheme
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -161,7 +161,7 @@ private fun App() {
         }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme()) {
+    MemapTheme {
         Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
             val id = openId
             val liveScan = live

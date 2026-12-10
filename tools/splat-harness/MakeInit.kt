@@ -20,6 +20,7 @@ fun main(args: Array<String>) {
         thickness = args.getOrNull(1)?.toFloat() ?: 0.2f,
         opacity = args.getOrNull(2)?.toFloat() ?: 0.1f,
         neighbours = args.getOrNull(3)?.toInt() ?: 10,
+        minSplats = args.getOrNull(4)?.toInt() ?: 0,
     )
     val t0 = System.nanoTime()
     val splats = SplatInit.build(points, colors, settings)

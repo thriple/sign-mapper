@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import com.signmapper.app.data.ScanStore
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 import java.io.File
 
 enum class SplatState { QUEUED, TRAINING, PAUSED, DONE, FAILED }
@@ -28,6 +29,8 @@ data class SplatStatus(
     val note: String? = null,
     /** Times the app died while this scan was training (crash or Android killing it), in a row. */
     val crashes: Int = 0,
+    /** Estimated seconds of training left while it runs (not saved; negative when unknown). */
+    val secondsLeft: Float = -1f,
 ) {
     val fraction: Float get() = if (total > 0) iter.toFloat() / total else 0f
 
@@ -40,10 +43,25 @@ data class SplatStatus(
     /** Short text for the scan list and viewer. */
     fun label(): String = when (state) {
         SplatState.QUEUED -> "Splats queued"
-        SplatState.TRAINING -> "Splats ${(fraction * 100).toInt()}%"
+        SplatState.TRAINING -> "Splats ${(fraction * 100).toInt()}%" + left()
         SplatState.PAUSED -> "Splats paused at ${(fraction * 100).toInt()}%" + (note?.let { ": $it" } ?: "")
         SplatState.DONE -> "Splats ready: ${splats / 1000}k splats, $total steps, ${formatSeconds(seconds)}"
         SplatState.FAILED -> "Splats failed" + (note?.let { ": $it" } ?: "")
+    }
+
+    /** Shorter, for the scan list: no counts or notes. */
+    fun shortLabel(): String = when (state) {
+        SplatState.DONE -> "Splats ready"
+        SplatState.FAILED -> "Splats failed"
+        SplatState.PAUSED -> "Splats paused at ${(fraction * 100).toInt()}%"
+        else -> label()
+    }
+
+    /** " · about 6 min left", or nothing before the speed is known. */
+    fun left(): String = when {
+        secondsLeft < 0f -> ""
+        secondsLeft < 60f -> " \u00b7 under a minute left"
+        else -> " \u00b7 about ${(secondsLeft / 60f).roundToInt()} min left"
     }
 
     companion object {
