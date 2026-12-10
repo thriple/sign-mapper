@@ -62,7 +62,7 @@ on the user's scans 4 and 5; it looks finer than squares or discs but can't add 
 - PocketGS is the most efficient method found (500 iterations, ~4 min on a phone, starting from AR poses and a point cloud like ours), but no code is published.
 - Cross3DGS: reported faster than Brush on mobile, but no public code was found. VkSplat (Vulkan compute trainer) has public code; Android support unknown.
 - Brush: open source and builds for Android today, but slower (WebGPU layer) and untested on Mali.
-- Proposed: Brush first, run PocketGS-style (seed from our points, few steps, capped splats, reduced image size); VkSplat as the fallback. Awaiting the user's OK.
+- Proposed: Brush first, run PocketGS-style (seed from our points, few steps, capped splats, reduced image size); VkSplat as the fallback. **The user chose Brush** (stripped down; see DECISIONS.md).
 
 ## Status
 - Step 1: built (build 18+). On build 19 it worked (37 MB zip) but lagged the camera view. Build 20: candidates on every 6th frame, sparse sharpness grid (every 12th pixel), raw plane copies on the render thread and NV21/JPEG conversion in the background. Next: the user scans a room and exports the raw zip; check the frames are sharp and the poses line up (project points into frames), then try Brush on it.
