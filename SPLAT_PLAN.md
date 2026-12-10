@@ -58,8 +58,15 @@ on the user's scans 4 and 5; it looks finer than squares or discs but can't add 
 - **Export:** the raw zip adds `keyframes/` and a Nerfstudio `transforms.json`, which `export/Transforms.kt` builds and unit-tests. Together with `points.ply`, the zip can be opened directly by Brush and Nerfstudio.
 - Depth images per keyframe are **not** saved yet. The coloured points already carry the depth information for seeding; add them later if depth supervision turns out to help.
 
+## Engine (2026-12-10 recheck)
+- PocketGS is the most efficient method found (500 iterations, ~4 min on a phone, starting from AR poses and a point cloud like ours), but no code is published.
+- Cross3DGS: reported faster than Brush on mobile, but no public code was found. VkSplat (Vulkan compute trainer) has public code; Android support unknown.
+- Brush: open source and builds for Android today, but slower (WebGPU layer) and untested on Mali.
+- Proposed: Brush first, run PocketGS-style (seed from our points, few steps, capped splats, reduced image size); VkSplat as the fallback. Awaiting the user's OK.
+
 ## Status
 - Step 1: built (build 18+). On build 19 it worked (37 MB zip) but lagged the camera view. Build 20: candidates on every 6th frame, sparse sharpness grid (every 12th pixel), raw plane copies on the render thread and NV21/JPEG conversion in the background. Next: the user scans a room and exports the raw zip; check the frames are sharp and the poses line up (project points into frames), then try Brush on it.
 - Scan 7 (build 19, 96 keyframes in 183 s, 1920×1080): projecting the coloured points into the keyframes with `transforms.json` lines up (drill, couch, monitor, bag land on themselves), so poses and intrinsics are right. Sharpness ranged 318–4217 (median 1432); the blurriest kept frames show motion smear. Next build adds a motion gate: the turn rate from ARCore's pose (gyro-fused) × exposure time × focal length predicts smear in pixels, and candidates over 6 px are skipped before scoring.
+- Scan 8 (build 21, 61 keyframes in 161 s): no lag, sharpness 745–4193 (median 1350), so the motion gate removed the blurry tail; points project onto the frames. Frames are sparse (median 2.5 s apart).
 - Step 2: not started. **The user chose on-phone training only** (no desktop/laptop step): bundle Brush (cargo-ndk) in the app, with Cross3DGS as the fallback.
 - Step 3: not started.

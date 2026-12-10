@@ -7,13 +7,13 @@ _Last updated: 2026-12-10_
 - **The app is called Memap** (package ID unchanged). Latest build: **21** (`memap-21.apk` on the Releases page). The home screen shows the build number.
 - **Mode 1 (photo markup)**: in daily use on the user's Pixel 6 Pro.
 - **Mode 2 (AR mapping)**: in use and tested on build 12. Tested and working: coloured points, plan and 3D viewer, trim, photo badges, markers, groups, HTML share, zip export, Save to Downloads. Still untested: two rooms lined up with "Linked".
-- **Phase 4 (Gaussian splats)**: approved, plan in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21 adds the motion-blur gate, which hasn't been tried on the phone yet.
-- Work is on branch `claude/practical-wright-kh3c6r`; the workflow builds every branch.
+- **Phase 4 (Gaussian splats)**: approved, plan in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21's motion-blur gate is tested on scan 8: no lag, frame counter climbs, no blurry frames.
+- Work is on branch `claude/intelligent-wright-4596xi` (earlier: `claude/practical-wright-kh3c6r`); the workflow builds every branch.
 
 ## Start here next session
 
-1. **Ask the user how build 21 behaves**: is there still lag, and does the "N frames" counter still climb at a slow scanning pace? If it barely moves, loosen `MAX_BLUR_PX` (6) in `ar/KeyframeRecorder.kt`. If it never stops during fast pans, the exposure read (`SENSOR_EXPOSURE_TIME`) or the turn rate may be off.
-2. **Get a keyframe zip from build 21** and compare it with scan 7 (96 frames in 183 s, sharpness 318–4217, median 1432). Check the frame count, the sharpness spread, and alignment by projecting points into the frames. Scan 7's check was done with throwaway scripts: invert the transforms.json matrix (OpenGL camera, -Z forward), then u = fx·x/(-z) + cx, v = cy - fy·y/(-z), and draw each 4 cm voxel as a square about 0.02·fx/depth across.
+1. **Scan 8 (build 21) checked**: 61 keyframes in 161 s, sharpness 745–4193 (median 1350; scan 7's low was 318), points project onto the frames. Frames are sparse for splats (median 2.5 s apart, one 9 s gap); consider loosening the 10 cm / 10° move gate if training shows holes.
+2. **Engine choice under discussion** (see SPLAT_PLAN "Engine"): Brush first, configured for a short PocketGS-style run; VkSplat (open Vulkan code) proposed as the fallback in place of Cross3DGS (no public code found). Waiting for the user's answer.
 3. **SPLAT_PLAN step 2: training on the phone** (the user's choice; no desktop Brush step). Try Brush built for Android with cargo-ndk first, with Cross3DGS as the fallback if Brush fails on the Pixel 6 Pro's Mali GPU. The container has no GPU, so on-phone runs are the test.
 
    Then step 3: a splat viewer in the app and in the HTML file.
