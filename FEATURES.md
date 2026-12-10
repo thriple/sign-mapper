@@ -77,7 +77,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] **Training time** choice in Make splats: about 2½, 5, 10, 20, 40 or 60 minutes per scan, turned into training steps (500–30,000) at the speed of this phone's last finished run.
 - [x] **Cropping splats**: training starts from the trimmed points only, and with **Trimmed** on the 3D view hides splats outside the trimmed space (a splat stays if its 25 cm cube holds kept points).
 - [x] Live scans use fixed focus (no focus hunting; the same lens geometry for every keyframe).
-- [ ] Splats in the shared HTML file (stage 5).
+- [x] **Splats in the shared HTML file** (stage 5): "Share 3D view" includes the trained splats (cropped like the view when Trimmed is on), shown with the app's own shaders in any WebGL2 browser; a Splats/Points button switches, the top view uses points, and browsers without WebGL2 get points. Scan 8: 144k splats packed into 2.4 MB, page 4.5 MB.
 
 ## Other
 - [x] Build number shown next to "Memap" on the home screen (the GitHub build that made the APK).

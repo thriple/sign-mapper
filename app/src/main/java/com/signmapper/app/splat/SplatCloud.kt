@@ -46,58 +46,29 @@ class SplatCloud(val count: Int, val centers: FloatArray, val texels: FloatArray
          * SH beyond degree 1 is ignored. Throws IllegalArgumentException for anything else.
          */
         fun parse(bytes: ByteArray): SplatCloud {
-            val end = indexOf(bytes, "end_header\n".toByteArray())
-            require(end >= 0) { "not a PLY file" }
-            val header = String(bytes, 0, end, Charsets.US_ASCII).lines()
-            require(header.any { it.trim() == "format binary_little_endian 1.0" }) { "only binary little-endian PLY" }
-            var n = -1
-            val props = ArrayList<String>()
-            var inVertex = false
-            for (l in header) {
-                val p = l.trim().split(Regex("\\s+"))
-                when {
-                    p[0] == "element" -> { inVertex = p[1] == "vertex"; if (inVertex) n = p[2].toInt() }
-                    p[0] == "property" && inVertex -> {
-                        require(p[1] == "float" || p[1] == "float32") { "property ${p.last()} is ${p[1]}, expected float" }
-                        props += p.last()
-                    }
-                }
-            }
-            require(n >= 0) { "no vertex element" }
-            fun idx(name: String) = props.indexOf(name).also { require(it >= 0) { "missing $name" } }
-            val ix = idx("x"); val iy = idx("y"); val iz = idx("z")
-            val isc = IntArray(3) { idx("scale_$it") }
-            val iop = idx("opacity")
-            val irot = IntArray(4) { idx("rot_$it") }
-            val idc = IntArray(3) { idx("f_dc_$it") }
-            val restPerChannel = props.count { it.startsWith("f_rest_") } / 3
-            val irest = if (restPerChannel >= 3) IntArray(9) { k -> idx("f_rest_${(k / 3) * restPerChannel + k % 3}") } else null
-
-            val stride = props.size
-            val buf = ByteBuffer.wrap(bytes, end + "end_header\n".length, n * stride * 4).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-            require(buf.remaining() >= n * stride) { "file is cut short" }
-            val row = FloatArray(stride)
+            val ply = Ply(bytes)
+            val row = FloatArray(ply.stride)
             // Count the visible splats first, so the arrays are made at their final size (large scans
             // have 300k splats: ~34 MB of texels, which shouldn't be held twice).
-            val start = buf.position()
             var visible = 0
-            for (i in 0 until n) if (buf.get(start + i * stride + iop) >= MIN_LOGIT) visible++
+            for (i in 0 until ply.n) if (ply.opacityLogit(i) >= MIN_LOGIT) visible++
             val centers = FloatArray(visible * 3)
             val tex = FloatArray(visible * FLOATS)
             var k = 0
-            for (i in 0 until n) {
-                buf.get(row)
-                if (row[iop] < MIN_LOGIT) continue
-                val alpha = 1f / (1f + exp(-row[iop]))
-                centers[k * 3] = row[ix]; centers[k * 3 + 1] = row[iy]; centers[k * 3 + 2] = row[iz]
+            for (i in 0 until ply.n) {
+                ply.row(i, row)
+                if (row[ply.iop] < MIN_LOGIT) continue
+                val alpha = 1f / (1f + exp(-row[ply.iop]))
+                centers[k * 3] = row[ply.ix]; centers[k * 3 + 1] = row[ply.iy]; centers[k * 3 + 2] = row[ply.iz]
                 val o = k * FLOATS
-                tex[o] = row[ix]; tex[o + 1] = row[iy]; tex[o + 2] = row[iz]
+                tex[o] = row[ply.ix]; tex[o + 1] = row[ply.iy]; tex[o + 2] = row[ply.iz]
                 covariance(
-                    exp(row[isc[0]]), exp(row[isc[1]]), exp(row[isc[2]]),
-                    row[irot[0]], row[irot[1]], row[irot[2]], row[irot[3]], tex, o + 4,
+                    exp(row[ply.isc[0]]), exp(row[ply.isc[1]]), exp(row[ply.isc[2]]),
+                    row[ply.irot[0]], row[ply.irot[1]], row[ply.irot[2]], row[ply.irot[3]], tex, o + 4,
                 )
-                for (c in 0 until 3) tex[o + 12 + c] = 0.5f + SH_C0 * row[idc[c]]
+                for (c in 0 until 3) tex[o + 12 + c] = 0.5f + SH_C0 * row[ply.idc[c]]
                 tex[o + 15] = alpha
+                val irest = ply.irest
                 if (irest != null) for (coef in 0 until 3) for (c in 0 until 3) {
                     tex[o + 16 + coef * 4 + c] = row[irest[c * 3 + coef]]
                 }
@@ -123,15 +94,67 @@ class SplatCloud(val count: Int, val centers: FloatArray, val texels: FloatArray
             out[at + 6] = 0f
             out[at + 7] = 0f
         }
+    }
+}
 
-        private fun indexOf(a: ByteArray, b: ByteArray): Int {
-            val limit = minOf(a.size - b.size, 64 * 1024)
-            outer@ for (i in 0..limit) {
-                for (j in b.indices) if (a[i + j] != b[j]) continue@outer
-                return i
-            }
-            return -1
+/**
+ * A standard 3DGS PLY (binary little-endian, float properties) as Brush writes it: x y z,
+ * scale_0-2 (log), opacity (logit), rot_0-3 (w x y z), f_dc_0-2, f_rest_* (channel-major).
+ * Throws IllegalArgumentException for anything else.
+ */
+internal class Ply(bytes: ByteArray) {
+    val n: Int
+    val stride: Int
+    val ix: Int; val iy: Int; val iz: Int; val iop: Int
+    val isc: IntArray; val irot: IntArray; val idc: IntArray
+    /** f_rest indices of degree-1 SH, channel-major (r 0–2, g 3–5, b 6–8), or null without them. */
+    val irest: IntArray?
+    private val buf: java.nio.FloatBuffer
+
+    init {
+        val marker = "end_header\n".toByteArray()
+        var end = -1
+        outer@ for (i in 0..minOf(bytes.size - marker.size, 64 * 1024)) {
+            for (j in marker.indices) if (bytes[i + j] != marker[j]) continue@outer
+            end = i
+            break
         }
+        require(end >= 0) { "not a PLY file" }
+        val header = String(bytes, 0, end, Charsets.US_ASCII).lines()
+        require(header.any { it.trim() == "format binary_little_endian 1.0" }) { "only binary little-endian PLY" }
+        var count = -1
+        val props = ArrayList<String>()
+        var inVertex = false
+        for (l in header) {
+            val p = l.trim().split(Regex("\\s+"))
+            when {
+                p[0] == "element" -> { inVertex = p[1] == "vertex"; if (inVertex) count = p[2].toInt() }
+                p[0] == "property" && inVertex -> {
+                    require(p[1] == "float" || p[1] == "float32") { "property ${p.last()} is ${p[1]}, expected float" }
+                    props += p.last()
+                }
+            }
+        }
+        require(count >= 0) { "no vertex element" }
+        fun idx(name: String) = props.indexOf(name).also { require(it >= 0) { "missing $name" } }
+        n = count
+        stride = props.size
+        ix = idx("x"); iy = idx("y"); iz = idx("z")
+        isc = IntArray(3) { idx("scale_$it") }
+        iop = idx("opacity")
+        irot = IntArray(4) { idx("rot_$it") }
+        idc = IntArray(3) { idx("f_dc_$it") }
+        val restPerChannel = props.count { it.startsWith("f_rest_") } / 3
+        irest = if (restPerChannel >= 3) IntArray(9) { k -> idx("f_rest_${(k / 3) * restPerChannel + k % 3}") } else null
+        val body = end + marker.size
+        require(bytes.size - body >= n.toLong() * stride * 4) { "file is cut short" }
+        buf = ByteBuffer.wrap(bytes, body, n * stride * 4).slice().order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+    }
+
+    fun opacityLogit(i: Int): Float = buf.get(i * stride + iop)
+
+    fun row(i: Int, out: FloatArray) {
+        for (j in 0 until stride) out[j] = buf.get(i * stride + j)
     }
 }
 

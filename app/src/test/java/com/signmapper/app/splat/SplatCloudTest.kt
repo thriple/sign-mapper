@@ -76,4 +76,23 @@ class SplatCloudTest {
         assertEquals(9f, f.texels[SplatCloud.FLOATS], 0f)
         assertEquals(c, c.filter { _, _, _ -> true })
     }
+
+    @Test fun packsSmallForTheHtmlPage() {
+        val s = sqrt(0.5f)
+        val p = SplatPack.pack(ply(listOf(row(1f, 0f, floatArrayOf(-s, 0f, 0f, -s)), row(5f, 0f), row(9f, -20f))), null)
+        assertEquals(2, p.count) // the invisible one is dropped
+        assertEquals(2 * PackedSplats.BYTES, p.data.size)
+        fun u8(i: Int) = p.data[i].toInt() and 255
+        fun u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
+        // Second splat at x = 5: the far end of the box.
+        assertEquals(5f, p.min[0] + u16(PackedSplats.BYTES) / 65535f * p.span[0], 1e-3f)
+        // Scale 2 (log 0.69) survives within a step.
+        val log = PackedSplats.LOG_MIN + u8(7) / 255f * (PackedSplats.LOG_MAX - PackedSplats.LOG_MIN)
+        assertEquals(ln(2f), log, 0.06f)
+        // Rotation flipped to w >= 0: (-s, 0, 0, -s) becomes (s, 0, 0, s).
+        assertEquals(90, p.data[9].toInt()); assertEquals(90, p.data[12].toInt())
+        // Colour r = 0.5 + C0, opacity 0.5.
+        assertEquals((0.5f + 0.28209479f) * 255f, u8(13).toFloat(), 1f)
+        assertEquals(128, u8(16))
+    }
 }

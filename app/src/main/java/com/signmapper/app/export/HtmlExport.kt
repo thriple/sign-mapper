@@ -1,5 +1,6 @@
 package com.signmapper.app.export
 
+import com.signmapper.app.splat.PackedSplats
 import java.util.Base64
 import kotlin.math.max
 import kotlin.math.min
@@ -13,9 +14,13 @@ class ExportPhoto(val x: Float, val y: Float, val z: Float, val jpeg: ByteArray?
  * Builds a single self-contained HTML page (template in assets/viewer/viewer.html) that shows a scan
  * in 3D in any browser, offline: points, pins, markers and photos. Points are packed as 16 bits per
  * axis within the scan's box (about 1 mm steps in a 60 m box) plus one RGB byte triple each.
+ * Trained splats, if given, come packed (see [PackedSplats]) with the app's own splat shaders
+ * ([splatVert], [splatFrag] from assets/splat), so the page draws them exactly like the app.
  */
 object HtmlExport {
     const val PLACEHOLDER = "/*MEMAP_DATA*/"
+    const val SPLAT_VERT = "/*SPLAT_VERT*/"
+    const val SPLAT_FRAG = "/*SPLAT_FRAG*/"
 
     fun build(
         template: String,
@@ -26,6 +31,9 @@ object HtmlExport {
         markers: List<ExportMarker>,
         photos: List<ExportPhoto>,
         planAngle: Float = 0f,
+        splats: PackedSplats? = null,
+        splatVert: String = "",
+        splatFrag: String = "",
     ): String {
         val n = points.size / 3
         val lo = FloatArray(3) { Float.MAX_VALUE }
@@ -69,8 +77,15 @@ object HtmlExport {
             val img = it.jpeg?.let { j -> "\"data:image/jpeg;base64," + b64.encodeToString(j) + "\"" } ?: "null"
             "{\"x\":${it.x},\"y\":${it.y},\"z\":${it.z},\"img\":$img}"
         }).append(']')
+        sb.append(",\"splats\":").append(
+            if (splats == null || splats.count == 0) "null"
+            else "{\"n\":${splats.count},\"min\":[${splats.min.joinToString(",")}],\"span\":[${splats.span.joinToString(",")}]," +
+                "\"data\":\"${b64.encodeToString(splats.data)}\"}",
+        )
         sb.append("};")
         return template.replace(PLACEHOLDER, sb.toString())
+            .replace(SPLAT_VERT, splatVert)
+            .replace(SPLAT_FRAG, splatFrag)
     }
 
     /** A JSON string that is also safe inside a script tag. */

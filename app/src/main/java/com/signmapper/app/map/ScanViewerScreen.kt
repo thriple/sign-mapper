@@ -101,6 +101,8 @@ import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatGlView
 import com.signmapper.app.splat.SplatJobs
 import com.signmapper.app.splat.SplatState
+import com.signmapper.app.splat.PackedSplats
+import com.signmapper.app.splat.SplatPack
 import androidx.compose.ui.viewinterop.AndroidView
 
 private enum class ViewMode { PLAN, THREE_D }
@@ -519,7 +521,18 @@ fun ScanViewerScreen(
                         val photos = photoList
                         val markers = markerList
                         val angle = planAngle
-                        export(save, "text/html", "Share 3D view") { writeHtmlViewer(context, photoStore, cur.name, pr, pins, markers, photos, angle) }
+                        // Trained splats go in too, cropped like the view when Trimmed is on.
+                        val withSplats = splatsReady
+                        val own = ownPoints?.takeIf { trim }
+                        export(save, "text/html", "Share 3D view") {
+                            val packed = if (!withSplats) null else runCatching {
+                                SplatPack.pack(
+                                    scanStore.splatsFile(cur.id).readBytes(),
+                                    own?.let { Trim.region(it, Trim.keep(it), margin = 0)::contains },
+                                )
+                            }.getOrNull()
+                            writeHtmlViewer(context, photoStore, cur.name, pr, pins, markers, photos, angle, packed)
+                        }
                     }
                     fun zip(save: Boolean) {
                         val cur = s ?: return
@@ -909,8 +922,10 @@ private fun writeHtmlViewer(
     markers: List<MarkerSpot>,
     photos: List<PhotoSpot>,
     planAngle: Float,
+    splats: PackedSplats?,
 ): File {
     val template = context.assets.open("viewer/viewer.html").bufferedReader().use { it.readText() }
+    fun asset(path: String) = context.assets.open(path).bufferedReader().use { it.readText() }
     val photoData = photos.map { ph ->
         val jpeg = photoStore.load(ph.photoId)?.let { doc ->
             val full = photoStore.renderMarked(doc)
@@ -929,6 +944,9 @@ private fun writeHtmlViewer(
         markers.map { ExportMarker(it.number, it.x, it.y, it.z) },
         photoData,
         planAngle,
+        splats,
+        if (splats != null) asset("splat/splat.vert") else "",
+        if (splats != null) asset("splat/splat.frag") else "",
     )
     val out = File(sharedDir(context), "Memap_${safeName(name)}_3D.html")
     out.writeText(html)

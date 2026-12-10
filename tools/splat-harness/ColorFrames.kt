@@ -72,3 +72,22 @@ fun cropSplats(dir: File, ply: File, out: File) {
     body.writeTo(o)
     out.writeBytes(o.toByteArray())
 }
+
+/** Writes the shared 3D page for an unzipped scan with its splats, as the app does (Trimmed on). */
+fun htmlWithSplats(dir: File, ply: File, out: File) {
+    val assets = File("../../app/src/main/assets")
+    val points = DataInputStream(File(dir, "points.bin").inputStream().buffered()).use { s -> FloatArray(s.readInt() * 3) { s.readFloat() } }
+    val colors = DataInputStream(File(dir, "colors.bin").inputStream().buffered()).use { s -> IntArray(s.readInt()) { s.readInt() } }
+    val keep = com.signmapper.app.geo.Trim.keep(points)
+    val region = com.signmapper.app.geo.Trim.region(points, keep, margin = 0)
+    val kept = keep.indices.filter { keep[it] }
+    val pts = FloatArray(kept.size * 3) { points[kept[it / 3] * 3 + it % 3] }
+    val cols = IntArray(kept.size) { colors[kept[it]] }
+    val packed = com.signmapper.app.splat.SplatPack.pack(ply.readBytes(), region::contains)
+    val html = com.signmapper.app.export.HtmlExport.build(
+        File(assets, "viewer/viewer.html").readText(), dir.name, pts, cols, emptyList(), emptyList(), emptyList(), 0f,
+        packed, File(assets, "splat/splat.vert").readText(), File(assets, "splat/splat.frag").readText(),
+    )
+    out.writeText(html)
+    println("splats ${packed.count} (${packed.data.size / 1024} KB packed), page ${out.length() / 1024} KB")
+}

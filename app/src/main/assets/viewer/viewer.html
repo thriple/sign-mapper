@@ -27,11 +27,14 @@
 <div id="labels"></div>
 <div id="bar">
   <div id="title"></div>
+  <button id="spl" style="display:none">Points</button>
   <button id="top">Top view</button>
   <button id="col">Height</button>
 </div>
 <div id="help">Drag to turn · two fingers or right-drag to move · pinch or scroll to zoom · tap 📷 to see a photo</div>
 <div id="photo"><img alt=""></div>
+<script type="x-shader/x-vertex" id="splat-vert">/*SPLAT_VERT*/</script>
+<script type="x-shader/x-fragment" id="splat-frag">/*SPLAT_FRAG*/</script>
 <script>
 /*MEMAP_DATA*/
 (function () {
@@ -74,7 +77,9 @@
 
   // ----- WebGL -----
   var canvas = document.getElementById('c');
-  var gl = canvas.getContext('webgl', { antialias: true });
+  // WebGL2 when there is one (needed for splats); the points work on either.
+  var gl = canvas.getContext('webgl2', { antialias: true }) || canvas.getContext('webgl', { antialias: true });
+  var gl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
   if (!gl) { document.getElementById('help').textContent = 'This browser cannot show 3D (WebGL is off).'; return; }
   function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
   var prog = gl.createProgram();
@@ -99,7 +104,76 @@
   gl.clearColor(0.07, 0.07, 0.07, 1);
   var uM = gl.getUniformLocation(prog, 'm'), uS = gl.getUniformLocation(prog, 'sz'), uO = gl.getUniformLocation(prog, 'ortho');
 
+  // ----- splats (same shaders and data layout as the app: see SplatCloud.kt / SplatPack.kt) -----
+  var S = null, showSplats = false, splBtn = document.getElementById('spl');
+  if (D.splats && gl2) S = setupSplats(D.splats);
+  if (S) { showSplats = true; splBtn.style.display = ''; }
+  function setupSplats(P) {
+    var vs = document.getElementById('splat-vert').textContent.trim(), fs = document.getElementById('splat-frag').textContent.trim();
+    var sp = gl.createProgram();
+    function comp(t, src) { var x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(x); return x; }
+    try { gl.attachShader(sp, comp(gl.VERTEX_SHADER, vs)); gl.attachShader(sp, comp(gl.FRAGMENT_SHADER, fs)); }
+    catch (e) { console.warn('splats off:', e); return null; }
+    gl.bindAttribLocation(sp, 0, 'a_corner'); gl.bindAttribLocation(sp, 1, 'a_index'); gl.linkProgram(sp);
+    if (!gl.getProgramParameter(sp, gl.LINK_STATUS)) { console.warn('splats off:', gl.getProgramInfoLog(sp)); return null; }
+    var n = P.n, raw = b64(P.data), rows = Math.ceil(n / 512);
+    if (3584 > gl.getParameter(gl.MAX_TEXTURE_SIZE) || rows > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return null;
+    var tex = new Float32Array(rows * 3584 * 4), centers = new Float32Array(n * 3);
+    var LMIN = -12, LMAX = 3;
+    for (var i = 0, o = 0; i < n; i++) {
+      var r = i * 17, t = i * 28;
+      for (var a = 0; a < 3; a++) {
+        var v = P.min[a] + (raw[r + a * 2] | (raw[r + a * 2 + 1] << 8)) / 65535 * P.span[a];
+        tex[t + a] = v; centers[i * 3 + a] = v;
+      }
+      var sx = Math.exp(LMIN + raw[r + 6] / 255 * (LMAX - LMIN)), sy = Math.exp(LMIN + raw[r + 7] / 255 * (LMAX - LMIN)), sz = Math.exp(LMIN + raw[r + 8] / 255 * (LMAX - LMIN));
+      var q = [0, 0, 0, 0]; for (a = 0; a < 4; a++) { var b = raw[r + 9 + a]; q[a] = (b > 127 ? b - 256 : b) / 127; }
+      var l = Math.hypot(q[0], q[1], q[2], q[3]) || 1, w = q[0] / l, x = q[1] / l, y = q[2] / l, z = q[3] / l;
+      var m = [(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y - w * z) * sy, 2 * (x * z + w * y) * sz,
+               2 * (x * y + w * z) * sx, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z - w * x) * sz,
+               2 * (x * z - w * y) * sx, 2 * (y * z + w * x) * sy, (1 - 2 * (x * x + y * y)) * sz];
+      function d(p, k) { return m[p * 3] * m[k * 3] + m[p * 3 + 1] * m[k * 3 + 1] + m[p * 3 + 2] * m[k * 3 + 2]; }
+      tex[t + 4] = d(0, 0); tex[t + 5] = d(0, 1); tex[t + 6] = d(0, 2); tex[t + 7] = d(1, 1); tex[t + 8] = d(1, 2); tex[t + 9] = d(2, 2);
+      tex[t + 12] = raw[r + 13] / 255; tex[t + 13] = raw[r + 14] / 255; tex[t + 14] = raw[r + 15] / 255; tex[t + 15] = raw[r + 16] / 255;
+    }
+    var vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    var cb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, cb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-2, -2, 2, -2, -2, 2, 2, 2]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    var ib = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ib); gl.bufferData(gl.ARRAY_BUFFER, n * 4, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(1, 1);
+    gl.bindVertexArray(null);
+    var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 3584, rows, 0, gl.RGBA, gl.FLOAT, tex);
+    return { n: n, prog: sp, vao: vao, ib: ib, tex: tx, centers: centers, order: new Uint32Array(n), keys: new Uint32Array(n), counts: new Uint32Array(65537), sorted: [0, 0, 0],
+      u: { view: gl.getUniformLocation(sp, 'u_view'), focal: gl.getUniformLocation(sp, 'u_focal'), vp: gl.getUniformLocation(sp, 'u_viewport'), eye: gl.getUniformLocation(sp, 'u_eye'), data: gl.getUniformLocation(sp, 'u_data') } };
+  }
+  // Back to front along the view direction (16-bit counting sort), redone when the view turns.
+  function sortSplats(fx, fy, fz) {
+    var c = S.centers, n = S.n, lo = Infinity, hi = -Infinity, i;
+    for (i = 0; i < n; i++) { var d = fx * c[i * 3] + fy * c[i * 3 + 1] + fz * c[i * 3 + 2]; if (d < lo) lo = d; if (d > hi) hi = d; }
+    var sc = hi > lo ? 65535 / (hi - lo) : 0, cnt = S.counts; cnt.fill(0);
+    for (i = 0; i < n; i++) { var k = Math.min(65535, ((hi - (fx * c[i * 3] + fy * c[i * 3 + 1] + fz * c[i * 3 + 2])) * sc) | 0); S.keys[i] = k; cnt[k + 1]++; }
+    for (i = 1; i <= 65536; i++) cnt[i] += cnt[i - 1];
+    for (i = 0; i < n; i++) S.order[cnt[S.keys[i]]++] = i;
+    gl.bindBuffer(gl.ARRAY_BUFFER, S.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, S.order);
+    S.sorted = [fx, fy, fz];
+  }
+  function drawSplats(V, eye, f) {
+    var fx = -V[2], fy = -V[6], fz = -V[10];
+    if (fx * S.sorted[0] + fy * S.sorted[1] + fz * S.sorted[2] < 0.9998) sortSplats(fx, fy, fz);
+    gl.useProgram(S.prog);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, S.tex); gl.uniform1i(S.u.data, 0);
+    gl.uniformMatrix4fv(S.u.view, false, V);
+    var fp = f * canvas.height / 2;
+    gl.uniform2f(S.u.focal, fp, fp); gl.uniform2f(S.u.vp, canvas.width, canvas.height); gl.uniform3f(S.u.eye, eye[0], eye[1], eye[2]);
+    gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(S.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, S.n); gl.bindVertexArray(null);
+    gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.useProgram(prog);
+  }
+
   // ----- camera: orbit around a target, or straight down (orthographic) -----
+  var lastView = null;
   var yaw = 0.6, pitch = 0.6, dist = radius * 2.2, tx = cx, ty = cy, tz = cz, top = false, zoomTop = radius * 1.1;
   function mul(a, b) { var o = new Float32Array(16); for (var r = 0; r < 4; r++) for (var c = 0; c < 4; c++) { var s = 0; for (var k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; }
   function matrix(w, h) {
@@ -121,6 +195,7 @@
     var yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
     V = new Float32Array([xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
       -(xx * ex + xy * ey + xz * ez), -(yx * ex + yy * ey + yz * ez), -(zx * ex + zy * ey + zz * ez), 1]);
+    lastView = { V: V, eye: [ex, ey, ez], f: f };
     return mul(P, V);
   }
 
@@ -157,7 +232,9 @@
     // Points about 4 cm across: in perspective sized by distance, from above sized by zoom.
     gl.uniform1f(uS, top ? Math.max(1.5, 0.045 / (2 * zoomTop) * canvas.height) : 0.045 * canvas.height / (2 * Math.tan(0.5)) * 1.0);
     gl.uniform1f(uO, top ? 1 : 0);
-    gl.drawArrays(gl.POINTS, 0, n);
+    // Splats need perspective; the top view always shows points.
+    if (S && showSplats && !top) drawSplats(lastView.V, lastView.eye, lastView.f);
+    else gl.drawArrays(gl.POINTS, 0, n);
     items.forEach(function (it) {
       var X = M[0] * it.x + M[4] * it.y + M[8] * it.z + M[12], Y = M[1] * it.x + M[5] * it.y + M[9] * it.z + M[13];
       var W = M[3] * it.x + M[7] * it.y + M[11] * it.z + M[15];
@@ -213,6 +290,9 @@
     redraw();
   };
   colBtn.onclick = function () { useCam = !useCam; setColors(); redraw(); };
+  function splLabel() { splBtn.textContent = showSplats ? 'Points' : 'Splats'; colBtn.style.display = (camCol && !(S && showSplats)) ? '' : 'none'; }
+  splBtn.onclick = function () { showSplats = !showSplats; splLabel(); redraw(); };
+  if (S) splLabel();
   redraw();
 })();
 </script>
