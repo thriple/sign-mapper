@@ -13,7 +13,7 @@ _Last updated: 2026-12-10_
 ## Start here next session
 
 1. **Scan 8 (build 21) checked**: 61 keyframes in 161 s, sharpness 745–4193 (median 1350; scan 7's low was 318), points project onto the frames. Frames are sparse for splats (median 2.5 s apart, one 9 s gap); consider loosening the 10 cm / 10° move gate if training shows holes.
-2. **Engine choice under discussion** (see SPLAT_PLAN "Engine"): Brush first, configured for a short PocketGS-style run; **Brush chosen**, stripped to its C interface (see DECISIONS.md). Brush checkout for reading: `git clone --depth 1 https://github.com/ArthurBrussee/brush` (commit d43bd1e looked at).
+2. **Engine choice under discussion** (see SPLAT_PLAN "Engine"): Brush first, configured for a short PocketGS-style run; **Brush chosen**, stripped to its C interface (see DECISIONS.md). Brush checkout for reading: `git clone --depth 1 https://github.com/ArthurBrussee/brush` (commit d43bd1e looked at). PocketGS compared in SPLAT_PLAN: proposed to run Brush with its recipe (disc-shaped start, 500 steps, no growth). Waiting for the user's choice.
 3. **SPLAT_PLAN step 2: training on the phone** (the user's choice; no desktop Brush step). Try Brush built for Android with cargo-ndk first, with Cross3DGS as the fallback if Brush fails on the Pixel 6 Pro's Mali GPU. The container has no GPU, so on-phone runs are the test.
 
    Then step 3: a splat viewer in the app and in the HTML file.
