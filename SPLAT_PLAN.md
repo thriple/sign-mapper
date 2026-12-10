@@ -64,6 +64,18 @@ on the user's scans 4 and 5; it looks finer than squares or discs but can't add 
 - Brush: open source and builds for Android today, but slower (WebGPU layer) and untested on Mali.
 - Proposed: Brush first, run PocketGS-style (seed from our points, few steps, capped splats, reduced image size); VkSplat as the fallback. **The user chose Brush** (stripped down; see DECISIONS.md).
 
+## PocketGS, read in full (2026-12-10) and what carries over
+Paper: arXiv 2601.17354v3. iPhone 15, Swift + Metal, ~50 frames per scene, ARKit poses. No code.
+- **Frame selection**: displacement gate, sharpness from luma differences on a sparse grid, sharpest of an 8-frame (0.25 s) window. *Ours already matches this.*
+- **Pose refinement (global BA)**: ORB features, LM with Schur complement on the GPU, 3 rounds of re-triangulate and filter. Ablation: smallest gain (PSNR 23.67 → 23.45, SSIM 0.791 → 0.752). *Skip for now*: a large build, and our point-to-frame projections already line up.
+- **Dense prior (MVS)**: plane sweep, census cost, SGM, one reference frame. Ablation: the biggest gain, but measured against ARKit's sparse feature points (PSNR 21.07 → 23.67). *We already have a dense prior* from ARCore depth (scan 8: 116k points; PocketGS ends with ~170k Gaussians). Revisit (keyframe depth images, finer cells) only if training shows holes.
+- **Disc-shaped start**: normal from PCA of K nearest neighbours, scale = mean neighbour distance, thin along the normal. Ablation: PSNR 22.49 → 23.67 and 25% less time. *Cheap for us*: compute in Kotlin and write a full splat PLY (Brush reads position, scale, rotation, opacity, colour).
+- **Training**: 500 iterations, no densification. Brush's defaults are 30,000 steps with growth until 15,000; we set ours through the C interface (a small patch adds the growth settings).
+- **Renderer**: Metal fragment shaders using Apple's tile memory. *Doesn't carry over*; Brush's compute-shader rasterizer is its counterpart on any GPU.
+- Results: 255 s end to end on MobileScan (prior building included), peak memory 2.2 GB training / 1.5 GB prior.
+
+**Plan for step 2: Brush running the PocketGS recipe**: our keyframes and points as they are, a disc-shaped start, 500 steps with growth off, capped splats. Stock Brush settings stay available for comparison on the same scan.
+
 ## Status
 - Step 1: built (build 18+). On build 19 it worked (37 MB zip) but lagged the camera view. Build 20: candidates on every 6th frame, sparse sharpness grid (every 12th pixel), raw plane copies on the render thread and NV21/JPEG conversion in the background. Next: the user scans a room and exports the raw zip; check the frames are sharp and the poses line up (project points into frames), then try Brush on it.
 - Scan 7 (build 19, 96 keyframes in 183 s, 1920×1080): projecting the coloured points into the keyframes with `transforms.json` lines up (drill, couch, monitor, bag land on themselves), so poses and intrinsics are right. Sharpness ranged 318–4217 (median 1432); the blurriest kept frames show motion smear. Next build adds a motion gate: the turn rate from ARCore's pose (gyro-fused) × exposure time × focal length predicts smear in pixels, and candidates over 6 px are skipped before scoring.
