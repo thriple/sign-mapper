@@ -231,6 +231,17 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
             }
         }
 
+        // Keyframes need sharp frames; quick turns smear them, leaving gaps in the splats.
+        if (live.turnSlower) {
+            Text(
+                "Turn slower",
+                Modifier.align(Alignment.TopCenter).padding(top = 72.dp)
+                    .background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
+                color = Color(0xFFFFD180),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+
         // Bottom: pin editor, or the main buttons
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             if (selected != null) {

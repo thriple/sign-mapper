@@ -46,6 +46,8 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     /** Pin id to screen position (px in the AR view), updated by the render thread. */
     var pinScreen by mutableStateOf<Map<String, Offset>>(emptyMap())
     var selectedPinId by mutableStateOf<String?>(null)
+    /** True while turning too fast for sharp keyframes (the scan shows "Turn slower"). */
+    var turnSlower by mutableStateOf(false)
     /** Keyframes saved for splat training (also read by the render thread to stop at the cap). */
     var keyframeCount by mutableIntStateOf(0)
         private set

@@ -70,9 +70,10 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] Record keyframes (camera frame + pose + intrinsics) during scans: the sharpest frame per half second, kept if sharp enough and the phone moved 10 cm or turned 10°, skipping frames that turning would smear (gyro-fused pose × exposure), up to 400 per scan; "N frames" in the status line. The raw export includes them plus a Nerfstudio `transforms.json` (opens in Brush / Nerfstudio).
 - [ ] Brush trainer as a native library, stripped down (stage 1).
 - [ ] Soft, surface-aligned starting splats from the coloured points; recipe tuned on held-out keyframes (stage 2).
-- [ ] **Make splats**: training queue on the phone, progress, resume after interruption, optional only-while-charging (stage 3).
+- [x] **Make splats** (stage 3, not yet tried on the phone): in the viewer (scans with keyframes) or for selected scans in the list. Trains in the background, one scan at a time, with a progress notification; status on the scan row and in the viewer (queued, %, paused, ready with time, failed); Cancel, Resume, Redo; "Only while charging"; pauses when the phone gets hot; resumes from the last checkpoint (every 50 steps) after interruptions. Splats are included in the raw export zip (`splats.ply`).
+- [x] **"Turn slower"** hint in the live scan while turning skips keyframes for blur (not yet tried on the phone).
 - [ ] Splats view in the app's 3D viewer, with pins, photos, markers and linked scans (stage 4).
-- [ ] Splats in the shared HTML file; `splats.ply` in the raw export (stage 5).
+- [ ] Splats in the shared HTML file (stage 5).
 
 ## Other
 - [x] Build number shown next to "Memap" on the home screen (the GitHub build that made the APK).

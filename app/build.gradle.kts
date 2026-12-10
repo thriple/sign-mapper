@@ -54,5 +54,6 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.arcore)
+  implementation(libs.androidx.work.runtime.ktx)
   testImplementation(libs.junit)
 }

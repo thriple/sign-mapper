@@ -3,6 +3,7 @@ package com.signmapper.app.data
 import android.content.Context
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
+import com.signmapper.app.splat.SplatInit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -150,6 +151,37 @@ class ScanStore(context: Context) {
 
     private fun dir(id: String) = File(root, id)
 
+    /** The scan's folder; splat training reads it as a Nerfstudio dataset (transforms.json, init.ply, keyframes/). */
+    fun scanDir(id: String) = dir(id)
+
+    /** Where splat training writes checkpoint.ply, splats.ply and status.json. */
+    fun splatDir(id: String) = File(dir(id), "splat")
+
+    /** The trained splats (standard 3DGS PLY), if training has finished. */
+    fun splatsFile(id: String) = File(splatDir(id), "splats.ply")
+
+    /**
+     * Writes the training inputs into the scan folder: transforms.json (keyframes and their poses,
+     * starting splats = init.ply) and init.ply (soft, surface-aligned starting splats from the points).
+     * Returns false if the scan has no usable keyframes or points.
+     */
+    fun prepareSplatDataset(id: String): Boolean {
+        val frames = keyframes(id).filter { File(dir(id), it.file).exists() }
+        val pts = loadPoints(id)
+        if (frames.size < 3 || pts.size < 9) return false
+        val colors = loadColors(id)?.takeIf { it.size == pts.size / 3 }
+        val settings = SplatInit.Settings()
+        writeAtomically(File(dir(id), "init.ply"), SplatInit.toPly(SplatInit.build(pts, colors, settings), settings.opacity))
+        writeAtomically(File(dir(id), "transforms.json"), Transforms.nerfstudio(frames, "init.ply").toByteArray())
+        return true
+    }
+
+    private fun writeAtomically(f: File, bytes: ByteArray) {
+        val tmp = File(f.path + ".tmp")
+        tmp.writeBytes(bytes)
+        tmp.renameTo(f)
+    }
+
     fun list(): List<Scan> =
         (root.listFiles() ?: emptyArray())
             .mapNotNull { d -> runCatching { scanFromJson(JSONObject(File(d, "scan.json").readText())) }.getOrNull() }
@@ -257,7 +289,7 @@ class ScanStore(context: Context) {
      * Writes the scan to a zip: its own files (scan.json, points.bin, colors.bin) plus points.ply,
      * a standard coloured point cloud that most 3D tools open. Grey where there is no colour.
      * With keyframes, also keyframes/ and a Nerfstudio transforms.json, so the zip is a dataset
-     * that splat trainers (Brush, Nerfstudio) open directly.
+     * that splat trainers (Brush, Nerfstudio) open directly. With trained splats, also splats.ply.
      */
     fun exportZip(id: String, out: OutputStream) {
         val pts = loadPoints(id)
@@ -282,6 +314,11 @@ class ScanStore(context: Context) {
                 zip.closeEntry()
                 zip.putNextEntry(ZipEntry("transforms.json"))
                 zip.write(Transforms.nerfstudio(frames, "points.ply").toByteArray())
+                zip.closeEntry()
+            }
+            splatsFile(id).takeIf { it.exists() }?.let { f ->
+                zip.putNextEntry(ZipEntry("splats.ply"))
+                f.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
             zip.putNextEntry(ZipEntry("points.ply"))

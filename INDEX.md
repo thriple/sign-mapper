@@ -21,6 +21,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Splat plan | `SPLAT_PLAN.md` | Phase 4 plan, research and status. |
 | Starting splats | `…/splat/SplatInit.kt` (pure Kotlin; tests `app/src/test/…/splat/SplatInitTest.kt`) | Per point: K nearest neighbours (hash grid), PCA normal, width = 0.5 × mean neighbour distance, thickness 0.2 × width, opacity 0.1, camera colour as SH DC; written as a standard 3DGS PLY (`toPly`). |
 | Splat harness (desktop) | `tools/splat-harness/` (`build.gradle.kts`, `MakeInit.kt`) | Runs the app's pure-Kotlin tests on the JVM and writes `init.ply` for an unzipped scan export; pairs with `memap-splat-train` for local training runs. |
+| Splat training queue | `…/splat/SplatJobs.kt` (queue file, statuses, training settings `SETTINGS`), `…/splat/SplatWorker.kt` (WorkManager job: one scan at a time, foreground notification, checkpoints, heat pause, resume), `…/splat/SplatUi.kt` (`SplatBar` in the viewer, `MakeSplatsDialog`, list label) | Training reads the scan folder as a dataset (`ScanStore.prepareSplatDataset` writes `transforms.json` + `init.ply` there) and writes `splat/`. |
 | Splat trainer (native) | `native/memap-splat/src/lib.rs` (training loop, settings as JSON, checkpoints), `native/memap-splat/src/jni_api.rs` (JNI), `native/memap-splat/src/bin/memap-splat-train.rs` (desktop runner for tests), `native/crates/` (vendored Brush, cuts listed in `native/NOTICE.md`), `…/splat/SplatNative.kt` (Kotlin side) | Rust, built for arm64 by CI with cargo-ndk into `app/src/main/jniLibs/` (not committed). Settings: Brush's own names in kebab-case (e.g. `total-train-iters`) plus Memap's (`export-every`, `eval-every`, `eval-save-images`, `resume-ply`, `start-iter`, `seed`); unknown names are an error. |
 | Keyframes | `…/ar/KeyframeRecorder.kt` (picks frames: motion gate, sharpness, spacing; render thread), `LiveScan.addKeyframe` (JPEG in background), `ScanStore.addKeyframe` / `keyframes`, `…/export/Transforms.kt` (Nerfstudio `transforms.json`, tested in `TransformsTest.kt`) | Camera frames + poses for splat training. |
 | Point trimming | `…/geo/Trim.kt` | Pure Kotlin: keeps points in connected dense groups (drops strays, window/reflection clusters). Tests: `app/src/test/…/geo/TrimTest.kt`. |
@@ -50,6 +51,10 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | `files/scans/<id>/points.bin` | Point count (int) then x, y, z floats (big-endian, `DataOutputStream`). |
 | `files/scans/<id>/keyframes/kf_NNNN.jpg`, `keyframes.json` | Keyframes (sensor orientation, JPEG 90) and their pose, intrinsics, size, time, sharpness. |
 | `files/scan_groups.json` | Scan groups: id, name, colour. |
+| `files/scans/<id>/transforms.json`, `init.ply` | Splat training inputs (written when training starts; `init.ply` is deleted when it finishes). |
+| `files/scans/<id>/splat/` | `status.json` (state, step, splats, time, checkpoint step), `checkpoint.ply` while training, `splats.ply` when done (standard 3DGS PLY, SH degree 1). |
+| `files/splat_queue.json` | Scan ids waiting for splat training, in order. |
+| Shared preferences `splats` | `charging`: train only while charging. |
 | `files/scans/<id>/colors.bin` | Count (int) then one ARGB int per point, 0 = no colour. Missing in scans made before colours. |
 | Shared preferences `editor` | Last-used colour (`color`) and pin colour (`pinColor`). |
 

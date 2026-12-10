@@ -95,6 +95,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import com.signmapper.app.splat.SplatBar
 
 private enum class ViewMode { PLAN, THREE_D }
 
@@ -330,12 +331,14 @@ fun ScanViewerScreen(
     var showLinked by rememberSaveable { mutableStateOf(false) }
     var trim by rememberSaveable { mutableStateOf(true) }
     var exportMenu by remember { mutableStateOf(false) }
+    var hasKeyframes by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(scanId) {
         // Read through the write queue, so a scan that was just finished is fully saved first.
         val (s, pts, all) = AppState.io.async { Triple(scanStore.load(scanId), scanStore.loadPoints(scanId), scanStore.list()) }.await()
         ownColors = AppState.io.async { scanStore.loadColors(scanId) }.await()
+        hasKeyframes = AppState.io.async { scanStore.keyframes(scanId).size >= 3 }.await()
         if (s == null) {
             onBack()
             return@LaunchedEffect
@@ -501,6 +504,8 @@ fun ScanViewerScreen(
                 }
             }
         }
+
+        if (s != null && hasKeyframes) SplatBar(s.id, s.name)
 
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             if (s != null && p != null) {

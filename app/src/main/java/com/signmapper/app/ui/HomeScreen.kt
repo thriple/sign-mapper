@@ -78,6 +78,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+import com.signmapper.app.splat.MakeSplatsDialog
+import com.signmapper.app.splat.SplatJobs
+import com.signmapper.app.splat.splatListLabel
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -205,6 +208,8 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (S
     var reload by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var makeSplats by remember { mutableStateOf(false) }
+    val appContext = LocalContext.current.applicationContext
     var editing by remember { mutableStateOf<GroupEdit?>(null) }
     LaunchedEffect(reload) {
         val (s, g) = withContext(Dispatchers.IO) { scanStore.list() to scanStore.groups() }
@@ -243,6 +248,7 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (S
                     change { scanStore.setGroup(ids, null) }
                 }) { Text("Ungroup") }
             }
+            TextButton(onClick = { makeSplats = true }) { Text("Splats") }
             TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
         }
     }
@@ -296,11 +302,20 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (S
                     confirmDelete = false
                     val ids = selected
                     selected = emptySet()
+                    ids.forEach { SplatJobs.cancel(appContext, it) }
                     change { ids.forEach { scanStore.delete(it) }; scanStore.setGroup(emptyList(), null) }
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
+    }
+
+    if (makeSplats) {
+        val ids = selected.toList()
+        MakeSplatsDialog(ids, if (ids.size == 1) "this scan" else "these ${ids.size} scans", onDismiss = {
+            makeSplats = false
+            selected = emptySet()
+        })
     }
 
     editing?.let { mode ->
@@ -347,6 +362,7 @@ private fun ScanRow(sc: Scan, groupColor: Color?, isSelected: Boolean, selecting
                 color = Color.LightGray,
                 style = MaterialTheme.typography.bodySmall,
             )
+            splatListLabel(sc.id)?.let { Text(it, color = Color(0xFF80DEEA), style = MaterialTheme.typography.bodySmall) }
         }
         if (isSelected) Icon(Icons.Filled.CheckCircle, "Selected", tint = Color(0xFF00BCD4), modifier = Modifier.padding(12.dp))
     }

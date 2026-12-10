@@ -123,6 +123,7 @@ class ArRenderer(
     private var lastStatus = ""
     private val markerReported = HashMap<Int, Long>()
     private val keyframes = KeyframeRecorder { k -> main.post { live.addKeyframe(k) } }
+    private var turningTooFast = false
 
     private val ndc: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
     private val uv: FloatBuffer = floatBuffer(FloatArray(8))
@@ -204,6 +205,12 @@ class ArRenderer(
                     frame.imageMetadata.getLong(ImageMetadata.SENSOR_EXPOSURE_TIME)
                 } catch (e: Exception) { KeyframeRecorder.DEFAULT_EXPOSURE_NS }
                 keyframes.consider(sampler.image, camera, frame.timestamp, exposure)
+                // "Turn slower" while turning keeps smearing the frames (skipped within the last 0.7 s).
+                val fast = keyframes.blurSkipAtNs != 0L && frame.timestamp - keyframes.blurSkipAtNs < 700_000_000L
+                if (fast != turningTooFast) {
+                    turningTooFast = fast
+                    main.post { live.turnSlower = fast }
+                }
             }
         } finally {
             sampler?.close() // before capture(), which needs the camera image too

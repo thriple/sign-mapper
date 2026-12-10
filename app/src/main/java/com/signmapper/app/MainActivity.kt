@@ -49,6 +49,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.signmapper.app.splat.SplatJobs
+import androidx.compose.runtime.LaunchedEffect
 
 /** App-wide state that outlives a screen. */
 object AppState {
@@ -83,6 +85,14 @@ private fun App() {
     val saved = rememberSaveableStateHolder()
     var pendingCapture by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+
+    // Splat training statuses and queue (the worker restarts itself if scans are still queued).
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            SplatJobs.loadPrefs(context.applicationContext)
+            SplatJobs.load(context.applicationContext)
+        }
+    }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
 
