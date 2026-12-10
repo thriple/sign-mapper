@@ -193,7 +193,9 @@ class ScanStore(context: Context) {
             k++
         }
         if (frames.size < 3 || pts.size < 9) return false
-        val settings = SplatInit.Settings()
+        // Close-ups have few points (about one per 2–3 cm): split them so training starts from at
+        // least 50k small splats instead of a few thousand big blurry ones (scan 18, DECISIONS.md).
+        val settings = SplatInit.Settings(minSplats = 50_000)
         writeAtomically(File(dir(id), "init.ply"), SplatInit.toPly(SplatInit.build(pts, colors, settings), settings.opacity))
         val matched = if (colors != null) matchFrameColours(id, frames, pts, colors) else frames
         writeAtomically(File(dir(id), "transforms.json"), Transforms.nerfstudio(matched, "init.ply").toByteArray())

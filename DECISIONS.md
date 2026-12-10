@@ -140,3 +140,18 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   (green ready, amber attention, red failed); the accent is a cyan close to the old list text.
 - Scan thumbnails come from the middle keyframe, turned upright from the camera pose (keyframes are
   saved in sensor orientation, with no rotation field), and are cached as `thumb.jpg`.
+
+## 2026-12-10: Denser starting splats for sparse scans
+
+- The user's scan 18 (a pet fountain close-up, 1,118 points, 22 keyframes) trained to a blur, and the
+  5-minute setting finished early. Cause: one starting splat per point (about 2.5 cm apart) and
+  growth every 200 steps only added ~1.5k splats; the 300k cap was never near. More training time or
+  a splat-count slider would not have helped.
+- Fix: `SplatInit.Settings(minSplats = 50_000)`. When a scan has fewer points, each surface splat
+  becomes a k × k grid (k ≤ 6) of smaller splats on the same patch. Same steps, same settings:
+  held-out PSNR 23.1 vs 22.4 and SSIM 0.742 vs 0.749 at step 500 (3 held-out frames, mostly plain
+  tile), but the pictures differ a lot: the old start is a smeared blob, the split start shows
+  the grout lines, the fountain rim and spout, the curtain and the box. Big scans (50k+ points) are
+  unchanged.
+- No splat-count slider: the count follows from the start and the growth, and the time slider is
+  the one knob.

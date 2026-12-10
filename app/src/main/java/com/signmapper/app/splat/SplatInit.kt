@@ -34,7 +34,7 @@ object SplatInit {
         /**
          * Sparse scans (close-ups: ARCore keeps about one point per 2–3 cm) start from at least this
          * many splats: each surface splat is split into a k × k grid of smaller ones over the same
-         * patch. 0 = one splat per point.
+         * patch. 0 = one splat per point. The app uses 50k (ScanStore.prepareSplatDataset).
          */
         val minSplats: Int = 0,
         /** Most pieces per side when splitting (k ≤ this). */
