@@ -4,13 +4,24 @@ _Last updated: 2026-12-10_
 
 ## Where we are
 
-- **The app is now called Memap** (package ID unchanged).
-- **Phase 1 (mode 1) is installed and in use on the user's Pixel**: "working mostly well". The user's first feedback has been addressed: box "24 by 12" (voice and typed), keep the mark visible above the keyboard, and the new app icon.
-- **Phase 3 (markers) written**, see step 4 below. First AR test feedback addressed, see step 5.
-- **Phase 2 (AR mapping), first version written**: live scan with crosshair pins, shutter photos opened in the editor, point cloud, and a viewer with plan and 3D views. Builds green (build-5). See FEATURES.md for what is in and what is deferred. **Untested on the phone.**
+- **The app is called Memap** (package ID unchanged). Latest build: **21** (`memap-21.apk` on the Releases page). The home screen shows the build number.
+- **Mode 1 (photo markup)**: in daily use on the user's Pixel 6 Pro.
+- **Mode 2 (AR mapping)**: in use and tested on build 12. Tested and working: coloured points, plan and 3D viewer, trim, photo badges, markers, groups, HTML share, zip export, Save to Downloads. Still untested: two rooms lined up with "Linked".
+- **Phase 4 (Gaussian splats)**: approved, plan in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21 adds the motion-blur gate, which hasn't been tried on the phone yet.
 - Work is on branch `claude/practical-wright-kh3c6r`; the workflow builds every branch.
 
-## Next steps
+## Start here next session
+
+1. **Ask the user how build 21 behaves**: is there still lag, and does the "N frames" counter still climb at a slow scanning pace? If it barely moves, loosen `MAX_BLUR_PX` (6) in `ar/KeyframeRecorder.kt`. If it never stops during fast pans, the exposure read (`SENSOR_EXPOSURE_TIME`) or the turn rate may be off.
+2. **Get a keyframe zip from build 21** and compare it with scan 7 (96 frames in 183 s, sharpness 318–4217, median 1432). Check the frame count, the sharpness spread, and alignment by projecting points into the frames. Scan 7's check was done with throwaway scripts: invert the transforms.json matrix (OpenGL camera, -Z forward), then u = fx·x/(-z) + cx, v = cy - fy·y/(-z), and draw each 4 cm voxel as a square about 0.02·fx/depth across.
+3. **SPLAT_PLAN step 2, training.** The container has no GPU, so either:
+   - the user opens the unzipped export in the Brush desktop app on a GPU computer and shares the result; or
+   - go straight to on-phone training (Brush via cargo-ndk, with Cross3DGS as fallback).
+
+   Then step 3: a splat viewer in the app and in the HTML file.
+4. Linked-rooms test is still pending from the user.
+
+## History and older checklists
 
 1. After each push, check the build: `gh api "repos/thriple/sign-mapper/commits/<branch>/check-runs" --jq '.check_runs[] | {status, conclusion}'` and `gh api repos/thriple/sign-mapper/releases --jq '.[0].tag_name'`. Run logs can't be read from the container; ask the user for the red `e:` lines if a build fails.
 2. User installs from `https://github.com/thriple/sign-mapper/releases/latest` and tests mode 1 on the Pixel 6 Pro. Things to check:
