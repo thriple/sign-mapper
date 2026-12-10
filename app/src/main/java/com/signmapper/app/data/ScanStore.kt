@@ -1,8 +1,15 @@
 package com.signmapper.app.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
+import com.signmapper.app.splat.ColorMatch
 import com.signmapper.app.splat.SplatInit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -162,7 +169,8 @@ class ScanStore(context: Context) {
 
     /**
      * Writes the training inputs into the scan folder: transforms.json (keyframes and their poses,
-     * starting splats = init.ply) and init.ply (soft, surface-aligned starting splats from the points).
+     * starting splats = init.ply), init.ply (soft, surface-aligned starting splats from the points)
+     * and colour-matched copies of the keyframes in splat/frames (see [matchFrameColours]).
      * Returns false if the scan has no usable keyframes or points.
      */
     fun prepareSplatDataset(id: String): Boolean {
@@ -172,8 +180,52 @@ class ScanStore(context: Context) {
         val colors = loadColors(id)?.takeIf { it.size == pts.size / 3 }
         val settings = SplatInit.Settings()
         writeAtomically(File(dir(id), "init.ply"), SplatInit.toPly(SplatInit.build(pts, colors, settings), settings.opacity))
-        writeAtomically(File(dir(id), "transforms.json"), Transforms.nerfstudio(frames, "init.ply").toByteArray())
+        val matched = if (colors != null) matchFrameColours(id, frames, pts, colors) else frames
+        writeAtomically(File(dir(id), "transforms.json"), Transforms.nerfstudio(matched, "init.ply").toByteArray())
         return true
+    }
+
+    /** Training-only files that can go once the splats are trained (the keyframes themselves stay). */
+    fun deleteSplatInputs(id: String) {
+        File(dir(id), "init.ply").delete()
+        File(splatDir(id), "frames").deleteRecursively()
+    }
+
+    /**
+     * Writes each keyframe into splat/frames with per-channel gains that even out the camera's
+     * exposure and white-balance drift (ColorMatch), and returns the frames pointing at those copies.
+     * Gains are measured on half-size images; a frame that fails to decode keeps its original.
+     */
+    private fun matchFrameColours(id: String, frames: List<KeyframeInfo>, pts: FloatArray, colors: IntArray): List<KeyframeInfo> {
+        val raw = frames.map { f ->
+            val bmp = BitmapFactory.decodeFile(File(dir(id), f.file).path, BitmapFactory.Options().apply { inSampleSize = 2 })
+                ?: return@map null
+            val w = bmp.width
+            val h = bmp.height
+            val px = IntArray(w * h)
+            bmp.getPixels(px, 0, w, 0, 0, w, h)
+            bmp.recycle()
+            val sx = w.toFloat() / f.width
+            val sy = h.toFloat() / f.height
+            val k = floatArrayOf(f.intrinsics[0] * sx, f.intrinsics[1] * sy, f.intrinsics[2] * sx, f.intrinsics[3] * sy)
+            ColorMatch.frameGains(pts, colors, f.pose, k, w, h, px)
+        }
+        val gains = ColorMatch.normalise(raw)
+        val out = File(splatDir(id), "frames").apply { mkdirs() }
+        return frames.mapIndexed { i, f ->
+            val src = BitmapFactory.decodeFile(File(dir(id), f.file).path) ?: return@mapIndexed f
+            val g = gains[i]
+            val dst = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+            val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setScale(g[0], g[1], g[2], 1f) }) }
+            Canvas(dst).drawBitmap(src, 0f, 0f, paint)
+            src.recycle()
+            val name = File(f.file).name
+            val tmp = File(out, "$name.tmp")
+            tmp.outputStream().use { dst.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            dst.recycle()
+            tmp.renameTo(File(out, name))
+            KeyframeInfo("splat/frames/$name", f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness)
+        }
     }
 
     private fun writeAtomically(f: File, bytes: ByteArray) {

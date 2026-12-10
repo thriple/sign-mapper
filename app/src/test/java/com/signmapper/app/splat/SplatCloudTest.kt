@@ -1,0 +1,70 @@
+package com.signmapper.app.splat
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.ln
+import kotlin.math.sqrt
+
+class SplatCloudTest {
+    private val names = listOf("x", "y", "z", "scale_0", "scale_1", "scale_2", "opacity", "rot_0", "rot_1", "rot_2", "rot_3",
+        "f_dc_0", "f_dc_1", "f_dc_2") + (0 until 9).map { "f_rest_$it" }
+
+    /** A PLY laid out as Brush writes it. */
+    private fun ply(rows: List<FloatArray>): ByteArray {
+        val h = StringBuilder("ply\nformat binary_little_endian 1.0\ncomment Exported from Brush\nelement vertex ${rows.size}\n")
+        names.forEach { h.append("property float ").append(it).append('\n') }
+        h.append("end_header\n")
+        val body = ByteBuffer.allocate(rows.size * names.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        rows.forEach { r -> r.forEach { body.putFloat(it) } }
+        return h.toString().toByteArray() + body.array()
+    }
+
+    private fun row(x: Float, opacityLogit: Float, rot: FloatArray = floatArrayOf(1f, 0f, 0f, 0f)) = FloatArray(names.size).also {
+        it[0] = x; it[1] = 2f; it[2] = 3f
+        it[3] = ln(1f); it[4] = ln(2f); it[5] = ln(3f)
+        it[6] = opacityLogit
+        rot.copyInto(it, 7)
+        it[11] = 1f; it[12] = 0f; it[13] = -1f
+        for (k in 0 until 9) it[14 + k] = k.toFloat() // R: 0 1 2, G: 3 4 5, B: 6 7 8
+    }
+
+    @Test fun readsBrushLayout() {
+        val c = SplatCloud.parse(ply(listOf(row(1f, 0f))))
+        assertEquals(1, c.count)
+        assertArrayEquals(floatArrayOf(1f, 2f, 3f), c.centers, 1e-6f)
+        val t = c.texels
+        assertArrayEquals(floatArrayOf(1f, 2f, 3f), t.copyOfRange(0, 3), 1e-6f)
+        assertArrayEquals(floatArrayOf(1f, 0f, 0f, 4f), t.copyOfRange(4, 8), 1e-5f) // xx xy xz yy
+        assertArrayEquals(floatArrayOf(0f, 9f), t.copyOfRange(8, 10), 1e-5f) // yz zz
+        assertArrayEquals(floatArrayOf(0.5f + 0.28209479f, 0.5f, 0.5f - 0.28209479f, 0.5f), t.copyOfRange(12, 16), 1e-5f)
+        // Coefficient 1 as r g b, then 2, then 3.
+        assertArrayEquals(floatArrayOf(0f, 3f, 6f), t.copyOfRange(16, 19), 0f)
+        assertArrayEquals(floatArrayOf(1f, 4f, 7f), t.copyOfRange(20, 23), 0f)
+        assertArrayEquals(floatArrayOf(2f, 5f, 8f), t.copyOfRange(24, 27), 0f)
+    }
+
+    @Test fun rotationTurnsTheCovariance() {
+        val s = sqrt(0.5f)
+        val c = SplatCloud.parse(ply(listOf(row(0f, 0f, floatArrayOf(s, 0f, 0f, s))))) // 90° about z
+        assertEquals(4f, c.texels[4], 1e-5f) // xx takes the y scale
+        assertEquals(1f, c.texels[7], 1e-5f)
+        assertEquals(9f, c.texels[9], 1e-5f)
+    }
+
+    @Test fun dropsInvisibleSplats() {
+        val c = SplatCloud.parse(ply(listOf(row(1f, -20f), row(5f, 0f))))
+        assertEquals(1, c.count)
+        assertEquals(5f, c.centers[0], 0f)
+        assertEquals(SplatCloud.FLOATS, c.texels.size)
+    }
+
+    @Test fun sortsFarthestFirst() {
+        val centers = floatArrayOf(0f, 0f, -1f, 0f, 0f, -5f, 0f, 0f, -3f, 0f, 0f, 2f)
+        val order = IntArray(4)
+        SplatSorter(4).sort(centers, floatArrayOf(0f, 0f, -1f), order) // looking down −z
+        assertArrayEquals(intArrayOf(1, 2, 0, 3), order)
+    }
+}

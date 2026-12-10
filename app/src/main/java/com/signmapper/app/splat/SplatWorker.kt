@@ -110,7 +110,7 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             result == "finished" -> {
                 SplatJobs.setStatus(ctx, id, status.copy(state = SplatState.DONE, iter = status.total, note = null))
                 SplatJobs.finish(ctx, id)
-                File(store.scanDir(id), "init.ply").delete() // rebuilt from the points if needed again
+                store.deleteSplatInputs(id) // rebuilt from the scan if needed again
                 Outcome.NEXT
             }
             result == "cancelled" -> {

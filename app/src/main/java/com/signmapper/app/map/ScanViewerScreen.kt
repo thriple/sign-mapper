@@ -95,7 +95,13 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import com.signmapper.app.splat.OrbitCamera
 import com.signmapper.app.splat.SplatBar
+import com.signmapper.app.splat.SplatCloud
+import com.signmapper.app.splat.SplatGlView
+import com.signmapper.app.splat.SplatJobs
+import com.signmapper.app.splat.SplatState
+import androidx.compose.ui.viewinterop.AndroidView
 
 private enum class ViewMode { PLAN, THREE_D }
 
@@ -332,6 +338,13 @@ fun ScanViewerScreen(
     var trim by rememberSaveable { mutableStateOf(true) }
     var exportMenu by remember { mutableStateOf(false) }
     var hasKeyframes by remember { mutableStateOf(false) }
+    // Trained splats, drawn by OpenGL under the Canvas overlays in 3D (loaded when first shown).
+    var showSplats by rememberSaveable { mutableStateOf(false) }
+    var splatCloud by remember { mutableStateOf<SplatCloud?>(null) }
+    var splatError by remember { mutableStateOf<String?>(null) }
+    val splatsDone = SplatJobs.statuses[scanId]?.state == SplatState.DONE
+    val splatsReady = remember(splatsDone) { splatsDone && scanStore.splatsFile(scanId).exists() }
+    val splatMode = showSplats && splatsReady
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(scanId) {
@@ -439,6 +452,15 @@ fun ScanViewerScreen(
         planOffset = Offset(viewSize.width / 2f - (x0 + x1) / 2f * planScale, viewSize.height / 2f - (z0 + z1) / 2f * planScale)
     }
 
+    LaunchedEffect(splatMode, splatsReady) {
+        if (!splatsReady) splatCloud = null // redone or deleted: load again when shown
+        if (!splatMode || splatCloud != null) return@LaunchedEffect
+        splatError = null
+        withContext(Dispatchers.IO) { runCatching { SplatCloud.parse(scanStore.splatsFile(scanId).readBytes()) } }
+            .onSuccess { splatCloud = it }
+            .onFailure { splatError = "Couldn't open the splats: ${it.message}" }
+    }
+
     BackHandler { if (selectedId != null) selectedId = null else onBack() }
 
     val s = scan
@@ -510,6 +532,16 @@ fun ScanViewerScreen(
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             if (s != null && p != null) {
                 val tapR = with(density) { 24.dp.toPx() }
+                if (mode == ViewMode.THREE_D && splatMode) {
+                    val cam = OrbitCamera(yaw, pitch, dist, floatArrayOf(p.center[0] + panX, p.center[1] + panY, p.center[2] + panZ))
+                    val cloud = splatCloud
+                    AndroidView(
+                        factory = { SplatGlView(it) },
+                        update = { it.show(cloud, cam) },
+                        onRelease = { it.release() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 Canvas(
                     Modifier
                         .fillMaxSize()
@@ -613,7 +645,9 @@ fun ScanViewerScreen(
                     } else {
                         val o = Orbit(yaw, pitch, dist, floatArrayOf(p.center[0] + panX, p.center[1] + panY, p.center[2] + panZ), size.width, size.height)
                         val tmp = FloatArray(3)
-                        if (colorMode && p.sampleColors != null) {
+                        if (splatMode) {
+                            // The splats are drawn underneath by SplatGlView; only the overlays go here.
+                        } else if (colorMode && p.sampleColors != null) {
                             drawColored(nc, p.sample, p.sampleColors, o, size.width.toInt(), size.height.toInt(), splat)
                         } else {
                             val bins = Array(heightColors.size) { FloatArray(p.sample.size / 3 * 2) }
@@ -652,13 +686,23 @@ fun ScanViewerScreen(
                     label = { Text(if (trim) "Trimmed" else "All points") },
                     modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
                 )
-                if (mode == ViewMode.THREE_D && p.sampleColors != null) {
-                    FilterChip(
-                        selected = colorMode,
-                        onClick = { colorMode = !colorMode },
-                        label = { Text(if (colorMode) "Camera colours" else "Height colours") },
-                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                    )
+                if (mode == ViewMode.THREE_D) {
+                    Row(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                        if (splatsReady) {
+                            FilterChip(selected = showSplats, onClick = { showSplats = !showSplats }, label = { Text("Splats") })
+                        }
+                        if (!splatMode && p.sampleColors != null) {
+                            Spacer(Modifier.width(6.dp))
+                            FilterChip(
+                                selected = colorMode,
+                                onClick = { colorMode = !colorMode },
+                                label = { Text(if (colorMode) "Camera colours" else "Height colours") },
+                            )
+                        }
+                    }
+                }
+                if (mode == ViewMode.THREE_D && splatMode && splatCloud == null) {
+                    Text(splatError ?: "Loading splats…", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
                 }
                 if (mode == ViewMode.THREE_D && selected == null) {
                     FilterChip(

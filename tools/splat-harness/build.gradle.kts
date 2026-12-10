@@ -10,7 +10,11 @@ dependencies { testImplementation("junit:junit:4.13.2") }
 val app = "../../app/src"
 val pkgs = listOf("measure", "geo", "export", "splat")
 sourceSets {
-    main { kotlin.srcDirs(pkgs.map { "$app/main/java/com/signmapper/app/$it" } + ".") }
+    main {
+        kotlin.srcDirs(pkgs.map { "$app/main/java/com/signmapper/app/$it" } + ".")
+        // splat/ also holds Android code (worker, UI, GL view); only the pure parts build here.
+        kotlin.exclude("**/SplatJobs.kt", "**/SplatWorker.kt", "**/SplatUi.kt", "**/SplatNative.kt", "**/SplatView.kt")
+    }
     test { kotlin.srcDirs(pkgs.map { "$app/test/java/com/signmapper/app/$it" }) }
 }
 kotlin { jvmToolchain(21) }
