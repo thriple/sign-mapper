@@ -67,7 +67,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [ ] Use markers to correct drift within a scan (not planned unless drift turns out to matter).
 
 ## Phase 4: Gaussian splats (approved, see SPLAT_PLAN.md)
-- [x] Record keyframes (camera frame + pose + intrinsics) during scans: the sharpest frame per half second, kept if sharp enough and the phone moved 10 cm or turned 10°, up to 400 per scan; "N frames" in the status line. The raw export includes them plus a Nerfstudio `transforms.json` (opens in Brush / Nerfstudio).
+- [x] Record keyframes (camera frame + pose + intrinsics) during scans: the sharpest frame per half second, kept if sharp enough and the phone moved 10 cm or turned 10°, skipping frames that turning would smear (gyro-fused pose × exposure), up to 400 per scan; "N frames" in the status line. The raw export includes them plus a Nerfstudio `transforms.json` (opens in Brush / Nerfstudio).
 - [ ] Queue scans for splat training, later and one at a time, seeded from the coloured points, capped blob count.
 - [ ] Splat viewer in the app and in the shared HTML file.
 

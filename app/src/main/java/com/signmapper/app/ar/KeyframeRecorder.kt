@@ -6,6 +6,7 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.asin
 
 /**
  * A keyframe grabbed from the camera, in sensor orientation, plus where the camera was. The image is
@@ -45,30 +46,48 @@ class CapturedKeyframe(
  * Picks sharp, well-spaced keyframes for splat training (SPLAT_PLAN.md). Runs on the render thread.
  * In each half-second window it keeps the sharpest frame it was shown; at the end of the window that
  * frame is kept if it is at least half as sharp as recent windows (median) and the phone has moved
- * 10 cm or turned 10 degrees since the last keyframe.
+ * 10 cm or turned 10 degrees since the last keyframe. Frames the motion says will be smeared (turn rate
+ * from ARCore's gyro-fused pose x exposure x focal length > [MAX_BLUR_PX]) are skipped before scoring.
  */
 class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
     private var windowStart = 0L
     private var best: CapturedKeyframe? = null
     private val recent = ArrayDeque<Float>()
     private var lastPose: FloatArray? = null
+    private var prevQ: FloatArray? = null
+    private var prevT = 0L
+    private var turnRate = 0f // rad/s, from the last two tracked frames
 
-    fun consider(image: Image, camera: Camera, timestampNs: Long) {
+    /** Call on every tracked frame so the turn rate is current. */
+    fun track(camera: Camera, timestampNs: Long) {
+        val q = camera.pose.rotationQuaternion
+        val p = prevQ
+        if (p != null && timestampNs > prevT) turnRate = (angle(p, q) / ((timestampNs - prevT) / 1e9)).toFloat()
+        prevQ = q
+        prevT = timestampNs
+    }
+
+    /** [exposureNs]: the frame's exposure time. */
+    fun consider(image: Image, camera: Camera, timestampNs: Long, exposureNs: Long) {
         if (windowStart == 0L) windowStart = timestampNs
-        val score = sharpness(image)
-        val floor = median() * 0.5f
-        val b = best
-        if (score >= floor && (b == null || score > b.sharpness)) best = grab(image, camera, timestampNs, score)
+        val blurPx = turnRate * (exposureNs / 1e9f) * camera.imageIntrinsics.focalLength[0] * image.width / camera.imageIntrinsics.imageDimensions[0]
+        var score: Float? = null
+        if (blurPx <= MAX_BLUR_PX) {
+            val s = sharpness(image)
+            score = s
+            val b = best
+            if (s >= median() * 0.5f && (b == null || s > b.sharpness)) best = grab(image, camera, timestampNs, s)
+        }
         if (timestampNs - windowStart >= WINDOW_NS) {
             finishWindow(score)
             windowStart = timestampNs
         }
     }
 
-    private fun finishWindow(lastScore: Float) {
+    private fun finishWindow(lastScore: Float?) {
         val b = best
         best = null
-        recent.addLast(b?.sharpness ?: lastScore)
+        (b?.sharpness ?: lastScore)?.let { recent.addLast(it) }
         while (recent.size > 20) recent.removeFirst()
         if (b == null || b.sharpness < median() * 0.5f) return
         val last = lastPose
@@ -87,6 +106,14 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
         private const val WINDOW_NS = 500_000_000L
         private const val MIN_MOVE_M = 0.10f
         private const val MIN_TURN_RAD = 0.1745f // 10 degrees
+        const val MAX_BLUR_PX = 6f // predicted smear from turning; about 3 px at half resolution
+        const val DEFAULT_EXPOSURE_NS = 16_666_667L // 1/60 s, if the camera doesn't report it
+
+        /** Angle in radians between two rotations (x, y, z, w quaternions); accurate for small turns. */
+        fun angle(a: FloatArray, b: FloatArray): Double {
+            val dot = abs(a[0].toDouble() * b[0] + a[1].toDouble() * b[1] + a[2].toDouble() * b[2] + a[3].toDouble() * b[3])
+            return 2 * asin(sqrt(maxOf(0.0, 1 - dot * dot)))
+        }
 
         fun movedEnough(a: FloatArray, b: FloatArray): Boolean {
             val dx = a[0] - b[0]; val dy = a[1] - b[1]; val dz = a[2] - b[2]

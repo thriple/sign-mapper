@@ -21,6 +21,7 @@ import com.google.ar.core.Camera
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.DepthPoint
 import com.google.ar.core.Frame
+import com.google.ar.core.ImageMetadata
 import com.google.ar.core.Plane
 import com.google.ar.core.Point
 import com.google.ar.core.Session
@@ -188,6 +189,7 @@ class ArRenderer(
         reportTracking(camera)
         if (camera.trackingState != TrackingState.TRACKING) return
         frameNo++
+        keyframes.track(camera, frame.timestamp)
 
         // Every 3rd frame, colour new and old points from the camera image (averaged over time).
         val sampler = if (frameNo % 3 == 0L) {
@@ -198,7 +200,10 @@ class ArRenderer(
             if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler)
             // Keyframe candidates on every 6th frame (5 a second) keep the render thread light.
             if (sampler != null && frameNo % 6 == 0L && live.keyframeCount < MAX_KEYFRAMES) {
-                keyframes.consider(sampler.image, camera, frame.timestamp)
+                val exposure = try {
+                    frame.imageMetadata.getLong(ImageMetadata.SENSOR_EXPOSURE_TIME)
+                } catch (e: Exception) { KeyframeRecorder.DEFAULT_EXPOSURE_NS }
+                keyframes.consider(sampler.image, camera, frame.timestamp, exposure)
             }
         } finally {
             sampler?.close() // before capture(), which needs the camera image too
