@@ -72,7 +72,6 @@ import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,8 +88,9 @@ fun HomeScreen(
     onPickPhoto: () -> Unit,
     onNewScan: () -> Unit,
     onOpenScan: (String) -> Unit,
+    tab: Int,
+    onTab: (Int) -> Unit,
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
     var docs by remember { mutableStateOf<List<PhotoDoc>>(emptyList()) }
     var reload by remember { mutableStateOf(0) }
     var confirmDelete by remember { mutableStateOf<PhotoDoc?>(null) }
@@ -103,8 +103,8 @@ fun HomeScreen(
         Text("Memap", style = MaterialTheme.typography.headlineMedium, color = Color.White)
         Spacer(Modifier.height(8.dp))
         TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Photos") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Scans") })
+            Tab(selected = tab == 0, onClick = { onTab(0) }, text = { Text("Photos") })
+            Tab(selected = tab == 1, onClick = { onTab(1) }, text = { Text("Scans") })
         }
         Spacer(Modifier.height(16.dp))
         if (tab == 1) {

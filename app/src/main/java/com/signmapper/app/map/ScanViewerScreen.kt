@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -292,7 +293,7 @@ fun ScanViewerScreen(
     val context = LocalContext.current
     var scan by remember { mutableStateOf<Scan?>(null) }
     var prep by remember { mutableStateOf<Prepared?>(null) }
-    var mode by remember { mutableStateOf(ViewMode.PLAN) }
+    var mode by rememberSaveable { mutableStateOf(ViewMode.PLAN) }
     var addMode by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf(false) }
@@ -301,17 +302,17 @@ fun ScanViewerScreen(
     var planScale by remember { mutableFloatStateOf(0f) }
     var planOffset by remember { mutableStateOf(Offset.Zero) }
     var planAngle by remember { mutableFloatStateOf(0f) } // degrees, clockwise on screen
-    var colorMode by remember { mutableStateOf(true) }
+    var colorMode by rememberSaveable { mutableStateOf(true) }
     val splat = remember { SplatBuffer() }
-    // 3D view
+    // 3D view. View choices (mode, linked, trim, colours) are saveable so they survive opening a photo.
     var yaw by remember { mutableFloatStateOf(0.6f) }
     var pitch by remember { mutableFloatStateOf(0.6f) }
     var dist by remember { mutableFloatStateOf(0f) }
     var ownPoints by remember { mutableStateOf<FloatArray?>(null) }
     var ownColors by remember { mutableStateOf<IntArray?>(null) }
     var linked by remember { mutableStateOf<List<Linked>>(emptyList()) }
-    var showLinked by remember { mutableStateOf(false) }
-    var trim by remember { mutableStateOf(true) }
+    var showLinked by rememberSaveable { mutableStateOf(false) }
+    var trim by rememberSaveable { mutableStateOf(true) }
     var exportMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 

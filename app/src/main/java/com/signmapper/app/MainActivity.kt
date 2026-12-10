@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +78,9 @@ private fun App() {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var live by remember { mutableStateOf<LiveScan?>(null) }
     var viewScanId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Home tab (Photos / Scans), kept here so it survives trips into other screens.
+    var homeTab by rememberSaveable { mutableIntStateOf(0) }
+    val saved = rememberSaveableStateHolder()
     var pendingCapture by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
@@ -167,7 +171,10 @@ private fun App() {
                     },
                 )
                 viewId != null -> key(viewId) {
-                    ScanViewerScreen(scanStore, store, viewId, onBack = { viewScanId = null }, onOpenPhoto = { openId = it })
+                    // Keeps the viewer's choices (Plan/3D, Linked, Trim, colours) while a photo is open.
+                    saved.SaveableStateProvider("viewer:$viewId") {
+                        ScanViewerScreen(scanStore, store, viewId, onBack = { viewScanId = null }, onOpenPhoto = { openId = it })
+                    }
                 }
                 else -> HomeScreen(
                     store, scanStore,
@@ -176,6 +183,8 @@ private fun App() {
                     onPickPhoto = pickPhoto,
                     onNewScan = newScan,
                     onOpenScan = { viewScanId = it },
+                    tab = homeTab,
+                    onTab = { homeTab = it },
                 )
             }
             if (busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
