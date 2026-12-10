@@ -30,6 +30,8 @@ data class Mark(
     val y2: Float = y1,
     val color: Int,
     val inches: Double? = null,
+    /** Boxes only: the second dimension of "24 by 12". */
+    val inches2: Double? = null,
     val note: String = "",
 )
 
@@ -47,6 +49,7 @@ private fun Mark.toJson() = JSONObject().apply {
     put("x1", x1.toDouble()); put("y1", y1.toDouble()); put("x2", x2.toDouble()); put("y2", y2.toDouble())
     put("color", color)
     inches?.let { put("inches", it) }
+    inches2?.let { put("inches2", it) }
     put("note", note)
 }
 
@@ -57,6 +60,7 @@ private fun markFromJson(o: JSONObject) = Mark(
     x2 = o.getDouble("x2").toFloat(), y2 = o.getDouble("y2").toFloat(),
     color = o.getInt("color"),
     inches = if (o.has("inches")) o.getDouble("inches") else null,
+    inches2 = if (o.has("inches2")) o.getDouble("inches2") else null,
     note = o.optString("note", ""),
 )
 

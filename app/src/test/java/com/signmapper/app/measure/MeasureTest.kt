@@ -69,7 +69,35 @@ class MeasureTest {
         assertEquals(42.0, r.second, 0.0)
     }
 
+    private fun assertDims(w: Double, h: Double?, s: String) {
+        val d = Measure.parseDims(s) ?: throw AssertionError("no dimensions in \"$s\"")
+        assertEquals("\"$s\" width", w, d.first, 0.0005)
+        if (h == null) assertNull("\"$s\" height", d.second) else assertEquals("\"$s\" height", h, d.second!!, 0.0005)
+    }
+
+    @Test fun boxDimensions() {
+        assertDims(24.0, 12.0, "24 by 12 inches")
+        assertDims(24.0, 12.0, "twenty four by twelve")
+        assertDims(24.0, 12.0, "24 x 12")
+        assertDims(24.0, 12.0, "24x12")
+        assertDims(24.0, 12.0, "24×12")
+        assertDims(24.0, 12.0, "24\" x 12\"")
+        assertDims(24.375, 12.5, "24 and 3/8 by 12 and a half")
+        assertDims(24.0, 36.0, "2 by 3 feet")
+        assertDims(30.0, 12.0, "2 and a half feet by 12 inches")
+        assertDims(76.5, 18.0, "6 foot 4 and a half by 18")
+        assertDims(42.0, null, "42")
+        assertNull(Measure.parseDims("by the door"))
+        assertEquals(24.0, Measure.parseInches("24 x 12")!!, 0.0)
+        val alt = Measure.parseDims(listOf("hello", "24 by 12"))
+        assertEquals("24 by 12", alt!!.first)
+    }
+
     @Test fun formatting() {
+        assertEquals("24\" x 12\"", Measure.formatDims(24.0, 12.0))
+        assertEquals("(2' x 1')", Measure.formatDimsFeet(24.0, 12.0)?.let { "($it)" })
+        assertEquals("2' 6\" x 11.5\"", Measure.formatDimsFeet(30.0, 11.5))
+        assertNull(Measure.formatDimsFeet(10.0, 11.5))
         assertEquals("42.375\"", Measure.formatInches(42.375))
         assertEquals("76.5\"", Measure.formatInches(76.5))
         assertEquals("12\"", Measure.formatInches(12.0))

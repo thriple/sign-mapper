@@ -34,6 +34,13 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - **The camera original is also copied to `Pictures/SignMapper/Originals`**, so photos aren't only inside the app (uninstalling the app deletes its storage).
 - **Labels are horizontal**, offset beside the line, not rotated along it: easier to read.
 
+## 2026-12-10: Mode 1 tweaks after first use
+
+- **Boxes take two dimensions** ("24 by 12 inches", "24 x 12", "24×12"), labelled `24" x 12"` in the order spoken, with `(2' x 1')` underneath when either side is a foot or more. Separators: "by", "x", "×", "times". A unit said only on the second number applies to both ("2 by 3 feet" is 24 x 36). Lines still take one value; "24 x 12" typed on a line keeps 24.
+- **Stored as `inches2`** on the mark (boxes only), so older saved photos still load.
+- **Keep the mark in view:** when the photo area shrinks (panel or keyboard opens), the photo pans just enough to show the selected mark and its label. It does not zoom.
+- **App icon** is the user's "M" artwork, cropped to the M, with the "Memap" text removed (unreadable at icon size), on the artwork's navy (#0E1528).
+
 ## 2026-12-10: Mode 2 direction (not built yet)
 
 - **ARCore instead of photogrammetry.** Reconstructing from video on the phone would take minutes to hours per room, fail often and need a large native port. ARCore gives live 6-DoF tracking, plane detection, depth from motion (no lidar), hit-testing, image markers, and session recording and playback, all offline.

@@ -4,7 +4,8 @@ _Last updated: 2026-12-10_
 
 ## Where we are
 
-- **Phase 1 (mode 1, photo measurement) builds on GitHub Actions** (build-1 green: unit tests pass, APK published to Releases). **Not yet tested on the phone.**
+- **Phase 1 (mode 1) is installed and in use on the user's Pixel**: "working mostly well". The user's first feedback has been addressed: box "24 by 12" (voice and typed), keep the mark visible above the keyboard, and the new app icon.
+- **Phase 2 (AR mapping) is next**: the user asked to start it.
 - Work is on branch `claude/practical-wright-kh3c6r`; the workflow builds every branch.
 
 ## Next steps

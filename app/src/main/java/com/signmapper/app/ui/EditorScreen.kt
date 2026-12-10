@@ -141,6 +141,37 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
         }
     }
 
+    // When the photo area changes size (the panel or keyboard opens), pan so the selected
+    // mark and its label are on screen.
+    LaunchedEffect(viewSize) {
+        val d = doc ?: return@LaunchedEffect
+        val m = d.marks.firstOrNull { it.id == selectedId } ?: return@LaunchedEffect
+        if (scale == 0f || viewSize.width == 0 || viewSize.height == 0) return@LaunchedEffect
+        var l = min(m.x1, m.x2)
+        var t = min(m.y1, m.y2)
+        var r = max(m.x1, m.x2)
+        var b = max(m.y1, m.y2)
+        MarkRenderer.labelBounds(d, m, true)?.let { lb ->
+            l = min(l, lb.left); t = min(t, lb.top); r = max(r, lb.right); b = max(b, lb.bottom)
+        }
+        val margin = with(density) { 16.dp.toPx() }
+        // Screen position of an image span [lo, hi] along one axis; returns how far to move it.
+        fun shift(lo: Float, hi: Float, origin: Float, size: Float): Float {
+            val a = lo * scale + origin
+            val z = hi * scale + origin
+            return when {
+                z - a > size - 2 * margin -> size / 2 - (a + z) / 2 // too big: centre it
+                a < margin -> margin - a
+                z > size - margin -> size - margin - z
+                else -> 0f
+            }
+        }
+        offset = Offset(
+            offset.x + shift(l, r, offset.x, viewSize.width.toFloat()),
+            offset.y + shift(t, b, offset.y, viewSize.height.toFloat()),
+        )
+    }
+
     // Refresh the list thumbnail when leaving this photo.
     DisposableEffect(photoId) {
         onDispose {
@@ -175,13 +206,16 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
         val m = doc?.marks?.firstOrNull { it.id == target.first } ?: return@rememberLauncherForActivityResult
         when (target.second) {
             SpeechTarget.VALUE -> {
-                val hit = Measure.parseInches(heard)
+                val hit = if (m.shape == Shape.BOX) Measure.parseDims(heard)
+                else Measure.parseInches(heard)?.let { (said, v) -> said to (v to null) }
                 if (hit == null) {
                     Toast.makeText(context, "No number in “${heard[0]}”", Toast.LENGTH_LONG).show()
                 } else {
-                    updateMark(m.copy(inches = hit.second))
+                    val (said, dims) = hit
+                    val nm = m.copy(inches = dims.first, inches2 = dims.second)
+                    updateMark(nm)
                     voiceNonce++
-                    Toast.makeText(context, "“${hit.first}” → ${Measure.formatInches(hit.second)}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "“$said” → ${valueText(nm)}", Toast.LENGTH_SHORT).show()
                 }
             }
             SpeechTarget.NOTE -> {
@@ -465,6 +499,19 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
 
 private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
+/** 42.375" for a line, 24" x 12" for a box with two values, a dash when empty. */
+private fun valueText(m: Mark): String {
+    val w = m.inches ?: return "—"
+    val h = m.inches2
+    return if (h != null) Measure.formatDims(w, h) else Measure.formatInches(w)
+}
+
+private fun feetText(m: Mark): String? {
+    val w = m.inches ?: return null
+    val h = m.inches2
+    return if (h != null) Measure.formatDimsFeet(w, h) else Measure.formatFeetInches(w)
+}
+
 private fun distToSegment(px: Float, py: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
     val dx = x2 - x1
     val dy = y2 - y1
@@ -531,17 +578,31 @@ private fun MarkPanel(
                     }
                     Spacer(Modifier.width(10.dp))
                     // Typed values go through the same parser: "42 3/8", "6' 4.5", "5 16ths".
+                    val isBox = mark.shape == Shape.BOX
                     var typed by remember(mark.id, voiceNonce) {
-                        mutableStateOf(mark.inches?.let { Measure.formatNumber(it) } ?: "")
+                        val w = mark.inches
+                        val h = mark.inches2
+                        mutableStateOf(
+                            when {
+                                w != null && h != null -> Measure.formatNumber(w) + " x " + Measure.formatNumber(h)
+                                w != null -> Measure.formatNumber(w)
+                                else -> ""
+                            }
+                        )
                     }
                     OutlinedTextField(
                         value = typed,
                         onValueChange = { t ->
                             typed = t
-                            val v = if (t.isBlank()) null else Measure.parseInches(t)
-                            if (t.isBlank() || v != null) onChange(mark.copy(inches = v))
+                            if (t.isBlank()) {
+                                onChange(mark.copy(inches = null, inches2 = null))
+                            } else if (isBox) {
+                                Measure.parseDims(t)?.let { onChange(mark.copy(inches = it.first, inches2 = it.second)) }
+                            } else {
+                                Measure.parseInches(t)?.let { onChange(mark.copy(inches = it)) }
+                            }
                         },
-                        label = { Text("Inches") },
+                        label = { Text(if (isBox) "Inches (24 x 12)" else "Inches") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
@@ -549,8 +610,8 @@ private fun MarkPanel(
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(mark.inches?.let { Measure.formatInches(it) } ?: "—", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                        mark.inches?.let { v -> Measure.formatFeetInches(v)?.let { Text("($it)", color = Color.LightGray, style = MaterialTheme.typography.bodySmall) } }
+                        Text(valueText(mark), color = Color.White, style = MaterialTheme.typography.titleLarge)
+                        feetText(mark)?.let { Text("($it)", color = Color.LightGray, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
                 Spacer(Modifier.height(6.dp))

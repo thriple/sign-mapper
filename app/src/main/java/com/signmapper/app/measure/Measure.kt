@@ -32,6 +32,15 @@ object Measure {
         return if (rest == 0L) "$feet'" else "$feet' ${formatNumber(rest / 1000.0)}\""
     }
 
+    /** Box label: 24" x 12" */
+    fun formatDims(w: Double, h: Double): String = formatInches(w) + " x " + formatInches(h)
+
+    /** Box secondary label: 2' x 1', or null when both sides are under a foot. */
+    fun formatDimsFeet(w: Double, h: Double): String? {
+        if (formatFeetInches(w) == null && formatFeetInches(h) == null) return null
+        return (formatFeetInches(w) ?: formatInches(w)) + " x " + (formatFeetInches(h) ?: formatInches(h))
+    }
+
     // ---------- parsing ----------
 
     /**
@@ -53,6 +62,30 @@ object Measure {
     /** First alternative (speech results come best-first) that holds a measurement. */
     fun parseInches(alternatives: List<String>): Pair<String, Double>? {
         for (a in alternatives) parseInches(a)?.let { return a to it }
+        return null
+    }
+
+    /**
+     * Width and optional height for a box: "24 by 12 inches", "24 x 12", "2 by 3 feet".
+     * A unit on the second number alone applies to both. Without "by"/"x", acts like [parseInches].
+     */
+    fun parseDims(text: String): Pair<Double, Double?>? {
+        val toks = tokenize(text)
+        val p = Parser(toks)
+        for (i in toks.indices) {
+            val a = p.quantity(i) ?: continue
+            if (!p.word(a.end, "by", "x", "times")) continue
+            val b = p.quantity(a.end + 1) ?: continue
+            val w = if (a.unit == null && b.unit == Unit.FEET) a.inches * 12 else a.inches
+            return w to b.inches
+        }
+        return parseInches(text)?.let { it to null }
+    }
+
+    /** Prefers the first alternative with two dimensions, else the first with one. */
+    fun parseDims(alternatives: List<String>): Pair<String, Pair<Double, Double?>>? {
+        for (a in alternatives) parseDims(a)?.takeIf { it.second != null }?.let { return a to it }
+        for (a in alternatives) parseDims(a)?.let { return a to it }
         return null
     }
 
@@ -100,7 +133,8 @@ object Measure {
             "|(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d*\\.\\d+|\\d+)((?:st|nd|rd|th)s?\\b)?" + // 4: number, 5: ordinal suffix
             "|([a-z]+)" +                                  // 6: word
             "|(['’′])" +                         // 7: feet mark
-            "|([\"”“″])",                   // 8: inch mark
+            "|([\"”“″])" +                   // 8: inch mark
+            "|(×)",                                   // 9: multiplication sign, read as "x"
         RegexOption.IGNORE_CASE,
     )
 
@@ -126,6 +160,7 @@ object Measure {
                 }
                 g[6] != null -> Tok(Kind.WORD, m.value.lowercase(), 0.0, s, e, brk)
                 g[7] != null -> Tok(Kind.FEET_MARK, "'", 0.0, s, e, brk)
+                g[9] != null -> Tok(Kind.WORD, "x", 0.0, s, e, brk)
                 else -> Tok(Kind.INCH_MARK, "\"", 0.0, s, e, brk)
             }
             if (t != null) toks.add(t)

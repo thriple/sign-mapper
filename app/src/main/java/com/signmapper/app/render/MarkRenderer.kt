@@ -54,7 +54,12 @@ object MarkRenderer {
     private fun lines(m: Mark, u: Float, selected: Boolean): List<TextLine> {
         val main = 34f * u
         val out = ArrayList<TextLine>()
-        m.inches?.let { v ->
+        val v = m.inches
+        val v2 = m.inches2
+        if (v != null && v2 != null) {
+            out.add(TextLine(Measure.formatDims(v, v2), main))
+            Measure.formatDimsFeet(v, v2)?.let { out.add(TextLine("($it)", main * 0.6f)) }
+        } else if (v != null) {
             out.add(TextLine(Measure.formatInches(v), main))
             Measure.formatFeetInches(v)?.let { out.add(TextLine("($it)", main * 0.6f)) }
         }
