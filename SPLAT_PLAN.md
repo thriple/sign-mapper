@@ -61,5 +61,5 @@ on the user's scans 4 and 5; it looks finer than squares or discs but can't add 
 ## Status
 - Step 1: built (build 18+). On build 19 it worked (37 MB zip) but lagged the camera view. Build 20: candidates on every 6th frame, sparse sharpness grid (every 12th pixel), raw plane copies on the render thread and NV21/JPEG conversion in the background. Next: the user scans a room and exports the raw zip; check the frames are sharp and the poses line up (project points into frames), then try Brush on it.
 - Scan 7 (build 19, 96 keyframes in 183 s, 1920×1080): projecting the coloured points into the keyframes with `transforms.json` lines up (drill, couch, monitor, bag land on themselves), so poses and intrinsics are right. Sharpness ranged 318–4217 (median 1432); the blurriest kept frames show motion smear. Next build adds a motion gate: the turn rate from ARCore's pose (gyro-fused) × exposure time × focal length predicts smear in pixels, and candidates over 6 px are skipped before scoring.
-- Step 2: not started. Plan: try Brush on the user's exported keyframes first (laptop or here), then bundle it on the phone; Cross3DGS as fallback.
+- Step 2: not started. **The user chose on-phone training only** (no desktop/laptop step): bundle Brush (cargo-ndk) in the app, with Cross3DGS as the fallback.
 - Step 3: not started.

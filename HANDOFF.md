@@ -14,9 +14,7 @@ _Last updated: 2026-12-10_
 
 1. **Ask the user how build 21 behaves**: is there still lag, and does the "N frames" counter still climb at a slow scanning pace? If it barely moves, loosen `MAX_BLUR_PX` (6) in `ar/KeyframeRecorder.kt`. If it never stops during fast pans, the exposure read (`SENSOR_EXPOSURE_TIME`) or the turn rate may be off.
 2. **Get a keyframe zip from build 21** and compare it with scan 7 (96 frames in 183 s, sharpness 318–4217, median 1432). Check the frame count, the sharpness spread, and alignment by projecting points into the frames. Scan 7's check was done with throwaway scripts: invert the transforms.json matrix (OpenGL camera, -Z forward), then u = fx·x/(-z) + cx, v = cy - fy·y/(-z), and draw each 4 cm voxel as a square about 0.02·fx/depth across.
-3. **SPLAT_PLAN step 2, training.** The container has no GPU, so either:
-   - the user opens the unzipped export in the Brush desktop app on a GPU computer and shares the result; or
-   - go straight to on-phone training (Brush via cargo-ndk, with Cross3DGS as fallback).
+3. **SPLAT_PLAN step 2: training on the phone** (the user's choice; no desktop Brush step). Try Brush built for Android with cargo-ndk first, with Cross3DGS as the fallback if Brush fails on the Pixel 6 Pro's Mali GPU. The container has no GPU, so on-phone runs are the test.
 
    Then step 3: a splat viewer in the app and in the HTML file.
 4. Linked-rooms test is still pending from the user.
