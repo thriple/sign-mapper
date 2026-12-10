@@ -26,9 +26,21 @@ pub extern "system" fn Java_com_signmapper_app_splat_SplatNative_nativeTrain<'lo
             .with_max_level(log::LevelFilter::Info)
             .with_tag("memap-splat"),
     );
-    let result = (|| -> anyhow::Result<String> {
+    let out_path: Option<String> = env.get_string(&out_dir).ok().map(Into::into);
+    // A panic anywhere in training (e.g. the GPU running out of memory) must not abort the app:
+    // catch it on this thread and report it as an error. The hook also writes the message to
+    // `<out>/crash.txt` first, so it survives even a panic that can't be caught (another thread,
+    // or an abort), and the app can show it next time.
+    if let Some(dir) = out_path.clone() {
+        std::panic::set_hook(Box::new(move |info| {
+            let msg = format!("{info}");
+            log::error!("panic: {msg}");
+            let _ = std::fs::write(Path::new(&dir).join("crash.txt"), &msg);
+        }));
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> anyhow::Result<String> {
         let dataset: String = env.get_string(&dataset_dir)?.into();
-        let out: String = env.get_string(&out_dir)?.into();
+        let out: String = out_path.clone().ok_or_else(|| anyhow::anyhow!("bad output folder"))?;
         let json: String = env.get_string(&settings_json)?.into();
         let settings = crate::Settings::from_json(&json)?;
         let mut callback = |p: crate::Progress| -> bool {
@@ -54,12 +66,21 @@ pub extern "system" fn Java_com_signmapper_app_splat_SplatNative_nativeTrain<'lo
             crate::Outcome::Finished => "finished".into(),
             crate::Outcome::Cancelled => "cancelled".into(),
         })
-    })();
+    }));
+    let _ = std::panic::take_hook();
     let text = match result {
-        Ok(s) => s,
-        Err(e) => {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
             log::error!("{e:#}");
             format!("error: {e:#}")
+        }
+        Err(payload) => {
+            let msg = payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "unknown".into());
+            format!("error: crashed: {msg}")
         }
     };
     env.new_string(text)

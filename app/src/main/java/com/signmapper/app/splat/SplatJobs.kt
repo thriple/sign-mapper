@@ -26,13 +26,15 @@ data class SplatStatus(
     val checkpointSeconds: Float = 0f,
     /** Why it failed, or what it's waiting for while paused. */
     val note: String? = null,
+    /** Times the app died while this scan was training (crash or Android killing it), in a row. */
+    val crashes: Int = 0,
 ) {
     val fraction: Float get() = if (total > 0) iter.toFloat() / total else 0f
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("state", state.name); put("iter", iter); put("total", total); put("splats", splats)
         put("seconds", seconds.toDouble()); put("checkpointIter", checkpointIter)
-        put("checkpointSeconds", checkpointSeconds.toDouble()); note?.let { put("note", it) }
+        put("checkpointSeconds", checkpointSeconds.toDouble()); note?.let { put("note", it) }; put("crashes", crashes)
     }
 
     /** Short text for the scan list and viewer. */
@@ -51,6 +53,7 @@ data class SplatStatus(
             seconds = o.optDouble("seconds", 0.0).toFloat(), checkpointIter = o.optInt("checkpointIter"),
             checkpointSeconds = o.optDouble("checkpointSeconds", 0.0).toFloat(),
             note = if (o.has("note")) o.getString("note") else null,
+            crashes = o.optInt("crashes"),
         )
 
         fun formatSeconds(s: Float): String {

@@ -54,7 +54,23 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     private suspend fun train(id: String, name: String): Outcome {
         val ctx = applicationContext
         val outDir = store.splatDir(id).apply { mkdirs() }
-        val before = SplatJobs.statuses[id]
+        var before = SplatJobs.statuses[id]
+        // Still "training" from an earlier run means the app died mid-run (a crash, or Android killing
+        // it). Retry from the checkpoint, but not forever: a run that keeps dying is marked failed.
+        if (before?.state == SplatState.TRAINING) {
+            val crashes = before.crashes + 1
+            if (crashes >= MAX_CRASHES) {
+                val why = File(outDir, "crash.txt").takeIf { it.exists() }?.readText()?.take(160)
+                SplatJobs.setStatus(ctx, id, before.copy(
+                    state = SplatState.FAILED, crashes = crashes,
+                    note = "stopped unexpectedly $crashes times" + (why?.let { " ($it)" } ?: "") + "; try a shorter training time",
+                ))
+                SplatJobs.finish(ctx, id)
+                return Outcome.NEXT
+            }
+            before = before.copy(crashes = crashes)
+            SplatJobs.setStatus(ctx, id, before)
+        }
         val checkpoint = File(outDir, "checkpoint.ply")
         val resumeIter = before?.checkpointIter?.takeIf { it > 0 && checkpoint.exists() } ?: 0
         val baseSeconds = if (resumeIter > 0) before?.checkpointSeconds ?: 0f else 0f
@@ -85,6 +101,8 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                         iter = iter, total = total, splats = splats, seconds = time,
                         checkpointIter = if (checkpointed) iter else status.checkpointIter,
                         checkpointSeconds = if (checkpointed) time else status.checkpointSeconds,
+                        // Real progress since the last death: the count starts over.
+                        crashes = if (checkpointed && iter >= resumeIter + 2 * EXPORT_EVERY) 0 else status.crashes,
                     )
                     val queued = SplatJobs.inQueue(ctx, id)
                     if (queued) SplatJobs.setStatus(ctx, id, status, persist = checkpointed)
@@ -131,7 +149,7 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
     private fun pause(id: String, why: String, status: SplatStatus? = null) {
         val s = status ?: SplatJobs.statuses[id] ?: SplatStatus(SplatState.QUEUED)
-        SplatJobs.setStatus(applicationContext, id, s.copy(state = SplatState.PAUSED, note = why))
+        SplatJobs.setStatus(applicationContext, id, s.copy(state = SplatState.PAUSED, note = why, crashes = 0))
     }
 
     private fun isHot(): Boolean {
@@ -178,5 +196,7 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         private const val NOTIFICATION_ID = 4242
         /** Must match "export-every" in [SplatJobs.settings]. */
         const val EXPORT_EVERY = 50
+        /** Unexpected deaths in a row before a scan's training is given up. */
+        const val MAX_CRASHES = 3
     }
 }

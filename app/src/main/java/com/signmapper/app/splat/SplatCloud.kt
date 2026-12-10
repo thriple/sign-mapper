@@ -3,6 +3,7 @@ package com.signmapper.app.splat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.sqrt
 
 /**
@@ -36,7 +37,8 @@ class SplatCloud(val count: Int, val centers: FloatArray, val texels: FloatArray
         const val TEXELS = 7
         const val FLOATS = TEXELS * 4
         private const val SH_C0 = 0.28209479f
-        private const val MIN_ALPHA = 1f / 255f
+        /** Opacity 1/255 as a logit: fainter splats are dropped. */
+        private val MIN_LOGIT = ln(1f / 254f)
 
         /**
          * Reads a standard 3DGS PLY (binary little-endian, float properties) as Brush writes it:
@@ -75,13 +77,18 @@ class SplatCloud(val count: Int, val centers: FloatArray, val texels: FloatArray
             val buf = ByteBuffer.wrap(bytes, end + "end_header\n".length, n * stride * 4).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
             require(buf.remaining() >= n * stride) { "file is cut short" }
             val row = FloatArray(stride)
-            val centers = FloatArray(n * 3)
-            val tex = FloatArray(n * FLOATS)
+            // Count the visible splats first, so the arrays are made at their final size (large scans
+            // have 300k splats: ~34 MB of texels, which shouldn't be held twice).
+            val start = buf.position()
+            var visible = 0
+            for (i in 0 until n) if (buf.get(start + i * stride + iop) >= MIN_LOGIT) visible++
+            val centers = FloatArray(visible * 3)
+            val tex = FloatArray(visible * FLOATS)
             var k = 0
             for (i in 0 until n) {
                 buf.get(row)
+                if (row[iop] < MIN_LOGIT) continue
                 val alpha = 1f / (1f + exp(-row[iop]))
-                if (alpha < MIN_ALPHA) continue
                 centers[k * 3] = row[ix]; centers[k * 3 + 1] = row[iy]; centers[k * 3 + 2] = row[iz]
                 val o = k * FLOATS
                 tex[o] = row[ix]; tex[o + 1] = row[iy]; tex[o + 2] = row[iz]
@@ -96,7 +103,7 @@ class SplatCloud(val count: Int, val centers: FloatArray, val texels: FloatArray
                 }
                 k++
             }
-            return SplatCloud(k, centers.copyOf(k * 3), tex.copyOf(k * FLOATS))
+            return SplatCloud(k, centers, tex)
         }
 
         /** Σ = R S Sᵀ Rᵀ for scales [sx] [sy] [sz] and rotation (w, x, y, z), written at [at] as xx xy xz yy yz zz 0 0. */
