@@ -1,0 +1,126 @@
+package com.signmapper.app
+
+import android.content.ActivityNotFoundException
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import com.signmapper.app.data.PhotoDoc
+import com.signmapper.app.data.PhotoStore
+import com.signmapper.app.ui.EditorScreen
+import com.signmapper.app.ui.HomeScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** App-wide state that outlives a screen. */
+object AppState {
+    /** Disk writes run here, one at a time and in order, and are not cancelled by leaving a screen. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    /** Bumped when thumbnails change, so the photo list reloads. */
+    var thumbsVersion by mutableIntStateOf(0)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { App() }
+    }
+}
+
+@Composable
+private fun App() {
+    val context = LocalContext.current
+    val store = remember { PhotoStore(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCapture by rememberSaveable { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+
+    fun importAndOpen(load: () -> PhotoDoc) {
+        busy = true
+        scope.launch {
+            val doc = withContext(Dispatchers.IO) { runCatching(load) }
+            busy = false
+            doc.onSuccess { openId = it.id }.onFailure { toast("Couldn't load that photo: ${it.message}") }
+        }
+    }
+
+    val take = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = pendingCapture?.let(::File)
+        pendingCapture = null
+        if (ok && f != null && f.length() > 0) {
+            importAndOpen {
+                // Keep the untouched original in the gallery too, as the phone camera would.
+                store.copyFileToGallery(f, "SignMapper/Originals")
+                store.importPhoto(f).also { f.delete() }
+            }
+        }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) importAndOpen { store.importPhoto(uri) }
+    }
+
+    val takePhoto: () -> Unit = {
+        val dir = File(context.cacheDir, "captures").apply { mkdirs() }
+        val f = File(dir, "cap_${System.currentTimeMillis()}.jpg")
+        pendingCapture = f.path
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+        try {
+            take.launch(uri)
+        } catch (e: ActivityNotFoundException) {
+            toast("No camera app found")
+        }
+    }
+    val pickPhoto: () -> Unit = {
+        pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+            val id = openId
+            if (id == null) {
+                HomeScreen(store, onOpen = { openId = it }, onTakePhoto = takePhoto, onPickPhoto = pickPhoto)
+            } else {
+                key(id) {
+                    EditorScreen(store, id, onBack = { openId = null }, onNewPhoto = takePhoto)
+                }
+            }
+            if (busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        }
+    }
+}
