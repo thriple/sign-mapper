@@ -195,3 +195,8 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   onto the wall behind.
 - Not done: guessing flat surfaces after the scan from the points (can bridge doorways and windows),
   or ARCore's smoothed depth (interpolated guesses that bulge). Revisit if planes leave gaps.
+- Tuned after the user's scan 6 (build 61): the desk's plane was filled onto the office chair's
+  back. The phone was about desk height, so it saw the desk plane nearly edge-on, and the black
+  chair gave no depth to check against. Now: no fill when the view meets the plane at less than
+  about 25°; any depth, sure or not, must agree with the plane within 15 cm either way (it used
+  to reject only things in front); and fill points stay 5 cm inside ARCore's outline.

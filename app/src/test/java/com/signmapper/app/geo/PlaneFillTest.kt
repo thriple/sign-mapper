@@ -26,6 +26,17 @@ class PlaneFillTest {
     }
 
     @Test
+    fun skipsPlanesSeenNearlyEdgeOnAndTheirVeryEdges() {
+        // From 10 cm above the floor, looking 10° down: lands 0.58 m ahead, well inside the outline,
+        // but the view is too close to edge-on to trust.
+        val low = floatArrayOf(0f, 0.1f, 0.9f)
+        assertEquals(-1f, PlaneFill.hit(low, floatArrayOf(0f, -0.17f, -0.985f), listOf(floor)), 0f)
+        // Straight down 3 cm inside the floor's edge: too close to the edge.
+        assertEquals(-1f, PlaneFill.hit(floatArrayOf(0.97f, 1f, 0f), floatArrayOf(0f, -1f, 0f), listOf(floor)), 0f)
+        assertEquals(1f, PlaneFill.hit(floatArrayOf(0.9f, 1f, 0f), floatArrayOf(0f, -1f, 0f), listOf(floor)), 1e-5f)
+    }
+
+    @Test
     fun missesOutsideTheOutlinesAndBehind() {
         assertEquals(-1f, PlaneFill.hit(eye, floatArrayOf(0.8f, 0f, -0.6f), listOf(floor, wall)), 0f) // wall ends at x = 2
         assertEquals(-1f, PlaneFill.hit(eye, floatArrayOf(0f, 0f, 1f), listOf(floor, wall)), 0f)

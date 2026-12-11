@@ -476,14 +476,15 @@ class ArRenderer(
                     } else if (planes.isNotEmpty() && sampler != null && (mm == 0 || cf < 200)) {
                         // No sure depth here (blank wall, ceiling, floor): if the pixel looks onto one of
                         // ARCore's planes, put a point where it lands. Skipped when even the unsure depth
-                        // says something stands well in front of the plane (furniture, a person).
+                        // disagrees with the plane by more than 15 cm either way: something stands in
+                        // front of it (furniture, a person), or the plane runs on past its real edge.
                         local[0] = (u - cx) / fx; local[1] = (cy - v) / fy; local[2] = -1f
                         val len = kotlin.math.sqrt(local[0] * local[0] + local[1] * local[1] + 1f)
                         local[0] /= len; local[1] /= len; local[2] /= len
                         pose.rotateVector(local, 0, ray, 0)
                         val t = PlaneFill.hit(eye, ray, planes)
-                        val depthAlongRay = if (mm == 0) Float.MAX_VALUE else mm / 1000f * len
-                        if (t > 0f && depthAlongRay > t - 0.15f) {
+                        val depthAlongRay = mm / 1000f * len
+                        if (t > 0f && (mm == 0 || kotlin.math.abs(depthAlongRay - t) < 0.15f)) {
                             world[0] = eye[0] + ray[0] * t; world[1] = eye[1] + ray[1] * t; world[2] = eye[2] + ray[2] * t
                             val color = sampler.colorAt(world[0], world[1], world[2])
                             if (color != 0) live.points.add(world[0], world[1], world[2], color, now)
