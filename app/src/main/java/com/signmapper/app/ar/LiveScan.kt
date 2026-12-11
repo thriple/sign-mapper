@@ -321,6 +321,13 @@ const val MARKER_WIDTH_M = 0.1905f
 private fun markerDatabase(activity: Activity, session: Session): AugmentedImageDatabase? {
     val names = activity.assets.list("markers")?.filter { it.endsWith(".png") }?.sorted() ?: return null
     if (names.isEmpty()) return null
+    // ARCore analyses each pattern when it's added, which took seconds on every new scan (on the
+    // main thread, before the screen could even show). Build it once and keep it ready-made.
+    val cache = java.io.File(activity.filesDir, "markers-${names.joinToString(",").hashCode()}.imgdb")
+    if (cache.exists()) {
+        runCatching { cache.inputStream().use { return AugmentedImageDatabase.deserialize(session, it) } }
+        cache.delete()
+    }
     val db = AugmentedImageDatabase(session)
     var added = 0
     for (file in names) {
@@ -333,7 +340,13 @@ private fun markerDatabase(activity: Activity, session: Session): AugmentedImage
             // ARCore rejected this pattern (too few features); the others still work.
         }
     }
-    return if (added > 0) db else null
+    if (added == 0) return null
+    runCatching {
+        val tmp = java.io.File(cache.path + ".tmp")
+        tmp.outputStream().use { db.serialize(it) }
+        tmp.renameTo(cache)
+    }
+    return db
 }
 
 /** Marker number from an augmented image name ("marker_3" -> 3). */

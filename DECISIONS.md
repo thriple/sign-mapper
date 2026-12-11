@@ -205,3 +205,16 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   The code stays (`PlaneFill`, `flatPlanes`) but `collectDepth` gets no planes. Replacement under
   study: dense depth from a monocular network (Depth Anything V2 Small) on keyframes, scaled to
   ARCore's confident points, checked across frames, added only to the splat start (see SPLAT_PLAN).
+
+## 2026-12-11: App size and New Scan start-up
+
+- Build 67's APK was 157 MB: `libmemap_splat.so` 75 MB (stripped; Brush, burn, cubecl and wgpu),
+  `classes*.dex` 56 MB (debug build without R8; mostly Compose and the extended icon set), and
+  `libturso_sdk_kit.so` + `libturso_sync_sdk_kit.so` 32 MB. The Turso libraries are by-products of
+  cubecl's kernel-cache crate that cargo-ndk copies along; `libmemap_splat.so` needs only system
+  libraries (readelf), so the workflow deletes them. Left as is: the splat library (intended) and
+  the dex (shrinking it needs a release build with R8 and keep rules for the JNI callbacks; not
+  worth the risk yet).
+- New Scan took seconds to show: ARCore analysed the 8 marker patterns on the main thread on every
+  scan. The marker database is now built once and kept ready-made in the app's files
+  (`markers-<hash>.imgdb`, rebuilt if the patterns change).
