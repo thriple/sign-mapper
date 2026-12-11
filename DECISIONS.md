@@ -200,3 +200,8 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   chair gave no depth to check against. Now: no fill when the view meets the plane at less than
   about 25°; any depth, sure or not, must agree with the plane within 15 cm either way (it used
   to reject only things in front); and fill points stay 5 cm inside ARCore's outline.
+- Turned off (2026-12-11) after the user's "Front of Shop" scan (outdoors, build 64): the user found
+  it "causing more problems than solutions"; the point cloud had sheets that weren't in the photos.
+  The code stays (`PlaneFill`, `flatPlanes`) but `collectDepth` gets no planes. Replacement under
+  study: dense depth from a monocular network (Depth Anything V2 Small) on keyframes, scaled to
+  ARCore's confident points, checked across frames, added only to the splat start (see SPLAT_PLAN).

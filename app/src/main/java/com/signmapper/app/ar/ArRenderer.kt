@@ -201,7 +201,7 @@ class ArRenderer(
         } else null
         try {
             collectFeaturePoints(frame, sampler)
-            if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler, flatPlanes(session))
+            if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler, emptyList()) // plane fill off: it added false surfaces (DECISIONS.md)
             // Keyframe candidates on every 6th frame (5 a second) keep the render thread light.
             if (sampler != null && frameNo % 6 == 0L && live.keyframeCount < MAX_KEYFRAMES) {
                 val exposure = try {
