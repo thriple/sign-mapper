@@ -4,7 +4,7 @@ _Last updated: 2026-12-10_
 
 ## Where we are
 
-- **The app is called Memap** (package ID unchanged). Latest build: **67** (`memap-67.apk`; plane fill turned off in 67; UI refinements in 52, denser splat start in 54, drift correction and blank-surface fill in 61; splats since 36, training time and cropping since 39, training crash protection since 42, HTML splats and linked splats since 47). The home screen shows the build number.
+- **The app is called Memap** (package ID unchanged). Latest build: **70** (`memap-70.apk`, 126 MB; faster New Scan and unused Turso libraries dropped in 70; plane fill turned off in 67; UI refinements in 52, denser splat start in 54, drift correction and blank-surface fill in 61; splats since 36, training time and cropping since 39, training crash protection since 42, HTML splats and linked splats since 47). The home screen shows the build number.
 - **Mode 1 (photo markup)**: in daily use on the user's Pixel 6 Pro.
 - **Mode 2 (AR mapping)**: in use and tested on build 12. Tested and working: coloured points, plan and 3D viewer, trim, photo badges, markers, groups, HTML share, zip export, Save to Downloads. Still untested: two rooms lined up with "Linked".
 - **Phase 4 (Gaussian splats)**: one plan to one release, in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21's motion-blur gate is tested on scan 8: no lag, frame counter climbs, no blurry frames. Sparse scans (close-ups) now start from at least 50k split splats (scan 18 test, DECISIONS.md); ask the user to redo the fountain and compare.
