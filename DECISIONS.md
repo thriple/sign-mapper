@@ -233,3 +233,20 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   one doubtful spike at the roofline (not trained).
 - Verdict: no gain worth 30–60 MB and the extra processing. The splats already cover blank walls
   from the surrounding surfaces; the haze comes from elsewhere. Tools kept in the scratchpad only.
+
+## 2026-12-11: Splat haze cleanup tested on the desktop (not in the app yet)
+
+- Test (user agreed) on scan 8's finished splats (208k), scored on the 8 held-out frames and
+  judged by eye from views pulled 1.5 m back and 0.4 m up from each keyframe (where haze shows).
+- 1, free-space check: each splat is projected into every keyframe and compared with that frame's
+  measured surface (scan points, nearest within about 20 px). A splat clearly in front of the
+  surface (by max(15 cm, 8%)) in 2+ frames, and more often in front than on it, sits in space the
+  camera saw through and is removed: 11.7k (5.6%). Held-out 17.14 / 0.558 vs 17.51 / 0.577, but
+  the pulled-back views lose much of the fog (blue haze over the poster, brown haze over the floor).
+- 1+3+4 (also opacity < 5%, oversized > 0.5 m, statistical loners): 46k removed (22%),
+  16.89 / 0.551, pictures almost the same as 1 alone. Opacity is not a haze marker here (median
+  splat opacity is 11%), so 3 and 4 add nothing.
+- Also tried: stricter 1 (one frame, 8 cm): little change. Removing splats > 30 cm from any
+  measured point: cuts real far content (black holes at the window). A 50-step re-fit after 1:
+  score back to 17.34 but the growth step brings some fog back.
+- Left: bright white haze near the window, where ARCore measured no depth, so nothing can be judged.
