@@ -218,3 +218,18 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - New Scan took seconds to show: ARCore analysed the 8 marker patterns on the main thread on every
   scan. The marker database is now built once and kept ready-made in the app's files
   (`markers-<hash>.imgdb`, rebuilt if the patterns change).
+
+## 2026-12-11: Depth Anything fill tested on the desktop, not added
+
+- Test (user agreed): Depth Anything V2 Small (ONNX, CPU) on every keyframe; depth scaled per frame
+  to the scan's own points (robust fit of inverse depth; only points that are nearest within a
+  15-pixel window, since farther points show through the gaps of a sparse cloud); candidates only
+  in holes, not on depth edges, kept only where another keyframe's depth agrees within 5% and none
+  sees through them; 4 cm de-duplication. Held-out frames (every 8th) were left out of the fill.
+- Scan 8 (room, 61 frames): 60 frames fit (about half the anchor points within 8%), 37.8k points
+  added to 116k, mostly on the plain plaster wall and ceiling. Splats, 1000 steps at 640 px:
+  held-out PSNR 17.36 / SSIM 0.573 with the fill vs 17.51 / 0.577 without; pictures look the same
+  (same haze, same wall). Front of Shop: 47k added to 293k, mostly on the white wall and asphalt,
+  one doubtful spike at the roofline (not trained).
+- Verdict: no gain worth 30–60 MB and the extra processing. The splats already cover blank walls
+  from the surrounding surfaces; the haze comes from elsewhere. Tools kept in the scratchpad only.
