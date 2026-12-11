@@ -24,6 +24,7 @@ _Last updated: 2026-12-10_
 
 - **Blank-surface fill from ARCore planes**: turned off 2026-12-11 (false surfaces, user's Front of Shop scan). Next idea: monocular depth on keyframes for the splat start (research in chat, DECISIONS.md). Old note: ask whether plain walls and ceilings now show up in points and splats, and whether anything wrong appears (points through doorways or windows, a second layer behind furniture).
 - **Drift correction with markers** (build 61, untested): test by seeing a marker for 2–3 s at the start of a scan, walking a loop, and looking at it again before Done; the View options sheet then says how much was corrected. Ask for the raw zip (it now has `times.bin` and the uncorrected `points.raw.bin`) to compare before/after walls.
+- **Clear haze slider** (2026-12-11, untested on the phone): View options, under the splat controls; off by default. Ask which level looks best on real scans, whether it ever hides real surfaces, and how long the first opening takes (scoring runs once per scan). If a level is clearly best, consider making it the default or applying it to the HTML export and points.
 - **UI refinement plan** in `UI_PLAN.md`: all 8 items built (2026-12-10, user said "continue with the UI plan"); untested on the phone. Ask: does the Plan | Points | Splats switch and the options sheet feel right, are the Home thumbnails upright, is "min left" close.
 
 ## History and older checklists

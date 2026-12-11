@@ -250,3 +250,8 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   measured point: cuts real far content (black holes at the window). A 50-step re-fit after 1:
   score back to 17.34 but the growth step brings some fog back.
 - Left: bright white haze near the window, where ARCore measured no depth, so nothing can be judged.
+- The user wasn't convinced by the pictures, so it ships as a **Clear haze slider** (off by default)
+  rather than an automatic step: splats are hidden, not deleted, and the user judges on the phone.
+  Levels 1–5 hide splats seen through by at least 5, 4, 3, 2, 1 frames (scan 8: 5.1k, 7.2k, 9.4k,
+  11.7k, 14.2k of 209k). Level 4 is the tested setting. Opacity, size and loner filters left out
+  (no visible gain). The HTML export is unchanged for now.

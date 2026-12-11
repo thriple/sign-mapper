@@ -95,9 +95,11 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import com.signmapper.app.splat.OrbitCamera
 import com.signmapper.app.splat.SplatBar
+import com.signmapper.app.splat.Haze
 import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatGlView
 import com.signmapper.app.splat.SplatJobs
@@ -115,6 +117,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 
 private enum class ViewMode { PLAN, THREE_D }
@@ -358,6 +361,7 @@ fun ScanViewerScreen(
     var showSplats by rememberSaveable { mutableStateOf(false) }
     var splatCloud by remember { mutableStateOf<SplatCloud?>(null) } // as trained
     var splatShown by remember { mutableStateOf<SplatCloud?>(null) }  // cropped like the points when Trimmed is on
+    var splatHaze by remember { mutableStateOf<ByteArray?>(null) }    // haze score per splat of splatCloud (Haze.kt)
     var splatError by remember { mutableStateOf<String?>(null) }
     var splatLoaded by remember { mutableStateOf<List<Pair<String, YawTransform?>>?>(null) }
     val splatsDone = SplatJobs.statuses[scanId]?.state == SplatState.DONE
@@ -478,23 +482,39 @@ fun ScanViewerScreen(
         splatError = null
         withContext(Dispatchers.IO) {
             runCatching {
-                SplatCloud.join(splatSources.map { (id, t) ->
+                // Haze scores are worked out in each scan's own frame, before the move into place.
+                val parts = splatSources.map { (id, t) ->
                     val c = SplatCloud.parse(scanStore.splatsFile(id).readBytes())
-                    if (t == null) c else c.moved(t)
-                })
+                    val haze = runCatching { scanStore.hazeScores(id, c) }.getOrNull() ?: ByteArray(c.count)
+                    (if (t == null) c else c.moved(t)) to haze
+                }
+                val haze = ByteArray(parts.sumOf { it.second.size })
+                var k = 0
+                for ((_, h) in parts) { h.copyInto(haze, k); k += h.size }
+                SplatCloud.join(parts.map { it.first }) to haze
             }
         }
-            .onSuccess { splatCloud = it; splatLoaded = splatSources }
+            .onSuccess { (cloud, haze) -> splatHaze = haze; splatCloud = cloud; splatLoaded = splatSources }
             .onFailure { splatError = "Couldn't open the splats: ${it.message}" }
     }
 
     // Trimmed also crops the splats: only those whose 25 cm cube holds shown (trimmed) points stay.
     // That drops the haze trained outside the room and floaters in empty space (9% of scan 8's splats).
-    LaunchedEffect(splatCloud, trim, prep) {
+    // Clear haze hides splats in space the camera saw through, as far as the slider says (Haze.kt).
+    val hazeLevel = scan?.haze ?: 0
+    LaunchedEffect(splatCloud, splatHaze, trim, prep, hazeLevel) {
         val raw = splatCloud
-        val shown = prep?.points
-        splatShown = if (raw == null || !trim || shown == null) raw
-        else withContext(Dispatchers.Default) { raw.filter(Trim.region(shown, margin = 0)::contains) }
+        val shown = prep?.points?.takeIf { trim }
+        val haze = splatHaze?.takeIf { it.size == raw?.count && hazeLevel > 0 }
+        splatShown = if (raw == null || (shown == null && haze == null)) raw
+        else withContext(Dispatchers.Default) {
+            val region = shown?.let { Trim.region(it, margin = 0) }
+            val limit = Haze.threshold(hazeLevel)
+            raw.select { i ->
+                (haze == null || haze[i] < limit) &&
+                    (region == null || region.contains(raw.centers[i * 3], raw.centers[i * 3 + 1], raw.centers[i * 3 + 2]))
+            }
+        }
     }
 
     BackHandler { if (selectedId != null) selectedId = null else onBack() }
@@ -813,6 +833,7 @@ fun ScanViewerScreen(
                 if (hasKeyframes) {
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     SplatBar(s.id, s.name)
+                    if (splatsReady) HazeSlider(s.haze) { update(s.copy(haze = it)) }
                 }
             }
         }
@@ -846,6 +867,24 @@ private fun OptionRow(title: String, detail: String, checked: Boolean, onChange:
             Text(detail, style = MaterialTheme.typography.bodySmall, color = Ui.Muted)
         }
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Clear haze: 0 = off, then stronger to the right (hides splats seen through by fewer frames). */
+@Composable
+private fun HazeSlider(level: Int, onChange: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Clear haze", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(if (level == 0) "Off" else "$level of ${Haze.LEVELS}", style = MaterialTheme.typography.bodyMedium, color = Ui.Muted)
+        }
+        Text("Hide splats floating where the camera saw through to a wall", style = MaterialTheme.typography.bodySmall, color = Ui.Muted)
+        Slider(
+            value = level.toFloat(),
+            onValueChange = { val v = it.roundToInt(); if (v != level) onChange(v) },
+            valueRange = 0f..Haze.LEVELS.toFloat(),
+            steps = Haze.LEVELS - 1,
+        )
     }
 }
 

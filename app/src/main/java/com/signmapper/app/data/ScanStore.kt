@@ -15,6 +15,8 @@ import com.signmapper.app.geo.Sighting
 import com.signmapper.app.geo.Trim
 import com.signmapper.app.geo.Upright
 import com.signmapper.app.splat.ColorMatch
+import com.signmapper.app.splat.Haze
+import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatInit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,6 +80,8 @@ data class Scan(
     val clockStartNs: Long = 0L,
     /** Largest drift correction made at a marker, in cm; -1 if none was made. */
     val driftCm: Float = -1f,
+    /** Clear haze slider position in the viewer (0 = off, up to Haze.LEVELS). */
+    val haze: Int = 0,
 )
 
 /** A named, colour-coded set of scans (a job or a site), chosen in the scan list. */
@@ -115,6 +119,7 @@ private fun Scan.toJson() = JSONObject().apply {
     put("markers", JSONArray().apply { markers.forEach { put(it.toJson()) } })
     put("sightings", JSONArray().apply { sightings.forEach { put(it.toJson()) } })
     put("clockStartNs", clockStartNs); put("driftCm", driftCm.toDouble())
+    put("haze", haze)
 }
 
 private fun MarkerSighting.toJson() = JSONObject().apply { put("number", number); put("pose", pose.toJson()); put("t", t.toDouble()) }
@@ -143,6 +148,7 @@ private fun scanFromJson(o: JSONObject): Scan {
         sightings = (0 until sightings.length()).map { sightingFromJson(sightings.getJSONObject(it)) },
         clockStartNs = o.optLong("clockStartNs", 0L),
         driftCm = o.optDouble("driftCm", -1.0).toFloat(),
+        haze = o.optInt("haze", 0),
     )
 }
 
@@ -193,6 +199,30 @@ class ScanStore(context: Context) {
 
     /** The trained splats (standard 3DGS PLY), if training has finished. */
     fun splatsFile(id: String) = File(splatDir(id), "splats.ply")
+
+    /**
+     * Haze scores for [cloud], this scan's splats as parsed from [splatsFile] (see [Haze]). Worked
+     * out once from the scan's points and keyframes, then kept in splat/haze.bin until the splats
+     * change. Returns null if the scan has no keyframes.
+     */
+    fun hazeScores(id: String, cloud: SplatCloud): ByteArray? {
+        val f = File(splatDir(id), "haze.bin")
+        val stamp = splatsFile(id).lastModified()
+        runCatching {
+            DataInputStream(f.inputStream().buffered()).use { inp ->
+                if (inp.readLong() == stamp && inp.readInt() == cloud.count) {
+                    return ByteArray(cloud.count).also { inp.readFully(it) }
+                }
+            }
+        }
+        val frames = keyframes(id)
+        if (frames.isEmpty()) return null
+        val scores = Haze.scores(cloud.centers, loadPoints(id), frames)
+        val out = java.io.ByteArrayOutputStream(scores.size + 12)
+        DataOutputStream(out).use { it.writeLong(stamp); it.writeInt(scores.size); it.write(scores) }
+        runCatching { writeAtomically(f, out.toByteArray()) }
+        return scores
+    }
 
     /**
      * Writes the training inputs into the scan folder: transforms.json (keyframes and their poses,
