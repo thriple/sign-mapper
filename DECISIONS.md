@@ -255,3 +255,22 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   Levels 1–5 hide splats seen through by at least 5, 4, 3, 2, 1 frames (scan 8: 5.1k, 7.2k, 9.4k,
   11.7k, 14.2k of 209k). Level 4 is the tested setting. Opacity, size and loner filters left out
   (no visible gain). The HTML export is unchanged for now.
+
+## 2026-12-11: Flat Surface mode, first desktop test (not in the app)
+
+- Idea (user): for simple interiors and facades, keep only right-angle faces (walls, floor,
+  ceiling), drop everything else, snap points onto the faces and make the splats flat. Openings
+  (windows, doors) stay open: faces only cover densely measured patches.
+- Method tried: wall direction = the turn where points pile up most sharply along both floor axes;
+  faces = peaks of the point counts along each axis (walls must stand 2 m tall and 1.5 m wide;
+  only the lowest and highest horizontal faces); each point goes to the nearest face within that
+  face's own smear (5–12 cm); only face patches with dense coverage count. Phone depth is too
+  noisy for per-point surface directions (median flatness 0.15), so they aren't used.
+- Squashing already-trained splats onto faces: bad (streaks, missing wall). Training new splats
+  from the snapped points (Front of Shop, 800 steps at 480 px): the facade seen from a step back
+  is a clean wall instead of fog, but splats still drift off the faces during training, the sky
+  turns into blobs, and the truck's sides were taken for faces. Held-out 15.6 vs 18.7.
+- Cluttered scans (scan 8 print shop, scan 6 office) give many false faces from shelves and
+  furniture. Needs a simple-room scan from the user before going further. Proper flat splats would
+  also need the trainer to keep splats on their faces (a Brush change). Tools: scratchpad
+  `clean/flat.py`.
