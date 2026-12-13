@@ -27,6 +27,13 @@ _Last updated: 2026-12-10_
 - **Clear haze slider** (2026-12-11, untested on the phone): View options, under the splat controls; off by default. Ask which level looks best on real scans, whether it ever hides real surfaces, and how long the first opening takes (scoring runs once per scan). If a level is clearly best, consider making it the default or applying it to the HTML export and points.
 - **UI refinement plan** in `UI_PLAN.md`: all 8 items built (2026-12-10, user said "continue with the UI plan"); untested on the phone. Ask: does the Plan | Points | Splats switch and the options sheet feel right, are the Home thumbnails upright, is "min left" close.
 
+### User feedback 2026-12-13 (build 75)
+- No more training crashes since build 40's hardening (no `crash.txt` to look at yet).
+- Clear haze: no problems even at level 5 (the strongest); the user wants it stronger. Level 5 already hides splats seen through by any one frame; a stronger setting would need a smaller margin (desktop test: one frame at 8 cm changed little) or another rule. Ask which they mean, and whether level 5 should be the default.
+- Drift correction: seems to work.
+- UI plan items (switch, options sheet, thumbnails, "min left"): all good.
+- Still open: linked rooms, splats in the shared HTML file, redoing the fountain scan.
+
 ## History and older checklists
 
 1. After each push, check the build: `gh api "repos/thriple/sign-mapper/commits/<branch>/check-runs" --jq '.check_runs[] | {status, conclusion}'` and `gh api repos/thriple/sign-mapper/releases --jq '.[0].tag_name'`. Run logs can't be read from the container; ask the user for the red `e:` lines if a build fails.
