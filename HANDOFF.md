@@ -32,7 +32,10 @@ _Last updated: 2026-12-10_
 - Clear haze: no problems even at level 5 (the strongest); the user wants it stronger. Level 5 already hides splats seen through by any one frame; a stronger setting would need a smaller margin (desktop test: one frame at 8 cm changed little) or another rule. Ask which they mean, and whether level 5 should be the default.
 - Drift correction: seems to work.
 - UI plan items (switch, options sheet, thumbnails, "min left"): all good.
-- Still open: linked rooms, splats in the shared HTML file, redoing the fountain scan.
+- Shared HTML with splats: works, sent to an Android phone and an iPhone.
+- Still open: linked rooms, redoing the fountain scan.
+- **Flat Surface mode released for testing** (View options → Flat surfaces, DECISIONS.md 2026-12-13). Ask: are the right walls found on a simple room, does Redo with it on give cleaner walls, what's wrong on cluttered rooms.
+- User question (2026-12-13): can the raw points be cleaned up better, do points have confidence ratings? Answered in chat; see DECISIONS.md if anything was agreed.
 
 ## History and older checklists
 

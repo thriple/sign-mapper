@@ -100,6 +100,7 @@ import kotlin.math.sin
 import com.signmapper.app.splat.OrbitCamera
 import com.signmapper.app.splat.SplatBar
 import com.signmapper.app.splat.Haze
+import com.signmapper.app.geo.FlatFaces
 import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatGlView
 import com.signmapper.app.splat.SplatJobs
@@ -140,6 +141,12 @@ private class Prepared(
 private class PlanRaster(val bmp: Bitmap, val minX: Float, val minZ: Float, val cell: Float)
 
 private fun percentile(sorted: FloatArray, p: Float) = sorted[((sorted.size - 1) * p).toInt()]
+
+/** [prepare], after Flat Surface mode when [flat] (kept as is if it finds no faces). */
+private fun prepareFlat(points: FloatArray, colors: IntArray?, flat: Boolean): Prepared {
+    val f = if (flat) FlatFaces.snap(points, colors).takeIf { it.points.size >= 9 } else null
+    return if (f != null) prepare(f.points, f.colors) else prepare(points, colors)
+}
 
 private fun prepare(points: FloatArray, colors: IntArray?): Prepared {
     val n = points.size / 3
@@ -385,7 +392,8 @@ fun ScanViewerScreen(
     }
 
     // Build the plan and 3D data: this scan, plus linked scans moved into place when shown.
-    LaunchedEffect(ownPoints, showLinked, linked, trim) {
+    val flat = scan?.flat == true
+    LaunchedEffect(ownPoints, showLinked, linked, trim, flat) {
         val own = ownPoints ?: return@LaunchedEffect
         val others = if (showLinked) linked else emptyList()
         val p = withContext(Dispatchers.Default) {
@@ -415,9 +423,9 @@ fun ScanViewerScreen(
                     pts[m * 3] = all[i * 3]; pts[m * 3 + 1] = all[i * 3 + 1]; pts[m * 3 + 2] = all[i * 3 + 2]
                     m++
                 }
-                prepare(pts, cols)
+                prepareFlat(pts, cols, flat)
             } else {
-                prepare(all, allColors)
+                prepareFlat(all, allColors, flat)
             }
         }
         prep = p
@@ -824,6 +832,11 @@ fun ScanViewerScreen(
                     )
                 }
                 OptionRow("Trim outliers", "Hide stray points away from the room", trim) { trim = it }
+                OptionRow(
+                    "Flat surfaces",
+                    "Only walls, floor and ceiling, snapped flat. Splats made (or redone) after this train from them",
+                    s.flat,
+                ) { update(s.copy(flat = it)) }
                 if (p?.sampleColors != null) {
                     OptionRow("Camera colours", "Off: colour points by height", colorMode) { colorMode = it }
                 }

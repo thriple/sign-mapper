@@ -16,6 +16,7 @@ import com.signmapper.app.geo.Trim
 import com.signmapper.app.geo.Upright
 import com.signmapper.app.splat.ColorMatch
 import com.signmapper.app.splat.Haze
+import com.signmapper.app.geo.FlatFaces
 import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatInit
 import org.json.JSONArray
@@ -82,6 +83,8 @@ data class Scan(
     val driftCm: Float = -1f,
     /** Clear haze slider position in the viewer (0 = off, up to Haze.LEVELS). */
     val haze: Int = 0,
+    /** Flat Surface mode: show and train from walls, floor and ceiling only, snapped flat (FlatFaces). */
+    val flat: Boolean = false,
 )
 
 /** A named, colour-coded set of scans (a job or a site), chosen in the scan list. */
@@ -120,6 +123,7 @@ private fun Scan.toJson() = JSONObject().apply {
     put("sightings", JSONArray().apply { sightings.forEach { put(it.toJson()) } })
     put("clockStartNs", clockStartNs); put("driftCm", driftCm.toDouble())
     put("haze", haze)
+    put("flat", flat)
 }
 
 private fun MarkerSighting.toJson() = JSONObject().apply { put("number", number); put("pose", pose.toJson()); put("t", t.toDouble()) }
@@ -149,6 +153,7 @@ private fun scanFromJson(o: JSONObject): Scan {
         clockStartNs = o.optLong("clockStartNs", 0L),
         driftCm = o.optDouble("driftCm", -1.0).toFloat(),
         haze = o.optInt("haze", 0),
+        flat = o.optBoolean("flat", false),
     )
 }
 
@@ -237,16 +242,19 @@ class ScanStore(context: Context) {
         // Train from the trimmed points only, so stray points (through windows, depth noise) seed no splats.
         val keep = Trim.keep(all)
         val n = keep.count { it }
-        val pts = FloatArray(n * 3)
-        val colors = allColors?.let { IntArray(n) }
+        var pts = FloatArray(n * 3)
+        var colors = allColors?.let { IntArray(n) }
         var k = 0
         for (i in keep.indices) {
             if (!keep[i]) continue
             System.arraycopy(all, i * 3, pts, k * 3, 3)
-            if (colors != null && allColors != null) colors[k] = allColors[i]
+            colors?.let { c -> if (allColors != null) c[k] = allColors[i] }
             k++
         }
         if (frames.size < 3 || pts.size < 9) return false
+        // Flat Surface mode: train from the room's faces only (falls back if no faces were found).
+        val flat = if (load(id)?.flat == true) FlatFaces.snap(pts, colors).takeIf { it.points.size >= 9 } else null
+        if (flat != null) { pts = flat.points; colors = flat.colors }
         // Close-ups have few points (about one per 2–3 cm): split them so training starts from at
         // least 50k small splats instead of a few thousand big blurry ones (scan 18, DECISIONS.md).
         val settings = SplatInit.Settings(minSplats = 50_000)

@@ -274,3 +274,18 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   furniture. Needs a simple-room scan from the user before going further. Proper flat splats would
   also need the trainer to keep splats on their faces (a Brush change). Tools: scratchpad
   `clean/flat.py`.
+
+## 2026-12-13: Flat Surface mode in the app (user: "push it to a release so I can test it")
+
+- The desktop script was lost with that session's scratchpad, so `geo/FlatFaces.kt` was rebuilt
+  from the method above: wall direction by histogram peakiness (0–89°); faces = peaks of 1 cm
+  counts smoothed over 5 cm, at least 30 cm apart, standing 3× above the counts 20–50 cm to
+  either side (without that, the floor's even spread along the wall axes made dozens of false
+  walls); walls 2 m tall and 1.5 m wide, floor and ceiling the lowest and highest faces 1.5 m wide
+  both ways; smear = 2 × robust deviation, 5–12 cm; dense patches = 4+ points per 10 cm cell.
+- A per-scan switch in View options, off by default. It's shown at once in the plan and Points
+  views (the user can judge the faces before training) and seeds the next Make splats / Redo.
+  Splats still drift off the faces during training (no trainer change yet).
+- Checks: synthetic 5 × 4 m room turned 30° with a door, a table and strays (6 faces, door open,
+  table and strays gone); scan 7 (cluttered office): floor and two walls found, 26k of 74k
+  points kept, 0.5 s on the desktop.
