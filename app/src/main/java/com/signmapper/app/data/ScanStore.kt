@@ -574,7 +574,7 @@ class ScanStore(context: Context) {
      * Drops noise from a finished scan (geo/PointClean.kt): points seen through by the keyframes'
      * depth, and points measured in only one frame that no keyframe confirms. Run once, after drift
      * correction; the full set stays as points.full.bin, colors.full.bin, times.full.bin, hits.full.bin.
-     * Scans from before build 82 have neither hits nor depth and are left alone.
+     * Scans from before build 83 have neither hits nor depth and are left alone.
      */
     fun cleanPoints(id: String) {
         val d = dir(id)

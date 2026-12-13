@@ -4,7 +4,7 @@ _Last updated: 2026-12-10_
 
 ## Where we are
 
-- **The app is called Memap** (package ID unchanged). Latest build: **75** (`memap-75.apk`, 133 MB; Clear haze slider in 75; faster New Scan and unused Turso libraries dropped in 70; plane fill turned off in 67; UI refinements in 52, denser splat start in 54, drift correction and blank-surface fill in 61; splats since 36, training time and cropping since 39, training crash protection since 42, HTML splats and linked splats since 47). The home screen shows the build number.
+- **The app is called Memap** (package ID unchanged). Latest build: **83** (`memap-83.apk`, 126 MB; Flat Surface mode in 81, cleaner points and depth fusion in 83; Clear haze slider in 75; faster New Scan and unused Turso libraries dropped in 70; plane fill turned off in 67; UI refinements in 52, denser splat start in 54, drift correction and blank-surface fill in 61; splats since 36, training time and cropping since 39, training crash protection since 42, HTML splats and linked splats since 47). The home screen shows the build number.
 - **Mode 1 (photo markup)**: in daily use on the user's Pixel 6 Pro.
 - **Mode 2 (AR mapping)**: in use and tested on build 12. Tested and working: coloured points, plan and 3D viewer, trim, photo badges, markers, groups, HTML share, zip export, Save to Downloads. Still untested: two rooms lined up with "Linked".
 - **Phase 4 (Gaussian splats)**: one plan to one release, in `SPLAT_PLAN.md`. Step 1 (keyframe recording) is built and checked on real data (scan 7). Build 21's motion-blur gate is tested on scan 8: no lag, frame counter climbs, no blurry frames. Sparse scans (close-ups) now start from at least 50k split splats (scan 18 test, DECISIONS.md); ask the user to redo the fountain and compare.
@@ -35,7 +35,7 @@ _Last updated: 2026-12-10_
 - Shared HTML with splats: works, sent to an Android phone and an iPhone.
 - Still open: linked rooms, redoing the fountain scan.
 - **Flat Surface mode released for testing** (View options → Flat surfaces, DECISIONS.md 2026-12-13). Ask: are the right walls found on a simple room, does Redo with it on give cleaner walls, what's wrong on cluttered rooms.
-- **Cleaner points** (build 82+, DECISIONS.md 2026-12-13): averaging, sightings, see-through clearing on finishing a scan. Untested on the phone. Ask for a raw zip of a new scan: it has `points.full.bin` (before) and `points.bin` (after), `hits.bin` and the keyframe depth files, so the effect can be checked here. Depth fusion (TSDF) built too (build 83+, switch in View options, DECISIONS.md 2026-12-13): ask how long the first opening after Done takes, and whether fused or captured looks better for points and splats.
+- **Cleaner points** (build 83+, DECISIONS.md 2026-12-13): averaging, sightings, see-through clearing on finishing a scan. Untested on the phone. Ask for a raw zip of a new scan: it has `points.full.bin` (before) and `points.bin` (after), `hits.bin` and the keyframe depth files, so the effect can be checked here. Depth fusion (TSDF) built too (build 83+, switch in View options, DECISIONS.md 2026-12-13): ask how long the first opening after Done takes, and whether fused or captured looks better for points and splats.
 
 ## History and older checklists
 
