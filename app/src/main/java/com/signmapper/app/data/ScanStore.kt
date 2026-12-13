@@ -19,6 +19,7 @@ import com.signmapper.app.splat.Haze
 import com.signmapper.app.geo.FlatFaces
 import com.signmapper.app.geo.DepthImage
 import com.signmapper.app.geo.PointClean
+import com.signmapper.app.geo.Tsdf
 import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatInit
 import org.json.JSONArray
@@ -89,6 +90,10 @@ data class Scan(
     val flat: Boolean = false,
     /** Points removed by [ScanStore.cleanPoints] when the scan was finished; -1 if not cleaned. */
     val cleaned: Int = -1,
+    /** Points from depth fusion ([ScanStore.fuseDepth]); -1 if not built (scans before build 83). */
+    val fusedPoints: Int = -1,
+    /** Use the fused points instead of the raw ones everywhere (viewer, splats, export), if built. */
+    val useFused: Boolean = true,
 )
 
 /** A named, colour-coded set of scans (a job or a site), chosen in the scan list. */
@@ -129,6 +134,8 @@ private fun Scan.toJson() = JSONObject().apply {
     put("haze", haze)
     put("flat", flat)
     put("cleaned", cleaned)
+    put("fusedPoints", fusedPoints)
+    put("useFused", useFused)
 }
 
 private fun MarkerSighting.toJson() = JSONObject().apply { put("number", number); put("pose", pose.toJson()); put("t", t.toDouble()) }
@@ -160,6 +167,8 @@ private fun scanFromJson(o: JSONObject): Scan {
         haze = o.optInt("haze", 0),
         flat = o.optBoolean("flat", false),
         cleaned = o.optInt("cleaned", -1),
+        fusedPoints = o.optInt("fusedPoints", -1),
+        useFused = o.optBoolean("useFused", true),
     )
 }
 
@@ -385,7 +394,7 @@ class ScanStore(context: Context) {
         val s = load(id) ?: return
         if (s.driftCm >= 0f) return
         val drift = Drift.solve(s.sightings.map { Sighting(it.number, it.t, it.pose) }) ?: return
-        val pts = loadPoints(id)
+        val pts = loadPoints(id, raw = true)
         val times = loadTimes(id)?.takeIf { it.size == pts.size / 3 } ?: return
         val d = dir(id)
         File(d, "points.bin").copyTo(File(d, "points.raw.bin"), overwrite = true)
@@ -403,6 +412,11 @@ class ScanStore(context: Context) {
                 KeyframeInfo(f.file, pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness)
             })
         }
+        val depthPoses = File(d, "depth/frames.bin")
+        if (depthPoses.exists()) {
+            depthPoses.copyTo(File(d, "depth/frames.raw.bin"), overwrite = true)
+            writeDepthFrames(id, depthFrames(id).map { (file, pose, t) -> Triple(file, Drift.moved(pose, drift.at(t)), t) })
+        }
         save(s.copy(
             pins = s.pins.map { p ->
                 if (p.t < 0f) p else {
@@ -416,9 +430,16 @@ class ScanStore(context: Context) {
         ))
     }
 
-    /** The scan's points as x, y, z triples (empty if none were saved). */
-    fun loadPoints(id: String): FloatArray {
-        val f = File(dir(id), "points.bin")
+    /** Whether this scan shows its depth-fusion points (built, and the switch is on). */
+    private fun fused(id: String): Boolean =
+        load(id)?.let { it.useFused && it.fusedPoints > 0 } == true && File(dir(id), "points.fused.bin").exists()
+
+    /**
+     * The scan's points as x, y, z triples (empty if none were saved): the depth-fusion points when
+     * the scan uses them, else the captured ones ([raw] = always the captured ones).
+     */
+    fun loadPoints(id: String, raw: Boolean = false): FloatArray {
+        val f = File(dir(id), if (!raw && fused(id)) "points.fused.bin" else "points.bin")
         if (!f.exists()) return FloatArray(0)
         return runCatching {
             DataInputStream(f.inputStream().buffered()).use { inp ->
@@ -439,8 +460,8 @@ class ScanStore(context: Context) {
     }
 
     /** One colour per point, or null for scans saved before colours were recorded. */
-    fun loadColors(id: String): IntArray? {
-        val f = File(dir(id), "colors.bin")
+    fun loadColors(id: String, raw: Boolean = false): IntArray? {
+        val f = File(dir(id), if (!raw && fused(id)) "colors.fused.bin" else "colors.bin")
         if (!f.exists()) return null
         return runCatching {
             DataInputStream(f.inputStream().buffered()).use { inp ->
@@ -457,6 +478,90 @@ class ScanStore(context: Context) {
     }
 
     fun loadHits(id: String): ByteArray? = File(dir(id), "hits.bin").takeIf { it.exists() }?.readBytes()
+
+    /**
+     * One depth frame for fusion: depth/d_NNNNN.depth, and its pose and time (seconds into the scan)
+     * appended to depth/frames.bin (8 little-endian floats per frame, in order).
+     */
+    fun saveDepthFrame(id: String, index: Int, pose: FloatArray, t: Float, depth: DepthImage) {
+        val d = File(dir(id), "depth").apply { mkdirs() }
+        File(d, String.format(Locale.US, "d_%05d.depth", index)).writeBytes(depth.toBytes())
+        val b = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+        for (v in pose) b.putFloat(v)
+        b.putFloat(t)
+        java.io.FileOutputStream(File(d, "frames.bin"), true).use { it.write(b.array()) }
+    }
+
+    /** Depth frames as (file, pose, t), in capture order. */
+    fun depthFrames(id: String): List<Triple<File, FloatArray, Float>> {
+        val f = File(dir(id), "depth/frames.bin")
+        if (!f.exists()) return emptyList()
+        val b = ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        return (0 until b.remaining() / 32).map { i ->
+            val pose = FloatArray(7) { b.float }
+            Triple(File(dir(id), String.format(Locale.US, "depth/d_%05d.depth", i)), pose, b.float)
+        }
+    }
+
+    private fun writeDepthFrames(id: String, frames: List<Triple<File, FloatArray, Float>>) {
+        val b = ByteBuffer.allocate(frames.size * 32).order(ByteOrder.LITTLE_ENDIAN)
+        for ((_, pose, t) in frames) { for (v in pose) b.putFloat(v); b.putFloat(t) }
+        writeAtomically(File(dir(id), "depth/frames.bin"), b.array())
+    }
+
+    /**
+     * Depth fusion (geo/Tsdf.kt) of every depth frame kept while scanning, run once when the scan is
+     * finished (after drift correction and cleaning). Writes points.fused.bin and colors.fused.bin
+     * (colour from the nearest captured point); the scan then uses them while [Scan.useFused] is on.
+     * Surface points that the depth frames saw through are dropped too (PointClean).
+     */
+    fun fuseDepth(id: String) {
+        val s = load(id) ?: return
+        if (s.fusedPoints >= 0) return
+        val frames = depthFrames(id).filter { it.first.exists() }
+        if (frames.size < 3) return
+        val tsdf = Tsdf()
+        val views = ArrayList<Pair<FloatArray, DepthImage>>()
+        val every = maxOf(1, frames.size / 60) // see-through check on up to ~60 frames
+        for ((k, f) in frames.withIndex()) {
+            val depth = runCatching { DepthImage.fromBytes(f.first.readBytes()) }.getOrNull() ?: continue
+            tsdf.integrate(f.second, depth)
+            if (k % every == 0) views += f.second to depth
+        }
+        var pts = tsdf.extract()
+        val keep = PointClean.keep(pts, null, views)
+        val m = keep.count { it }
+        if (m < pts.size / 3) {
+            val kept = FloatArray(m * 3)
+            var k = 0
+            for (i in keep.indices) if (keep[i]) { System.arraycopy(pts, i * 3, kept, k * 3, 3); k++ }
+            pts = kept
+        }
+        val ref = loadPoints(id, raw = true)
+        val refColors = loadColors(id, raw = true)?.takeIf { it.size == ref.size / 3 }
+        val colors = if (refColors != null) Tsdf.nearestColors(pts, ref, refColors) else IntArray(m)
+        writePoints(File(dir(id), "points.fused.bin"), pts)
+        writeColors(File(dir(id), "colors.fused.bin"), colors)
+        save((load(id) ?: s).copy(fusedPoints = m))
+    }
+
+    private fun writePoints(f: File, xyz: FloatArray) {
+        val tmp = File(f.path + ".tmp")
+        DataOutputStream(tmp.outputStream().buffered()).use { out ->
+            out.writeInt(xyz.size / 3)
+            for (v in xyz) out.writeFloat(v)
+        }
+        tmp.renameTo(f)
+    }
+
+    private fun writeColors(f: File, argb: IntArray) {
+        val tmp = File(f.path + ".tmp")
+        DataOutputStream(tmp.outputStream().buffered()).use { out ->
+            out.writeInt(argb.size)
+            for (c in argb) out.writeInt(c)
+        }
+        tmp.renameTo(f)
+    }
 
     /** A keyframe's raw depth, next to its JPEG (keyframes/kf_NNNN.depth). */
     fun saveKeyframeDepth(id: String, file: String, depth: DepthImage) {
@@ -475,7 +580,7 @@ class ScanStore(context: Context) {
         val d = dir(id)
         val s = load(id) ?: return
         if (s.cleaned >= 0) return
-        val pts = loadPoints(id)
+        val pts = loadPoints(id, raw = true)
         val n = pts.size / 3
         if (n == 0) return
         val hits = loadHits(id)?.takeIf { it.size == n }
@@ -490,7 +595,7 @@ class ScanStore(context: Context) {
             for (name in listOf("points", "colors", "times", "hits")) {
                 File(d, "$name.bin").takeIf { it.exists() }?.copyTo(File(d, "$name.full.bin"), overwrite = true)
             }
-            val colors = loadColors(id)?.takeIf { it.size == n }
+            val colors = loadColors(id, raw = true)?.takeIf { it.size == n }
             val times = loadTimes(id)?.takeIf { it.size == n }
             val p = FloatArray(m * 3)
             val c = colors?.let { IntArray(m) }
@@ -584,10 +689,17 @@ class ScanStore(context: Context) {
             for (name in listOf(
                 "scan.json", "points.bin", "colors.bin", "times.bin", "hits.bin", "points.raw.bin", "keyframes.raw.json",
                 "points.full.bin", "colors.full.bin", "times.full.bin", "hits.full.bin",
+                "points.fused.bin", "colors.fused.bin", "depth/frames.bin", "depth/frames.raw.bin",
             )) {
                 val f = File(dir(id), name)
                 if (!f.exists()) continue
                 zip.putNextEntry(ZipEntry(name))
+                f.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+            for ((f, _, _) in depthFrames(id)) {
+                if (!f.exists()) continue
+                zip.putNextEntry(ZipEntry("depth/" + f.name))
                 f.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }

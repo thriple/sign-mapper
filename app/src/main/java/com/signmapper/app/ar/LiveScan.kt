@@ -21,6 +21,7 @@ import android.graphics.Rect
 import android.graphics.YuvImage
 import com.signmapper.app.AppState
 import com.signmapper.app.export.KeyframeInfo
+import com.signmapper.app.geo.DepthImage
 import java.io.ByteArrayOutputStream
 import com.signmapper.app.data.MarkerSighting
 import com.signmapper.app.data.Pin
@@ -150,11 +151,13 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         savePoints()
         save()
         // After the saves above (same queue): straighten out drift if a marker was seen twice, then
-        // drop points seen in only one frame or seen through by the keyframes' depth.
+        // drop points seen in only one frame or seen through by the keyframes' depth, then fuse
+        // all depth frames into smoother surface points (TSDF).
         val id = scan.id
         AppState.io.launch {
             runCatching { store.fixDrift(id) }
             runCatching { store.cleanPoints(id) }
+            runCatching { store.fuseDepth(id) }
         }
     }
 
@@ -181,6 +184,16 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     }
 
     fun addPhoto(p: PhotoPin) = commitScan(scan.copy(photos = scan.photos + p.copy(t = now())))
+
+    private var depthFrames = 0
+
+    /** Keeps one depth frame (pose, seconds into the scan, depth) for depth fusion, in the background. */
+    fun addDepthFrame(pose: FloatArray, t: Float, depth: DepthImage) {
+        if (depthFrames >= MAX_DEPTH_FRAMES) return
+        val index = depthFrames++
+        val id = scan.id
+        AppState.io.launch { store.saveDepthFrame(id, index, pose, t, depth) }
+    }
 
     /** Saves a keyframe (JPEG in sensor orientation + pose) for splat training, in the background. */
     fun addKeyframe(k: CapturedKeyframe) {
@@ -349,6 +362,9 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
         return (ix shl 42) or (iy shl 21) or iz
     }
 }
+
+/** Cap on depth frames kept for fusion (about 20 minutes at 2 a second, ~40 KB each). */
+private const val MAX_DEPTH_FRAMES = 2400
 
 /** Cap on logged marker sightings per scan (about 15 minutes of a marker in view). */
 private const val MAX_SIGHTINGS = 1000

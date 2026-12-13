@@ -163,31 +163,34 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
         /** Copies the frame's raw depth and confidence (about 160 x 90, a few hundred µs), or null. */
         private fun grabDepth(frame: Frame, camera: Camera): DepthImage? = try {
             frame.acquireRawDepthImage16Bits().use { depth ->
-                frame.acquireRawDepthConfidenceImage().use { conf ->
-                    val w = depth.width
-                    val h = depth.height
-                    val intr = camera.textureIntrinsics
-                    val dims = intr.imageDimensions
-                    val dp = depth.planes[0]
-                    val db = dp.buffer.order(ByteOrder.LITTLE_ENDIAN)
-                    val cp = conf.planes[0]
-                    val cb = cp.buffer
-                    val mm = ShortArray(w * h)
-                    val cf = ByteArray(w * h)
-                    for (v in 0 until h) for (u in 0 until w) {
-                        mm[v * w + u] = db.getShort(v * dp.rowStride + u * dp.pixelStride)
-                        cf[v * w + u] = cb.get(v * cp.rowStride + u * cp.pixelStride)
-                    }
-                    DepthImage(
-                        w, h,
-                        intr.focalLength[0] * w / dims[0], intr.focalLength[1] * h / dims[1],
-                        intr.principalPoint[0] * w / dims[0], intr.principalPoint[1] * h / dims[1],
-                        mm, cf,
-                    )
-                }
+                frame.acquireRawDepthConfidenceImage().use { conf -> copyDepth(depth, conf, camera) }
             }
         } catch (e: Exception) {
             null // depth off or not ready
+        }
+
+        /** ARCore raw depth and confidence images copied out, with intrinsics for their size. */
+        fun copyDepth(depth: Image, conf: Image, camera: Camera): DepthImage {
+            val w = depth.width
+            val h = depth.height
+            val intr = camera.textureIntrinsics
+            val dims = intr.imageDimensions
+            val dp = depth.planes[0]
+            val db = dp.buffer.order(ByteOrder.LITTLE_ENDIAN)
+            val cp = conf.planes[0]
+            val cb = cp.buffer
+            val mm = ShortArray(w * h)
+            val cf = ByteArray(w * h)
+            for (v in 0 until h) for (u in 0 until w) {
+                mm[v * w + u] = db.getShort(v * dp.rowStride + u * dp.pixelStride)
+                cf[v * w + u] = cb.get(v * cp.rowStride + u * cp.pixelStride)
+            }
+            return DepthImage(
+                w, h,
+                intr.focalLength[0] * w / dims[0], intr.focalLength[1] * h / dims[1],
+                intr.principalPoint[0] * w / dims[0], intr.principalPoint[1] * h / dims[1],
+                mm, cf,
+            )
         }
 
         private fun grab(frame: Frame, image: Image, camera: Camera, timestampNs: Long, score: Float): CapturedKeyframe {

@@ -307,3 +307,23 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   `*.full.bin`. Old scans have no hits or depth and are left alone. A finished scan's `pause()` no
   longer re-saves points (it would have undone the cleaning).
 - Checked here only with unit tests (synthetic wall and cameras); untested on real scans.
+
+## 2026-12-13: Depth fusion (TSDF) with a switch (user: "start and finish the TSDF", "a toggle so I can test both ways")
+
+- Input: every depth frame the capture already reads (every 15th camera frame, about 2 a second)
+  is saved with its pose and time (`depth/`, ~40 KB each, capped at 2400). Keyframe depth alone
+  (about 0.4 a second) would have been a fifth of the data.
+- Fusion when the scan is finished, after drift correction (which also moves the depth poses) and
+  point cleaning, on the same background queue: sparse 8³ blocks of 3 cm cells, truncation 9 cm,
+  ray-marched updates from each sure depth pixel (same confidence and edge rules as capture), one
+  update per cell per frame, weight capped at 100. Surface = sign changes between neighbours with
+  3+ frames each (one-frame junk never shows), jumps over 0.8 ignored (two surfaces meeting).
+  Then the see-through check (PointClean) against up to 60 of the depth frames; colour from the
+  nearest captured point within ~5 cm.
+- The switch picks which points `ScanStore.loadPoints` returns, so the views, splat training,
+  Clear haze and the export follow it with no other changes; drift and cleaning read the captured
+  points (`raw = true`). On by default once built. Old scans have no depth frames.
+- Splats from fused points: yes, the fused points seed `init.ply` like any points.
+- Checked with unit tests (synthetic room, 48 frames with 2 cm noise: median 6 mm off the walls,
+  a one-frame fake surface leaves nothing). Not timed on the phone: the viewer opened straight after
+  finishing waits for the fusion (estimate 10–20 s for a 3-minute scan).

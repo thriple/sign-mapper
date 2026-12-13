@@ -839,6 +839,21 @@ fun ScanViewerScreen(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                     )
                 }
+                if (s.fusedPoints > 0) {
+                    OptionRow(
+                        "Depth fusion (TSDF)",
+                        "Smoother surfaces blended from every depth frame (${s.fusedPoints} points). Off: the captured points. Splats made or redone use the same choice",
+                        s.useFused,
+                    ) {
+                        update(s.copy(useFused = it))
+                        // Read again through the write queue, after the switch is saved.
+                        scope.launch {
+                            val (pts, cols) = AppState.io.async { scanStore.loadPoints(s.id) to scanStore.loadColors(s.id) }.await()
+                            ownColors = cols
+                            ownPoints = pts
+                        }
+                    }
+                }
                 OptionRow("Trim outliers", "Hide stray points away from the room", trim) { trim = it }
                 OptionRow(
                     "Flat surfaces",

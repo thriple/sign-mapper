@@ -428,6 +428,10 @@ class ArRenderer(
             return
         }
         try {
+            // Every depth frame is also kept for depth fusion (TSDF) when the scan is finished.
+            val p = camera.pose
+            val q = p.rotationQuaternion
+            live.addDepthFrame(floatArrayOf(p.tx(), p.ty(), p.tz(), q[0], q[1], q[2], q[3]), now, KeyframeRecorder.copyDepth(depth, conf, camera))
             val intr = camera.textureIntrinsics
             val f = intr.focalLength
             val c = intr.principalPoint
