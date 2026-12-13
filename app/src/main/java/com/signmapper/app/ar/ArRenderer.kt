@@ -199,6 +199,7 @@ class ArRenderer(
         val sampler = if (frameNo % 3 == 0L) {
             try { ColorSampler(frame.acquireCameraImage(), camera) } catch (e: Exception) { null }
         } else null
+        live.points.beginFrame() // sightings are counted once per frame
         try {
             collectFeaturePoints(frame, sampler)
             if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler, emptyList()) // plane fill off: it added false surfaces (DECISIONS.md)
@@ -207,7 +208,7 @@ class ArRenderer(
                 val exposure = try {
                     frame.imageMetadata.getLong(ImageMetadata.SENSOR_EXPOSURE_TIME)
                 } catch (e: Exception) { KeyframeRecorder.DEFAULT_EXPOSURE_NS }
-                keyframes.consider(sampler.image, camera, frame.timestamp, exposure)
+                keyframes.consider(frame, sampler.image, camera, frame.timestamp, exposure)
                 // "Turn slower" while turning keeps smearing the frames (skipped within the last 0.7 s).
                 val fast = keyframes.blurSkipAtNs != 0L && frame.timestamp - keyframes.blurSkipAtNs < 700_000_000L
                 if (fast != turningTooFast) {

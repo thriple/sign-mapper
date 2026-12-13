@@ -136,7 +136,8 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
 
     fun pause() {
         session?.pause()
-        savePoints()
+        // A finished scan was saved (and cleaned) already; saving again would undo the cleaning.
+        if (!finished) savePoints()
     }
 
     /** True once the user ends the scan; the screen then calls [close] after rendering stops. */
@@ -148,9 +149,13 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         finished = true
         savePoints()
         save()
-        // After the saves above (same queue): straighten out drift if a marker was seen twice.
+        // After the saves above (same queue): straighten out drift if a marker was seen twice, then
+        // drop points seen in only one frame or seen through by the keyframes' depth.
         val id = scan.id
-        AppState.io.launch { runCatching { store.fixDrift(id) } }
+        AppState.io.launch {
+            runCatching { store.fixDrift(id) }
+            runCatching { store.cleanPoints(id) }
+        }
     }
 
     /** Releases the camera. Call only after the render thread has stopped. */
@@ -182,6 +187,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         val index = keyframeCount++
         val id = scan.id
         AppState.io.launch {
+            k.depth?.let { store.saveKeyframeDepth(id, String.format(java.util.Locale.US, "keyframes/kf_%04d.depth", index), it) }
             val jpeg = ByteArrayOutputStream()
             YuvImage(k.toNv21(), ImageFormat.NV21, k.width, k.height, null).compressToJpeg(Rect(0, 0, k.width, k.height), 90, jpeg)
             store.addKeyframe(
@@ -229,24 +235,32 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         val (snap, colors) = points.snapshotWithColors()
         if (snap.isEmpty()) return
         val times = points.snapshotTimes().copyOf(snap.size / 3)
+        val hits = points.snapshotHits().copyOf(snap.size / 3)
         val id = scan.id
         AppState.io.launch {
             store.savePoints(id, snap, snap.size / 3)
             store.saveColors(id, colors)
             store.saveTimes(id, times)
+            store.saveHits(id, hits)
         }
     }
 }
 
 /**
  * Keeps at most one point per small cube of space, so walking around doesn't pile up duplicates.
- * Each point also keeps a colour from the camera, averaged over every time it is seen (0 = none yet).
+ * Each point also keeps a colour from the camera, averaged over every time it is seen (0 = none yet),
+ * its position averaged over every sample that landed in its cube, and how many camera frames
+ * measured it ([hits], counted once per [beginFrame]); one-frame points are mostly noise.
  */
 class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 400_000) {
     private val index = HashMap<Long, Int>()
     private var xyz = FloatArray(30_000)
     private var rgb = IntArray(10_000)
     private var seenCount = ByteArray(10_000)
+    private var samples = ByteArray(10_000)   // samples averaged into the position (capped)
+    private var hits = ByteArray(10_000)      // distinct frames, unsigned, capped at 255
+    private var lastFrame = IntArray(10_000)
+    private var frame = 0
     /** Seconds into the scan when each point was first recorded (for drift correction). */
     private var times = FloatArray(10_000)
     var count = 0
@@ -254,12 +268,27 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
     @Volatile var version = 0
         private set
 
+    /** Call once per camera frame, before its points are added. */
+    @Synchronized
+    fun beginFrame() { frame++ }
+
     @Synchronized
     fun add(x: Float, y: Float, z: Float, color: Int = 0, t: Float = -1f) {
         val key = key(x, y, z)
         val old = index[key]
         if (old != null) {
             if (color != 0) blend(old, color)
+            // Running mean of the samples (capped, so the point can still settle a little).
+            val n = (samples[old].toInt() and 0xFF) + 1
+            xyz[old * 3] += (x - xyz[old * 3]) / n
+            xyz[old * 3 + 1] += (y - xyz[old * 3 + 1]) / n
+            xyz[old * 3 + 2] += (z - xyz[old * 3 + 2]) / n
+            if (n < 100) samples[old] = n.toByte()
+            if (lastFrame[old] != frame) {
+                lastFrame[old] = frame
+                val h = hits[old].toInt() and 0xFF
+                if (h < 255) hits[old] = (h + 1).toByte()
+            }
             return
         }
         if (count >= max) return
@@ -268,12 +297,18 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
             rgb = rgb.copyOf(rgb.size * 2)
             seenCount = seenCount.copyOf(seenCount.size * 2)
             times = times.copyOf(times.size * 2)
+            samples = samples.copyOf(samples.size * 2)
+            hits = hits.copyOf(hits.size * 2)
+            lastFrame = lastFrame.copyOf(lastFrame.size * 2)
         }
         index[key] = count
         xyz[count * 3] = x
         xyz[count * 3 + 1] = y
         xyz[count * 3 + 2] = z
         times[count] = t
+        samples[count] = 1
+        hits[count] = 1
+        lastFrame[count] = frame
         if (color != 0) blend(count, color)
         count++
         version++
@@ -301,6 +336,10 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
 
     @Synchronized
     fun snapshotTimes(): FloatArray = times.copyOf(count)
+
+    /** Frames that measured each point (unsigned bytes). */
+    @Synchronized
+    fun snapshotHits(): ByteArray = hits.copyOf(count)
 
     private fun key(x: Float, y: Float, z: Float): Long {
         val off = 1 shl 20

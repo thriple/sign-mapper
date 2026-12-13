@@ -17,6 +17,8 @@ import com.signmapper.app.geo.Upright
 import com.signmapper.app.splat.ColorMatch
 import com.signmapper.app.splat.Haze
 import com.signmapper.app.geo.FlatFaces
+import com.signmapper.app.geo.DepthImage
+import com.signmapper.app.geo.PointClean
 import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatInit
 import org.json.JSONArray
@@ -85,6 +87,8 @@ data class Scan(
     val haze: Int = 0,
     /** Flat Surface mode: show and train from walls, floor and ceiling only, snapped flat (FlatFaces). */
     val flat: Boolean = false,
+    /** Points removed by [ScanStore.cleanPoints] when the scan was finished; -1 if not cleaned. */
+    val cleaned: Int = -1,
 )
 
 /** A named, colour-coded set of scans (a job or a site), chosen in the scan list. */
@@ -124,6 +128,7 @@ private fun Scan.toJson() = JSONObject().apply {
     put("clockStartNs", clockStartNs); put("driftCm", driftCm.toDouble())
     put("haze", haze)
     put("flat", flat)
+    put("cleaned", cleaned)
 }
 
 private fun MarkerSighting.toJson() = JSONObject().apply { put("number", number); put("pose", pose.toJson()); put("t", t.toDouble()) }
@@ -154,6 +159,7 @@ private fun scanFromJson(o: JSONObject): Scan {
         driftCm = o.optDouble("driftCm", -1.0).toFloat(),
         haze = o.optInt("haze", 0),
         flat = o.optBoolean("flat", false),
+        cleaned = o.optInt("cleaned", -1),
     )
 }
 
@@ -444,6 +450,69 @@ class ScanStore(context: Context) {
         }.getOrNull()
     }
 
+    /** Frames that measured each point (unsigned bytes, PointAccumulator), for cleaning. */
+    fun saveHits(id: String, hits: ByteArray) {
+        dir(id).mkdirs()
+        writeAtomically(File(dir(id), "hits.bin"), hits)
+    }
+
+    fun loadHits(id: String): ByteArray? = File(dir(id), "hits.bin").takeIf { it.exists() }?.readBytes()
+
+    /** A keyframe's raw depth, next to its JPEG (keyframes/kf_NNNN.depth). */
+    fun saveKeyframeDepth(id: String, file: String, depth: DepthImage) {
+        val f = File(dir(id), file)
+        f.parentFile?.mkdirs()
+        writeAtomically(f, depth.toBytes())
+    }
+
+    /**
+     * Drops noise from a finished scan (geo/PointClean.kt): points seen through by the keyframes'
+     * depth, and points measured in only one frame that no keyframe confirms. Run once, after drift
+     * correction; the full set stays as points.full.bin, colors.full.bin, times.full.bin, hits.full.bin.
+     * Scans from before build 82 have neither hits nor depth and are left alone.
+     */
+    fun cleanPoints(id: String) {
+        val d = dir(id)
+        val s = load(id) ?: return
+        if (s.cleaned >= 0) return
+        val pts = loadPoints(id)
+        val n = pts.size / 3
+        if (n == 0) return
+        val hits = loadHits(id)?.takeIf { it.size == n }
+        val views = keyframes(id).mapNotNull { f ->
+            val df = File(d, f.file.removeSuffix(".jpg") + ".depth")
+            if (!df.exists()) null else runCatching { f.pose to DepthImage.fromBytes(df.readBytes()) }.getOrNull()
+        }
+        if (hits == null && views.isEmpty()) return
+        val keep = PointClean.keep(pts, hits, views)
+        val m = keep.count { it }
+        if (m < n) {
+            for (name in listOf("points", "colors", "times", "hits")) {
+                File(d, "$name.bin").takeIf { it.exists() }?.copyTo(File(d, "$name.full.bin"), overwrite = true)
+            }
+            val colors = loadColors(id)?.takeIf { it.size == n }
+            val times = loadTimes(id)?.takeIf { it.size == n }
+            val p = FloatArray(m * 3)
+            val c = colors?.let { IntArray(m) }
+            val t = times?.let { FloatArray(m) }
+            val h = hits?.let { ByteArray(m) }
+            var k = 0
+            for (i in 0 until n) {
+                if (!keep[i]) continue
+                System.arraycopy(pts, i * 3, p, k * 3, 3)
+                if (c != null && colors != null) c[k] = colors[i]
+                if (t != null && times != null) t[k] = times[i]
+                if (h != null && hits != null) h[k] = hits[i]
+                k++
+            }
+            savePoints(id, p, m)
+            c?.let { saveColors(id, it) }
+            t?.let { saveTimes(id, it) }
+            h?.let { saveHits(id, it) }
+        }
+        save((load(id) ?: s).copy(cleaned = n - m))
+    }
+
     /** Saves one keyframe's JPEG (at [KeyframeInfo.file]) and adds it to keyframes.json. */
     fun addKeyframe(id: String, k: KeyframeInfo, jpeg: ByteArray) {
         val img = File(dir(id), k.file)
@@ -512,7 +581,10 @@ class ScanStore(context: Context) {
         val pts = loadPoints(id)
         val colors = loadColors(id)?.takeIf { it.size == pts.size / 3 }
         ZipOutputStream(out.buffered()).use { zip ->
-            for (name in listOf("scan.json", "points.bin", "colors.bin", "times.bin", "points.raw.bin", "keyframes.raw.json")) {
+            for (name in listOf(
+                "scan.json", "points.bin", "colors.bin", "times.bin", "hits.bin", "points.raw.bin", "keyframes.raw.json",
+                "points.full.bin", "colors.full.bin", "times.full.bin", "hits.full.bin",
+            )) {
                 val f = File(dir(id), name)
                 if (!f.exists()) continue
                 zip.putNextEntry(ZipEntry(name))
@@ -525,6 +597,12 @@ class ScanStore(context: Context) {
                     zip.putNextEntry(ZipEntry(k.file))
                     File(dir(id), k.file).inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
+                    val depth = k.file.removeSuffix(".jpg") + ".depth"
+                    File(dir(id), depth).takeIf { it.exists() }?.let { f ->
+                        zip.putNextEntry(ZipEntry(depth))
+                        f.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
                 }
                 zip.putNextEntry(ZipEntry("keyframes.json"))
                 File(dir(id), "keyframes.json").inputStream().use { it.copyTo(zip) }

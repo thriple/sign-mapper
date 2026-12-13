@@ -831,6 +831,14 @@ fun ScanViewerScreen(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                     )
                 }
+                if (s.cleaned >= 0) {
+                    Text(
+                        "Cleaned when finished: ${s.cleaned} noisy points removed",
+                        color = Ui.Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
+                }
                 OptionRow("Trim outliers", "Hide stray points away from the room", trim) { trim = it }
                 OptionRow(
                     "Flat surfaces",

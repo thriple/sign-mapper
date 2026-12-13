@@ -2,6 +2,9 @@ package com.signmapper.app.ar
 
 import android.media.Image
 import com.google.ar.core.Camera
+import com.google.ar.core.Frame
+import com.signmapper.app.geo.DepthImage
+import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.min
@@ -24,6 +27,8 @@ class CapturedKeyframe(
     val intrinsics: FloatArray, // fx, fy, cx, cy in pixels of this image
     val timestampNs: Long,
     val sharpness: Float,
+    /** ARCore's raw depth for this frame (for cleaning points, geo/PointClean.kt), if it had any. */
+    val depth: DepthImage? = null,
 ) {
     /** NV21 (Y, then interleaved V/U) for JPEG encoding. Call off the render thread. */
     fun toNv21(): ByteArray {
@@ -71,7 +76,7 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
     }
 
     /** [exposureNs]: the frame's exposure time. */
-    fun consider(image: Image, camera: Camera, timestampNs: Long, exposureNs: Long) {
+    fun consider(frame: Frame, image: Image, camera: Camera, timestampNs: Long, exposureNs: Long) {
         if (windowStart == 0L) windowStart = timestampNs
         val blurPx = turnRate * (exposureNs / 1e9f) * camera.imageIntrinsics.focalLength[0] * image.width / camera.imageIntrinsics.imageDimensions[0]
         var score: Float? = null
@@ -80,7 +85,7 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
             val s = sharpness(image)
             score = s
             val b = best
-            if (s >= median() * 0.5f && (b == null || s > b.sharpness)) best = grab(image, camera, timestampNs, s)
+            if (s >= median() * 0.5f && (b == null || s > b.sharpness)) best = grab(frame, image, camera, timestampNs, s)
         }
         if (timestampNs - windowStart >= WINDOW_NS) {
             finishWindow(score)
@@ -155,7 +160,37 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
             return if (n == 0) 0f else (sum / n).toFloat()
         }
 
-        private fun grab(image: Image, camera: Camera, timestampNs: Long, score: Float): CapturedKeyframe {
+        /** Copies the frame's raw depth and confidence (about 160 x 90, a few hundred µs), or null. */
+        private fun grabDepth(frame: Frame, camera: Camera): DepthImage? = try {
+            frame.acquireRawDepthImage16Bits().use { depth ->
+                frame.acquireRawDepthConfidenceImage().use { conf ->
+                    val w = depth.width
+                    val h = depth.height
+                    val intr = camera.textureIntrinsics
+                    val dims = intr.imageDimensions
+                    val dp = depth.planes[0]
+                    val db = dp.buffer.order(ByteOrder.LITTLE_ENDIAN)
+                    val cp = conf.planes[0]
+                    val cb = cp.buffer
+                    val mm = ShortArray(w * h)
+                    val cf = ByteArray(w * h)
+                    for (v in 0 until h) for (u in 0 until w) {
+                        mm[v * w + u] = db.getShort(v * dp.rowStride + u * dp.pixelStride)
+                        cf[v * w + u] = cb.get(v * cp.rowStride + u * cp.pixelStride)
+                    }
+                    DepthImage(
+                        w, h,
+                        intr.focalLength[0] * w / dims[0], intr.focalLength[1] * h / dims[1],
+                        intr.principalPoint[0] * w / dims[0], intr.principalPoint[1] * h / dims[1],
+                        mm, cf,
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            null // depth off or not ready
+        }
+
+        private fun grab(frame: Frame, image: Image, camera: Camera, timestampNs: Long, score: Float): CapturedKeyframe {
             val pose = camera.pose
             val q = pose.rotationQuaternion
             val intr = camera.imageIntrinsics
@@ -181,7 +216,7 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
                 y, plane(1), plane(2), image.planes[1].rowStride, image.planes[1].pixelStride, w, h,
                 floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]),
                 floatArrayOf(intr.focalLength[0] * sx, intr.focalLength[1] * sy, intr.principalPoint[0] * sx, intr.principalPoint[1] * sy),
-                timestampNs, score,
+                timestampNs, score, grabDepth(frame, camera),
             )
         }
     }

@@ -289,3 +289,21 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - Checks: synthetic 5 × 4 m room turned 30° with a door, a table and strays (6 faces, door open,
   table and strays gone); scan 7 (cluttered office): floor and two walls found, 26k of 74k
   points kept, 0.5 s on the desktop.
+
+## 2026-12-13: Cleaner points (user: "the points could be cleaned up better")
+
+- The user chose sightings, averaging and see-through clearing now; TSDF fusion later if walls
+  still look fuzzy (TSDF output can seed splats just like points, with better surface directions).
+- **Averaging**: each 4 cm cube's point is the running mean of all its samples (was: the first).
+- **Sightings**: frames that measured each point (`hits.bin`). A point from one frame goes unless a
+  keyframe's depth puts it on a measured surface: with depth sampled about twice a second, a quick
+  pass can see a real wall in only one depth frame, so hits alone would thin walls.
+- **See-through**: needs depth independent of the points (a stray point is its own nearest
+  surface in a depth map made from points), so each keyframe now saves ARCore's raw depth and
+  confidence (`kf_NNNN.depth`, ~40 KB). Same margins as Clear haze: in front by max(15 cm, 8%) in
+  2+ frames and more often than on the surface → removed.
+- Done once when a scan is finished, after drift correction, by rewriting the point files (so the
+  viewer, training, Clear haze and exports all get it with no extra code); the full set is kept as
+  `*.full.bin`. Old scans have no hits or depth and are left alone. A finished scan's `pause()` no
+  longer re-saves points (it would have undone the cleaning).
+- Checked here only with unit tests (synthetic wall and cameras); untested on real scans.

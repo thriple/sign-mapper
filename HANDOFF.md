@@ -35,7 +35,7 @@ _Last updated: 2026-12-10_
 - Shared HTML with splats: works, sent to an Android phone and an iPhone.
 - Still open: linked rooms, redoing the fountain scan.
 - **Flat Surface mode released for testing** (View options → Flat surfaces, DECISIONS.md 2026-12-13). Ask: are the right walls found on a simple room, does Redo with it on give cleaner walls, what's wrong on cluttered rooms.
-- User question (2026-12-13): can the raw points be cleaned up better, do points have confidence ratings? Answered in chat; see DECISIONS.md if anything was agreed.
+- **Cleaner points** (build 82+, DECISIONS.md 2026-12-13): averaging, sightings, see-through clearing on finishing a scan. Untested on the phone. Ask for a raw zip of a new scan: it has `points.full.bin` (before) and `points.bin` (after), `hits.bin` and the keyframe depth files, so the effect can be checked here. TSDF fusion is the next step if walls still look fuzzy.
 
 ## History and older checklists
 
