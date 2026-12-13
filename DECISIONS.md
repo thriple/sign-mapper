@@ -327,3 +327,14 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - Checked with unit tests (synthetic room, 48 frames with 2 cm noise: median 6 mm off the walls,
   a one-frame fake surface leaves nothing). Not timed on the phone: the viewer opened straight after
   finishing waits for the fusion (estimate 10–20 s for a 3-minute scan).
+
+## 2026-12-14: Scan 11 (desk, build 83): first real test of cleaning and fusion
+
+- User: "a LOT cleaner both with the points and splats".
+- 358 depth frames (160 × 90), 70 keyframes with depth. Captured 26.8k points; hits: 12.5% seen in
+  one frame, 70% in 5+ (median 10). Cleaning removed 1,052 (4%): little visible change by itself
+  (local-plane roughness 15.6 → 15.7 mm, isolated points 2.7% → 2.7%).
+- Fusion: 23.5k points, roughness **3.9 mm** (4× flatter), isolated 0.1%. Covers 80% of the captured
+  points within 5 cm (94% within 10 cm); the gaps are less-seen spots (median 7 frames vs 13).
+  If gaps matter, lower `extract(minWeight)` from 3 to 2.
+- Fusion is the step that made the difference; keep it on by default.
