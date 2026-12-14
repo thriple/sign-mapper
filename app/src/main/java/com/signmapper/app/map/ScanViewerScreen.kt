@@ -101,6 +101,7 @@ import com.signmapper.app.splat.OrbitCamera
 import com.signmapper.app.splat.SplatBar
 import com.signmapper.app.splat.Haze
 import com.signmapper.app.geo.FlatFaces
+import com.signmapper.app.geo.PlanAngle
 import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatGlView
 import com.signmapper.app.splat.SplatJobs
@@ -205,47 +206,8 @@ private fun prepare(points: FloatArray, colors: IntArray?): Prepared {
     for (j in 0 until k / 3) {
         r = max(r, hypot(hypot(sample[j * 3] - c[0], sample[j * 3 + 1] - c[1]), sample[j * 3 + 2] - c[2]))
     }
-    val angle = wallAngle(sample, k / 3, lo, hi)
+    val angle = PlanAngle.wallAngle(sample, k / 3, lo, hi)
     return Prepared(plan, sample.copyOf(k), sampleColors, angle, floorY, ceilY, c, max(r, 1f), points, colors)
-}
-
-/**
- * The turn (-44 to 45 degrees) that lines the walls up with the screen: walls are long straight runs
- * of points, so when they line up, the counts per column and per row bunch into a few sharp peaks.
- */
-private fun wallAngle(sample: FloatArray, n: Int, lo: Float, hi: Float): Float {
-    val xs = FloatArray(n); val zs = FloatArray(n)
-    var m = 0
-    for (j in 0 until n) {
-        val y = sample[j * 3 + 1]
-        if (y < lo || y > hi) continue
-        xs[m] = sample[j * 3]; zs[m] = sample[j * 3 + 2]; m++
-    }
-    if (m < 50) return 0f
-    var mx = 0f; var mz = 0f
-    for (j in 0 until m) { mx += xs[j]; mz += zs[j] }
-    mx /= m; mz /= m
-    var rad = 0f
-    for (j in 0 until m) rad = max(rad, hypot(xs[j] - mx, zs[j] - mz))
-    val bins = 2000
-    val bin = max(0.05f, 2f * rad / (bins - 1))
-    val hx = IntArray(bins); val hz = IntArray(bins)
-    var best = 0
-    var bestScore = -1L
-    for (deg in 0 until 90) {
-        val a = Math.toRadians(deg.toDouble())
-        val c = cos(a).toFloat(); val sn = sin(a).toFloat()
-        hx.fill(0); hz.fill(0)
-        for (j in 0 until m) {
-            val dx = xs[j] - mx; val dz = zs[j] - mz
-            hx[((c * dx - sn * dz + rad) / bin).toInt().coerceIn(0, bins - 1)]++
-            hz[((sn * dx + c * dz + rad) / bin).toInt().coerceIn(0, bins - 1)]++
-        }
-        var score = 0L
-        for (b in 0 until bins) score += hx[b].toLong() * hx[b] + hz[b].toLong() * hz[b]
-        if (score > bestScore) { bestScore = score; best = deg }
-    }
-    return (if (best > 45) best - 90 else best).toFloat() // the smallest turn that lines the walls up
 }
 
 /** Which way a photo was facing, on the floor plane (x, z). */
@@ -584,7 +546,7 @@ fun ScanViewerScreen(
                         val cur = s ?: return
                         export(save, "application/zip", "Export scan") {
                             File(sharedDir(context), "Memap_${safeName(cur.name)}.zip").also { out ->
-                                out.outputStream().use { scanStore.exportZip(cur.id, it) }
+                                out.outputStream().use { scanStore.exportZip(cur.id, it) { id -> markedJpeg(photoStore, id) } }
                             }
                         }
                     }
@@ -1062,6 +1024,18 @@ private fun shareFile(context: Context, file: File, mime: String, title: String)
     context.startActivity(Intent.createChooser(send, title))
 }
 
+/** A photo with its marks drawn on, at up to 1600 px, as JPEG (for the HTML view and the zip). */
+private fun markedJpeg(photoStore: PhotoStore, photoId: String): ByteArray? =
+    photoStore.load(photoId)?.let { doc ->
+        val full = photoStore.renderMarked(doc)
+        val k = min(1f, 1600f / max(full.width, full.height))
+        val small = if (k < 1f) Bitmap.createScaledBitmap(full, (full.width * k).toInt(), (full.height * k).toInt(), true) else full
+        val bytes = java.io.ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+        if (small !== full) small.recycle()
+        full.recycle()
+        bytes
+    }
+
 /**
  * Writes a one-file 3D viewer of what the viewer shows (trimmed points, linked scans if shown,
  * pins, markers and the marked photos at up to 1600 px). Call off the main thread.
@@ -1079,18 +1053,7 @@ private fun writeHtmlViewer(
 ): File {
     val template = context.assets.open("viewer/viewer.html").bufferedReader().use { it.readText() }
     fun asset(path: String) = context.assets.open(path).bufferedReader().use { it.readText() }
-    val photoData = photos.map { ph ->
-        val jpeg = photoStore.load(ph.photoId)?.let { doc ->
-            val full = photoStore.renderMarked(doc)
-            val k = min(1f, 1600f / max(full.width, full.height))
-            val small = if (k < 1f) Bitmap.createScaledBitmap(full, (full.width * k).toInt(), (full.height * k).toInt(), true) else full
-            val bytes = java.io.ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
-            if (small !== full) small.recycle()
-            full.recycle()
-            bytes
-        }
-        ExportPhoto(ph.x, ph.y, ph.z, jpeg)
-    }
+    val photoData = photos.map { ph -> ExportPhoto(ph.x, ph.y, ph.z, markedJpeg(photoStore, ph.photoId)) }
     val html = HtmlExport.build(
         template, name, p.points, p.colors,
         pins.map { ExportPin(it.x, it.y, it.z, pinLabel(it), it.color) },

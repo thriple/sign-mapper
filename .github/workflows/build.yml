@@ -61,6 +61,12 @@ jobs:
           set -o pipefail
           gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace 2>&1 | tee build.log
 
+      # Memap Desktop shares the app's pure-Kotlin code: check it still builds and passes its tests.
+      - name: Desktop app compiles
+        run: |
+          set -o pipefail
+          gradle -p desktop build --stacktrace 2>&1 | tee -a build.log
+
       # Put compile errors in an annotation on the check run, readable through the API.
       - name: Report build errors
         if: failure()
@@ -88,3 +94,74 @@ jobs:
           --title "Memap build ${{ github.run_number }}"
           --notes "Built from ${{ github.ref_name }} @ ${{ github.sha }}. Open this page on your phone, download the APK below and tap it to install."
           --latest
+
+  # Memap Desktop (desktop/) for Mac (Apple silicon) and Windows, with the splat trainer built for
+  # each: manual runs only (the Rust build takes a while), attached to the release when there is one.
+  desktop:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: mac
+            exe: memap-splat-train
+          - os: windows-latest
+            platform: windows
+            exe: memap-splat-train.exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.3.1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Build splat trainer
+        working-directory: native
+        run: cargo build --release -p memap-splat --bin memap-splat-train
+
+      - name: Build app
+        run: gradle -p desktop installDist --stacktrace
+
+      # The trainer goes next to the app's jar, where the app looks for it.
+      - name: Package
+        run: |
+          lib=desktop/build/install/memap-desktop/lib
+          cp "native/target/release/${{ matrix.exe }}" "$lib/"
+          args=(--input "$lib" --main-jar memap-desktop.jar --main-class com.signmapper.desktop.MainKt
+                --name "Memap Desktop" --app-version "1.0.${{ github.run_number }}" --dest dist)
+          if [ "${{ matrix.platform }}" = mac ]; then
+            jpackage "${args[@]}" --type dmg
+            mv dist/*.dmg "memap-desktop-${{ github.run_number }}-mac.dmg"
+          else
+            jpackage "${args[@]}" --type app-image
+            (cd dist && 7z a "../memap-desktop-${{ github.run_number }}-windows.zip" "Memap Desktop")
+          fi
+          ls -la memap-desktop-*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: memap-desktop-${{ matrix.platform }}
+          path: memap-desktop-*
+
+      - name: Attach to the release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "build-${{ github.run_number }}" memap-desktop-* --repo "${{ github.repository }}" --clobber

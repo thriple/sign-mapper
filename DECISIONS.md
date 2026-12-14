@@ -374,3 +374,29 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   centres. With 3+, a marker more than 25 cm from where the others put it is dropped and the rest
   refitted; with 2 that disagree, the first is used, as before.
 - Unit-tested (`AlignTest`, `DriftTest`); the view gate and size check are untested on the phone.
+
+## 2026-12-14: Memap Desktop (user: use the Mac Mini M4 / RTX 3050 PC to make the shared view)
+
+- User's picks: a simple window, train new splats (not reuse the phone's), Mac and Windows together,
+  a folder plus a single-file HTML.
+- **Kotlin on the JVM with Swing**, compiling the app's pure-Kotlin files in place (no copies), so
+  points, cropping, Flat surfaces, colour matching, haze and the HTML page match the phone by
+  construction. **The trainer is the same Rust code** (`memap-splat-train`), built natively per
+  platform; wgpu picks Metal or Vulkan/DX12. The app copies it into its work folder before running
+  it, so it is executable and carries no macOS quarantine from the app bundle.
+- **Packaging with jpackage** (bundles its own Java): a dmg for Mac, a zipped app folder for Windows
+  (an installer would need WiX). Unsigned: Mac users use Open / Open Anyway, Windows users
+  "Run anyway". Built only on manual workflow runs, since the Rust build is slow; pushes only check
+  that `desktop/` compiles and passes its tests.
+- **Settings**: 1920 px (the keyframes' full size; the phone uses 960), SH degree 1 as on the phone
+  (the HTML view draws colour without view dependence anyway), no checkpoints. Quality picks only
+  steps and the splat cap. Speeds on the user's machines are unknown, so no minutes are promised
+  up front; time left is shown once training runs.
+- **The HTML view applies Clear haze** at the scan's slider level, which the phone's HTML file
+  doesn't (HANDOFF asked whether it should). Splats are matched to haze scores by their exact centre.
+- **Folder layout**: `index.html` links `photos/photo_NN.jpg` (relative paths load from a local
+  folder), so the page stays smaller and the photos are plain files; the one-file copy embeds them.
+  Data stays inline in both pages (no separate data file to lose).
+- **Photos in the zip**: the phone now adds each photo with its marks drawn on (the same rendering
+  as the HTML share), so the desktop page can show them.
+

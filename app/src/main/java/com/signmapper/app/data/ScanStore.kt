@@ -682,7 +682,7 @@ class ScanStore(context: Context) {
      * With keyframes, also keyframes/ and a Nerfstudio transforms.json, so the zip is a dataset
      * that splat trainers (Brush, Nerfstudio) open directly. With trained splats, also splats.ply.
      */
-    fun exportZip(id: String, out: OutputStream) {
+    fun exportZip(id: String, out: OutputStream, markedPhoto: (photoId: String) -> ByteArray? = { null }) {
         val pts = loadPoints(id)
         val colors = loadColors(id)?.takeIf { it.size == pts.size / 3 }
         ZipOutputStream(out.buffered()).use { zip ->
@@ -721,6 +721,13 @@ class ScanStore(context: Context) {
                 zip.closeEntry()
                 zip.putNextEntry(ZipEntry("transforms.json"))
                 zip.write(Transforms.nerfstudio(frames, "points.ply").toByteArray())
+                zip.closeEntry()
+            }
+            // The scan's photos with their marks drawn on (photos/<photoId>.jpg), for Memap Desktop.
+            for (ph in load(id)?.photos.orEmpty()) {
+                val jpeg = runCatching { markedPhoto(ph.photoId) }.getOrNull() ?: continue
+                zip.putNextEntry(ZipEntry("photos/${ph.photoId}.jpg"))
+                zip.write(jpeg)
                 zip.closeEntry()
             }
             splatsFile(id).takeIf { it.exists() }?.let { f ->

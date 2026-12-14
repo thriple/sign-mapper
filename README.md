@@ -23,6 +23,20 @@ When it's ready, the viewer's 3D view gets a **Splats** chip, with pins, photos 
 
 For good splats: walk slowly, turn slowly (the app says "Turn slower" when frames come out blurred), and look at things from several places, not only from the middle of the room. Views from where you never stood stay soft.
 
+## Memap Desktop (Windows and Mac)
+
+A small computer app that makes the same shareable 3D view as the phone, but trains new, sharper splats on the computer's graphics card (an Apple-silicon Mac or a PC with an NVIDIA/AMD card).
+
+1. On the phone: open the scan, Share, **Save raw scan data to Downloads**, and copy the zip to the computer.
+2. Open Memap Desktop, drop the zip on the window (or Choose…), pick Quick, Good or Best, and press **Make 3D view**.
+3. It writes a folder next to the zip: `index.html` (open it in a browser; photos sit in `photos/`), a single-file `.html` copy that's easy to send, and `splats.ply`.
+
+Downloads are on each release page: `memap-desktop-N-mac.dmg` and `memap-desktop-N-windows.zip`. They aren't signed:
+- **Mac**: drag Memap Desktop to Applications; the first time, right-click it and choose Open. If macOS still refuses, open System Settings → Privacy & Security and press **Open Anyway**.
+- **Windows**: unzip anywhere and run `Memap Desktop.exe` in the folder; if SmartScreen warns, choose **More info → Run anyway**.
+
+Clear haze and Flat surfaces follow the scan's settings from the phone; Trimmed is always on. Photos appear in the view for zips saved from build 94 on.
+
 ## Placing markers (for linking scans)
 
 Print `markers/Memap-markers.pdf` at 100%, one marker per page (markers 1–8, 7.5 in). For a bag-friendly set, print `markers/Memap-markers-small.pdf` (markers 9–16, 4 in, two per page); they work the same but need you about half a metre away. Big and small can be mixed. No measuring: the app finds each marker's position while scanning.

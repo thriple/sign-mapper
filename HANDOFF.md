@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-14_
 
 ## Where we are
 
@@ -11,6 +11,8 @@ _Last updated: 2026-12-10_
 - Work is on branch `claude/intelligent-wright-4596xi` (earlier: `claude/practical-wright-kh3c6r`); the workflow builds every branch.
 
 ## Start here next session
+
+**Memap Desktop** (`desktop/`, 2026-12-14, DECISIONS.md): Mac and Windows app that turns a phone scan zip into the shared 3D view, training new splats on the computer's GPU. Built and tested here on scan 11 (with the phone's splats and a stand-in trainer; no GPU in the container), so the real trainer has only run on CI builds. Ask the user: does it open on the Mac Mini M4 and the RTX 3050 PC, how long Quick/Good/Best take, do the splats look sharper than the phone's, and do photos show (needs a zip saved from build 94+). If the Mac build is refused as "damaged", the fix is `xattr -dr com.apple.quarantine "/Applications/Memap Desktop.app"`.
 
 **Phase 4 plan: `SPLAT_PLAN.md`.** Stages 1–4 are released (training on the phone works: 2 min 29 s on build 34; the in-app Splats view, colour-matched keyframes and fixed focus are new in this release and untested on the phone). Ask the user: does the Splats chip show the room, how smooth is it, do pins/photos line up on top; get the export zip of a new scan made on this release (it includes `splats.ply`). Build 39 crashed on a long training run (user, no details yet); build 40+ catches trainer panics, stops crash loops and records `splat/crash.txt` (DECISIONS.md). Ask for the status line text after a failed long run and the splat count it reached. Build 39 added a training-time choice (2½–60 min) and splat cropping (DECISIONS.md); ask whether a long run looks sharper on the phone and how far the time estimate is off. Stage 5 (splats in the shared HTML file) is released in build 47, not yet tried on the phone. Linked scans' splats are built too (untested with real linked rooms; the user's linked-rooms test is still pending). Next: stage 6 checks and tuning on a new scan.
 

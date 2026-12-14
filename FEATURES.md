@@ -88,6 +88,14 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] **Clear haze** slider (View options, splat section): Off, then 1–5. Hides splats floating in space the camera saw through to a measured surface (`splat/Haze.kt`; scored once per scan in a few seconds, kept in `splat/haze.bin`). Remembered per scan. Viewer only: the shared HTML file still has every splat.
 - [x] **Splats in the shared HTML file** (stage 5): "Share 3D view" includes the trained splats (cropped like the view when Trimmed is on), shown with the app's own shaders in any WebGL2 browser; a Splats/Points button switches, the top view uses points, and browsers without WebGL2 get points. Scan 8: 144k splats packed into 2.4 MB, page 4.5 MB.
 
+## Memap Desktop (Windows, Mac; built 2026-12-14, untested on the user's computers)
+- [x] Small window (`desktop/`): drop or choose a scan zip, pick Quick / Good / Best (5,000 / 15,000 / 30,000 steps, up to 300k / 600k / 1M splats, full-size 1920 px keyframes), Make 3D view, progress and time left, Cancel, Open view, Show folder.
+- [x] Same steps as the phone: depth-fusion points when the scan uses them, trimmed, Flat surfaces if on, starting splats, colour-matched keyframes, then training with the bundled trainer on the GPU (Metal on Mac, Vulkan/DX12 on Windows).
+- [x] Output folder `<scan name> 3D`: `index.html` with photos linked from `photos/`, a one-file `.html` with photos inside, and `splats.ply`. Splats are cropped like Trimmed and cleared at the scan's Clear haze level (the phone's HTML file doesn't apply Clear haze).
+- [x] Without the trainer or enough keyframes, it uses the splats trained on the phone if the zip has them, else points only.
+- [x] Phone: the raw scan zip now includes the photos with their marks drawn on (`photos/<id>.jpg`, up to 1600 px).
+- [x] Release builds attach `memap-desktop-N-mac.dmg` (Apple silicon) and `memap-desktop-N-windows.zip`.
+
 ## Other
 - [x] Build number shown next to "Memap" on the home screen (the GitHub build that made the APK).
 - [x] App icon from the user's "M" artwork (text removed, cropped for the round mask).

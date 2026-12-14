@@ -8,7 +8,8 @@ import kotlin.math.roundToInt
 
 class ExportPin(val x: Float, val y: Float, val z: Float, val label: String, val color: Int)
 class ExportMarker(val number: Int, val x: Float, val y: Float, val z: Float)
-class ExportPhoto(val x: Float, val y: Float, val z: Float, val jpeg: ByteArray?)
+/** A photo: embedded from [jpeg], or else linked by [src] (a path next to the page, for Memap Desktop's folder). */
+class ExportPhoto(val x: Float, val y: Float, val z: Float, val jpeg: ByteArray?, val src: String? = null)
 
 /**
  * Builds a single self-contained HTML page (template in assets/viewer/viewer.html) that shows a scan
@@ -74,7 +75,7 @@ object HtmlExport {
             "{\"number\":${it.number},\"x\":${it.x},\"y\":${it.y},\"z\":${it.z}}"
         }).append(']')
         sb.append(",\"photos\":[").append(photos.joinToString(",") {
-            val img = it.jpeg?.let { j -> "\"data:image/jpeg;base64," + b64.encodeToString(j) + "\"" } ?: "null"
+            val img = it.jpeg?.let { j -> "\"data:image/jpeg;base64," + b64.encodeToString(j) + "\"" } ?: it.src?.let { str(it) } ?: "null"
             "{\"x\":${it.x},\"y\":${it.y},\"z\":${it.z},\"img\":$img}"
         }).append(']')
         sb.append(",\"splats\":").append(
