@@ -192,6 +192,7 @@ class ArRenderer(
         reportTracking(camera)
         if (camera.trackingState != TrackingState.TRACKING) return
         live.tick(frame.timestamp)
+        if (!live.recording) return // camera only until the user taps Start
         frameNo++
         keyframes.track(camera, frame.timestamp)
 

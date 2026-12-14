@@ -49,6 +49,18 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     var selectedPinId by mutableStateOf<String?>(null)
     /** True while turning too fast for sharp keyframes (the scan shows "Turn slower"). */
     var turnSlower by mutableStateOf(false)
+    /** False until the user taps Start: the camera runs and tracks, but nothing is recorded. */
+    var started by mutableStateOf(false)
+        private set
+    /** [started], for the render thread. */
+    @Volatile var recording = false
+        private set
+
+    fun start() {
+        started = true
+        recording = true
+    }
+
     /** Keyframes saved for splat training (also read by the render thread to stop at the cap). */
     var keyframeCount by mutableIntStateOf(0)
         private set
@@ -60,7 +72,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     @Volatile private var clockStartNs = initial.clockStartNs
 
     fun tick(timestampNs: Long) {
-        if (clockStartNs == 0L) clockStartNs = timestampNs
+        if (clockStartNs == 0L && recording) clockStartNs = timestampNs
         frameNs = timestampNs
     }
 
@@ -145,9 +157,17 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     var finished = false
         private set
 
-    /** Ends the scan and saves everything. */
-    fun finish() {
+    /**
+     * Ends the scan and saves everything; returns false if it was never started, in which case the
+     * empty scan is deleted instead.
+     */
+    fun finish(): Boolean {
         finished = true
+        if (!recording) {
+            val id = scan.id
+            AppState.io.launch { store.delete(id) }
+            return false
+        }
         savePoints()
         save()
         // After the saves above (same queue): straighten out drift if a marker was seen twice, then
@@ -159,6 +179,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
             runCatching { store.cleanPoints(id) }
             runCatching { store.fuseDepth(id) }
         }
+        return true
     }
 
     /** Releases the camera. Call only after the render thread has stopped. */

@@ -175,9 +175,9 @@ private fun App() {
                     photoStore = store,
                     onPhotoTaken = { openId = it },
                     onFinish = {
-                        liveScan.finish()
+                        val kept = liveScan.finish()
                         live = null
-                        viewScanId = liveScan.scan.id
+                        viewScanId = if (kept) liveScan.scan.id else null
                     },
                 )
                 viewId != null -> key(viewId) {

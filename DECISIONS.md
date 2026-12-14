@@ -338,3 +338,11 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   points within 5 cm (94% within 10 cm); the gaps are less-seen spots (median 7 frames vs 13).
   If gaps matter, lower `extract(minWeight)` from 3 to 2.
 - Fusion is the step that made the difference; keep it on by default.
+
+## 2026-12-14: Start button before recording (user: "sometimes I open the camera but I'm not ready")
+
+- Before Start the camera runs and tracks (so the spinner, tracking dot and status still work) but
+  the render loop returns before collecting anything; the scan clock starts at Start. Pin and
+  photo are disabled and the crosshair hidden until then.
+- Closing before Start deletes the scan (nothing could have been recorded), and Home is shown
+  instead of an empty viewer.

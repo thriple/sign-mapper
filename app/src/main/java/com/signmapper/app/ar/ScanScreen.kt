@@ -208,7 +208,7 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
         }
 
         // Crosshair: pins go where it points.
-        Canvas(Modifier.align(Alignment.Center).size(44.dp)) {
+        if (live.started) Canvas(Modifier.align(Alignment.Center).size(44.dp)) {
             val c = Offset(size.width / 2, size.height / 2)
             val col = if (live.tracking) Color.White else Ui.Muted
             drawCircle(Color.Black.copy(alpha = 0.5f), radius = 15.dp.toPx(), center = c, style = Stroke(4.dp.toPx()))
@@ -229,7 +229,11 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).background(if (live.tracking) Ui.Good else Ui.Warn, CircleShape))
                     Text(
-                        if (live.tracking) "  ${live.keyframeCount} frames" else "  ${live.status}",
+                        when {
+                            !live.tracking -> "  ${live.status}"
+                            !live.started -> "  Ready: nothing is recorded until Start"
+                            else -> "  ${live.keyframeCount} frames"
+                        },
                         color = if (live.tracking) Color.White else Ui.Warn,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -274,14 +278,14 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(onClick = { live.wantPin = true }, enabled = live.tracking, modifier = Modifier.height(56.dp)) {
+                    Button(onClick = { live.wantPin = true }, enabled = live.tracking && live.started, modifier = Modifier.height(56.dp)) {
                         Icon(Icons.Filled.AddLocationAlt, null)
                         Spacer(Modifier.width(6.dp))
                         Text("Pin")
                     }
                     FilledIconButton(
                         onClick = { live.wantPhoto = true },
-                        enabled = live.tracking && !saving,
+                        enabled = live.tracking && live.started && !saving,
                         modifier = Modifier.size(72.dp),
                         shape = CircleShape,
                         colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black),
@@ -306,6 +310,15 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
                 Spacer(Modifier.height(12.dp))
                 Text(live.status, color = Color.White, style = MaterialTheme.typography.bodyMedium)
             }
+        }
+
+        // Recording waits for Start, so opening the camera early records nothing.
+        if (started && !live.started && error == null) {
+            Button(
+                onClick = { live.start() },
+                modifier = Modifier.align(Alignment.Center).size(width = 200.dp, height = 88.dp),
+                shape = RoundedCornerShape(44.dp),
+            ) { Text("Start", style = MaterialTheme.typography.headlineMedium) }
         }
 
         error?.let { msg ->
