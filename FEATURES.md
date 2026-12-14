@@ -61,7 +61,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 
 ## Phase 3: Markers (planned)
 - [x] Printable black-and-white markers: `markers/Memap-markers.pdf`, 8 markers, one per US Letter page (pattern 7.5 in wide). Made by `tools/make_markers.py`; the app's copies are in `app/src/main/assets/markers/`.
-- [x] **Small markers** 9–16 (4 in, two per page, `markers/Memap-markers-small.pdf`, build 89+): same use as 1–8, found from about half a metre; the app knows each marker's size from its number (`markerWidth`).
+- [x] **Small markers** 9–16 (4 in, two per page, `markers/Memap-markers-small.pdf`, build 90+): same use as 1–8, found from about half a metre; the app knows each marker's size from its number (`markerWidth`).
 - [x] Marker recognition during a live scan (ARCore Augmented Images, 7.5 in patterns): "Marker N found", orange label in the camera view, marker numbers in the status line; latest position saved with the scan.
 - [x] Markers shown in the viewer (orange numbered squares, plan and 3D).
 - [x] **Linked scans**: scans that share a marker (directly or through other scans) can be shown together in the viewer, moved into place (turn about the vertical + shift). Their pins and photos show too; photos open on tap; their pins are edited from their own scan.
