@@ -44,8 +44,9 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 
 | File | What |
 |---|---|
-| `tools/make_markers.py` | Generates the markers (seeded, reproducible). Run from the repo root. |
+| `tools/make_markers.py` | Generates the markers, big 1–8 and small 9–16 (seeded, reproducible). Run from the repo root. |
 | `markers/Memap-markers.pdf` | Print file: 8 markers, one per US Letter page, print at 100%. |
+| `markers/Memap-markers-small.pdf` | Print file: small markers 9–16 (4 in), two per US Letter page, print at 100%. |
 | `app/src/main/assets/markers/marker_NN.png` | The same patterns, bundled for the app's future marker tracking (printed width 0.1905 m). |
 
 ## Data on the phone

@@ -346,3 +346,12 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   photo are disabled and the crosshair hidden until then.
 - Closing before Start deletes the scan (nothing could have been recorded), and Home is shown
   instead of an empty viewer.
+
+## 2026-12-14: Small markers 9–16 (user: 4 in markers are easier to carry)
+
+- A second set of new patterns (9–16) at 4 in, rather than shrinking 1–8: markers already printed
+  at 7.5 in would otherwise be measured wrong. ARCore needs each image's true width, so the width
+  comes from the number (`markerWidth`: 9+ is 4 in). Same generator and seeds; 1–8 unchanged
+  (byte-identical PNGs). The marker database cache key changed so phones rebuild it.
+- Trade-off: found from about half the distance (~0.5 m), and each sighting's position and angle
+  rest on fewer pixels, so fixes from small markers are a little less exact.

@@ -1,8 +1,12 @@
 """Makes the printable Memap AR markers.
 
 Writes:
-  markers/Memap-markers.pdf                      one marker per US Letter page, print at 100%
+  markers/Memap-markers.pdf                      markers 1-8, 7.5 in, one per US Letter page, print at 100%
+  markers/Memap-markers-small.pdf                markers 9-16, 4 in, two per US Letter page, print at 100%
   app/src/main/assets/markers/marker_NN.png      the same patterns, for the app's marker tracking
+
+The app knows each marker's printed width from its number (LiveScan.markerWidth): 1-8 are
+7.5 in, 9-16 are 4 in.
 
 The patterns are seeded, so running this again gives identical markers. Printed markers and
 the app's copies must match, so don't change a pattern once it has been printed and used.
@@ -16,6 +20,8 @@ import random
 from PIL import Image, ImageDraw, ImageFont
 
 COUNT = 8
+SMALL = range(9, 17)
+SMALL_IN = 4.0                            # printed width of markers 9-16, inches (101.6 mm)
 DPI = 300
 PAGE = (int(8.5 * DPI), int(11 * DPI))   # US Letter
 PATTERN_IN = 7.5                          # printed pattern width, inches (190.5 mm)
@@ -84,6 +90,22 @@ def page(n: int, pat: Image.Image) -> Image.Image:
     return im
 
 
+def small_page(numbers, pats) -> Image.Image:
+    """Two 4 in markers on one Letter page, each with its number and the print check."""
+    im = Image.new("L", PAGE, 255)
+    d = ImageDraw.Draw(im)
+    size = int(SMALL_IN * DPI)
+    left = (PAGE[0] - size) // 2
+    small = ImageFont.truetype(FONT_REG, 36)
+    for k, (n, pat) in enumerate(zip(numbers, pats)):
+        top = int(0.6 * DPI) + k * int(5.2 * DPI)
+        d.text((left, top - int(0.3 * DPI)), f"Memap marker {n} (small)", font=ImageFont.truetype(FONT, 56), fill=0)
+        im.paste(pat.resize((size, size), Image.LANCZOS), (left, top))
+        d.text((left, top + size + 20), "Print at 100% (\"Actual size\"). The pattern must measure 4 in (101.6 mm) wide.", font=small, fill=0)
+        d.text((left, top + size + 70), "Seen from about half a metre (big markers 1-8: about a metre). Keep it flat.", font=small, fill=0)
+    return im
+
+
 def main():
     os.makedirs("markers", exist_ok=True)
     os.makedirs("app/src/main/assets/markers", exist_ok=True)
@@ -93,7 +115,15 @@ def main():
         pat.resize((1024, 1024), Image.LANCZOS).save(f"app/src/main/assets/markers/marker_{n:02d}.png", optimize=True)
         pages.append(page(n, pat).convert("RGB"))
     pages[0].save("markers/Memap-markers.pdf", save_all=True, append_images=pages[1:], resolution=DPI)
-    print(f"wrote {COUNT} markers")
+    small = list(SMALL)
+    pats = []
+    for n in small:
+        pat = pattern(n)
+        pat.resize((1024, 1024), Image.LANCZOS).save(f"app/src/main/assets/markers/marker_{n:02d}.png", optimize=True)
+        pats.append(pat)
+    spages = [small_page(small[i:i + 2], pats[i:i + 2]).convert("RGB") for i in range(0, len(small), 2)]
+    spages[0].save("markers/Memap-markers-small.pdf", save_all=True, append_images=spages[1:], resolution=DPI)
+    print(f"wrote {COUNT} + {len(small)} markers")
 
 
 if __name__ == "__main__":

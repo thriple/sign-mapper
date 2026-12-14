@@ -390,8 +390,11 @@ private const val MAX_DEPTH_FRAMES = 2400
 /** Cap on logged marker sightings per scan (about 15 minutes of a marker in view). */
 private const val MAX_SIGHTINGS = 1000
 
-/** Printed width of the marker patterns (tools/make_markers.py: 7.5 in). */
-const val MARKER_WIDTH_M = 0.1905f
+/**
+ * Printed width of a marker pattern, from its number (tools/make_markers.py): 1-8 are 7.5 in
+ * (190.5 mm), 9-16 the small set at 4 in (101.6 mm).
+ */
+fun markerWidth(n: Int): Float = if (n >= 9) 0.1016f else 0.1905f
 
 /** The bundled marker patterns (assets/markers/marker_NN.png), named "marker_N". Null if none load. */
 private fun markerDatabase(activity: Activity, session: Session): AugmentedImageDatabase? {
@@ -399,7 +402,7 @@ private fun markerDatabase(activity: Activity, session: Session): AugmentedImage
     if (names.isEmpty()) return null
     // ARCore analyses each pattern when it's added, which took seconds on every new scan (on the
     // main thread, before the screen could even show). Build it once and keep it ready-made.
-    val cache = java.io.File(activity.filesDir, "markers-${names.joinToString(",").hashCode()}.imgdb")
+    val cache = java.io.File(activity.filesDir, "markers-${(names.joinToString(",") + "|small9").hashCode()}.imgdb")
     if (cache.exists()) {
         runCatching { cache.inputStream().use { return AugmentedImageDatabase.deserialize(session, it) } }
         cache.delete()
@@ -410,7 +413,7 @@ private fun markerDatabase(activity: Activity, session: Session): AugmentedImage
         val n = file.removePrefix("marker_").removeSuffix(".png").toIntOrNull() ?: continue
         val bmp = activity.assets.open("markers/$file").use { BitmapFactory.decodeStream(it) } ?: continue
         try {
-            db.addImage("marker_$n", bmp, MARKER_WIDTH_M)
+            db.addImage("marker_$n", bmp, markerWidth(n))
             added++
         } catch (e: Exception) {
             // ARCore rejected this pattern (too few features); the others still work.

@@ -25,7 +25,7 @@ For good splats: walk slowly, turn slowly (the app says "Turn slower" when frame
 
 ## Placing markers (for linking scans)
 
-Print `markers/Memap-markers.pdf` at 100%, one marker per page. No measuring: the app finds each marker's position while scanning.
+Print `markers/Memap-markers.pdf` at 100%, one marker per page (markers 1–8, 7.5 in). For a bag-friendly set, print `markers/Memap-markers-small.pdf` (markers 9–16, 4 in, two per page); they work the same but need you about half a metre away. Big and small can be mixed. No measuring: the app finds each marker's position while scanning.
 
 - **The same marker must be seen by both scans you want linked.** A sheet is visible from one side only, so put it where you can see it from the doorway (for example the hall wall facing a room's door). End one scan by pointing at it from the doorway; start the next scan by pointing at it again.
 - **Any height, any angle, even sideways**; chest height is easiest to aim at. Keep it flat: not folded around a corner, no wrinkles or glare.
