@@ -50,7 +50,7 @@ class ScanFolder(val dir: File) {
         }.filter { File(dir, it.file).exists() }
     }
 
-    /** A photo with its marks drawn on (photos/<id>.jpg, in zips from build 94 on). */
+    /** A photo with its marks drawn on (photos/<id>.jpg, in zips from build 95 on). */
     fun photoFile(id: String): File? = File(dir, "photos/$id.jpg").takeIf { it.exists() }
 
     /** Splats trained on the phone, if the zip has them. */

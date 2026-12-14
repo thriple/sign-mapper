@@ -111,7 +111,7 @@ class Pipeline(
                 folderPhotos += ExportPhoto(ph.x, ph.y, ph.z, null, if (src != null) "photos/$name" else null)
                 embeddedPhotos += ExportPhoto(ph.x, ph.y, ph.z, src?.readBytes())
             }
-            if (info.photos.isNotEmpty() && !photoDir.exists()) log("This zip has no photo pictures (exported before build 94): photo spots only")
+            if (info.photos.isNotEmpty() && !photoDir.exists()) log("This zip has no photo pictures (saved before the phone added them, build 95): photo spots only")
             val pins = info.pins.map { p ->
                 val label = listOfNotNull(p.inches?.let { Measure.formatInches(it) }, p.note.takeIf { it.isNotBlank() }).joinToString(" · ")
                 ExportPin(p.x, p.y, p.z, label, p.color)
