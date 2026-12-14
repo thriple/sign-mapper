@@ -355,3 +355,22 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
   (byte-identical PNGs). The marker database cache key changed so phones rebuild it.
 - Trade-off: found from about half the distance (~0.5 m), and each sighting's position and angle
   rest on fewer pixels, so fixes from small markers are a little less exact.
+
+## 2026-12-14: Marker error correction (user: "go for all 4")
+
+- **Good views only** (`ArRenderer.trackMarkers`): a sighting counts within 10 marker widths
+  (1.9 m big, 1 m small) and within 50° of head-on (the marker's pose +Y is out of the image).
+  Farther or steeper views are where ARCore's reading jitters most.
+- **Averaging**: sightings are logged at every report (twice a second, cap 2500 per scan); a drift
+  visit is the average of its last 1.5 s (`Drift.averagePose`: mean position, sign-aligned mean
+  quaternion), and the marker pose kept for linking is the same running average.
+- **Print-size check**: ARCore refines each marker's printed width as it tracks (`extentX`); after
+  10 sightings, a median more than 8% off the expected width warns once ("reprint at 100%"). Only a
+  warning: ARCore's own estimate already drives the pose, so no rescaling is applied. If ARCore
+  turns out to report the given width unchanged, the check simply never fires.
+- **Linking from every shared marker** (`Align.fit`): with markers at least 0.5 m apart, the turn
+  comes from their positions (least squares on the floor plane), far steadier than one marker's
+  printed direction; closer together, the mean of their directions. The shift lines up their
+  centres. With 3+, a marker more than 25 cm from where the others put it is dropped and the rest
+  refitted; with 2 that disagree, the first is used, as before.
+- Unit-tested (`AlignTest`, `DriftTest`); the view gate and size check are untested on the phone.

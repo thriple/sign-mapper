@@ -41,6 +41,8 @@ class Drift(val anchors: List<Pair<Float, YawTransform>>) {
     companion object {
         /** Sightings of one marker closer together than this (seconds) are one visit. */
         const val VISIT_GAP = 5f
+        /** A visit's pose is the average of its sightings in its last this-many seconds. */
+        const val AVERAGE_WINDOW = 1.5f
         /** Corrections bigger than this are a mistaken sighting, not drift. */
         const val MAX_SHIFT = 1.0f
         const val MAX_TURN = 0.26f // about 15°
@@ -51,17 +53,23 @@ class Drift(val anchors: List<Pair<Float, YawTransform>>) {
 
         /** Null when no marker was seen on two separate visits. */
         fun solve(sightings: List<Sighting>): Drift? {
-            // Each visit is represented by its last sighting: ARCore's estimate has settled by then.
+            // Each visit is represented by the average of its last moments: ARCore's estimate has
+            // settled by then, and averaging a few sightings evens out their jitter.
             class Visit(val number: Int, val last: Sighting)
             val visits = ArrayList<Visit>()
+            fun close(n: Int, run: List<Sighting>) {
+                val end = run.last()
+                val recent = run.filter { end.t - it.t <= AVERAGE_WINDOW }.map { it.pose }
+                visits += Visit(n, Sighting(n, end.t, averagePose(recent)))
+            }
             for ((n, list) in sightings.filter { it.t >= 0f }.groupBy { it.number }) {
                 val sorted = list.sortedBy { it.t }
-                var cur = sorted.first()
+                var run = arrayListOf(sorted.first())
                 for (s in sorted.drop(1)) {
-                    if (s.t - cur.t > VISIT_GAP) visits += Visit(n, cur)
-                    cur = s
+                    if (s.t - run.last().t > VISIT_GAP) { close(n, run); run = arrayListOf() }
+                    run += s
                 }
-                visits += Visit(n, cur)
+                close(n, run)
             }
             val first = HashMap<Int, Visit>()
             val returns = ArrayList<Visit>()
@@ -85,6 +93,24 @@ class Drift(val anchors: List<Pair<Float, YawTransform>>) {
                 drift = Drift(drift.anchors + (r.last.t to c)).also { it.largestCm = maxOf(drift.largestCm, shift * 100f) }
             }
             return drift.takeIf { it.anchors.isNotEmpty() }
+        }
+
+        /**
+         * Average of poses (tx, ty, tz, qx, qy, qz, qw): mean position, and the mean rotation
+         * (quaternions flipped onto one side first, then normalised; fine for nearby rotations).
+         */
+        fun averagePose(poses: List<FloatArray>): FloatArray {
+            if (poses.size == 1) return poses[0].copyOf()
+            val out = FloatArray(7)
+            val ref = poses[0]
+            for (p in poses) {
+                for (i in 0..2) out[i] += p[i] / poses.size
+                val sign = if (p[3] * ref[3] + p[4] * ref[4] + p[5] * ref[5] + p[6] * ref[6] < 0f) -1f else 1f
+                for (i in 3..6) out[i] += sign * p[i]
+            }
+            val len = kotlin.math.sqrt(out[3] * out[3] + out[4] * out[4] + out[5] * out[5] + out[6] * out[6])
+            for (i in 3..6) out[i] /= len
+            return out
         }
 
         /** A pose (tx, ty, tz, qx, qy, qz, qw) moved by [t]: position moved, turned about the vertical. */

@@ -105,7 +105,7 @@ class ArRenderer(
     private val onPinPlaced: (x: Float, y: Float, z: Float) -> Unit,
     private val onCaptured: (CapturedFrame) -> Unit,
     private val onMessage: (String) -> Unit,
-    private val onMarker: (number: Int, pose: FloatArray) -> Unit,
+    private val onMarker: (number: Int, pose: FloatArray, scale: Float) -> Unit,
 ) : GLSurfaceView.Renderer {
 
     private val main = Handler(Looper.getMainLooper())
@@ -371,19 +371,32 @@ class ArRenderer(
         }
     }
 
-    /** Reports fully tracked printed markers, at most twice a second each. */
+    /**
+     * Reports fully tracked printed markers, at most twice a second each, and only good views:
+     * within 10 marker widths (about 1.9 m for the big ones, 1 m for the small) and no more than
+     * 50° off head-on, where ARCore's reading of a marker is steadiest. Also passes ARCore's own
+     * estimate of the printed width as a fraction of the expected one (print-size check).
+     */
     private fun trackMarkers(frame: Frame) {
         val now = System.currentTimeMillis()
+        val cam = frame.camera.pose
         for (img in frame.getUpdatedTrackables(AugmentedImage::class.java)) {
             if (img.trackingState != TrackingState.TRACKING) continue
             if (img.trackingMethod != AugmentedImage.TrackingMethod.FULL_TRACKING) continue
             val n = markerNumber(img.name) ?: continue
             if (now - (markerReported[n] ?: 0L) < 500) continue
-            markerReported[n] = now
             val p = img.centerPose
+            val dx = cam.tx() - p.tx(); val dy = cam.ty() - p.ty(); val dz = cam.tz() - p.tz()
+            val dist = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+            val normal = p.yAxis // out of the printed image
+            val facing = kotlin.math.abs(normal[0] * dx + normal[1] * dy + normal[2] * dz) / dist
+            val width = markerWidth(n)
+            if (dist > 10f * width || facing < 0.64f) continue // cos 50°
+            markerReported[n] = now
             val q = p.rotationQuaternion
             val pose = floatArrayOf(p.tx(), p.ty(), p.tz(), q[0], q[1], q[2], q[3])
-            main.post { onMarker(n, pose) }
+            val scale = img.extentX / width
+            main.post { onMarker(n, pose, scale) }
         }
     }
 

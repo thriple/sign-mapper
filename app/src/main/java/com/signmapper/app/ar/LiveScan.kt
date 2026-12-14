@@ -22,6 +22,8 @@ import android.graphics.YuvImage
 import com.signmapper.app.AppState
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.geo.DepthImage
+import kotlin.math.roundToInt
+import com.signmapper.app.geo.Drift
 import java.io.ByteArrayOutputStream
 import com.signmapper.app.data.MarkerSighting
 import com.signmapper.app.data.Pin
@@ -233,23 +235,47 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     }
 
     /**
-     * A printed marker was seen at [pose]. Keeps the latest pose per marker (saving only when it
-     * moved more than 2 cm). Returns true the first time this marker is seen in this scan.
+     * A printed marker was seen at [pose] (a good view, see ArRenderer.trackMarkers). Keeps one pose
+     * per marker: the average of its sightings in the last 1.5 s (saved when it moves more than 2 cm).
+     * [scale] is ARCore's estimate of the printed width over the expected width. Returns a message
+     * to show: "Marker N found" the first time, or a warning when it looks printed at the wrong size.
      */
-    fun markerSeen(number: Int, pose: FloatArray): Boolean {
-        // Log every sighting about once a second, for drift correction when the scan returns to it.
+    fun markerSeen(number: Int, pose: FloatArray, scale: Float): String? {
+        // Log every sighting (about twice a second), for drift correction when the scan returns to it.
         val t = now()
-        val lastLogged = scan.sightings.lastOrNull { it.number == number }
-        if (t >= 0f && (lastLogged == null || t - lastLogged.t >= 1f) && scan.sightings.size < MAX_SIGHTINGS) {
+        if (t >= 0f && scan.sightings.size < MAX_SIGHTINGS) {
             scan = scan.copy(sightings = scan.sightings + MarkerSighting(number, pose, t))
         }
+        val recent = scan.sightings.filter { it.number == number && t - it.t <= Drift.AVERAGE_WINDOW }.map { it.pose }
+        val avg = if (recent.isEmpty()) pose else Drift.averagePose(recent)
+        val message = scaleWarning(number, scale)
         val old = scan.markers.firstOrNull { it.number == number }
         if (old != null) {
-            val dx = old.pose[0] - pose[0]; val dy = old.pose[1] - pose[1]; val dz = old.pose[2] - pose[2]
-            if (dx * dx + dy * dy + dz * dz < 0.02f * 0.02f) return false
+            val dx = old.pose[0] - avg[0]; val dy = old.pose[1] - avg[1]; val dz = old.pose[2] - avg[2]
+            if (dx * dx + dy * dy + dz * dz < 0.02f * 0.02f) return message
         }
-        commitScan(scan.copy(markers = scan.markers.filter { it.number != number } + MarkerSighting(number, pose, t)))
-        return old == null
+        commitScan(scan.copy(markers = scan.markers.filter { it.number != number } + MarkerSighting(number, avg, t)))
+        return if (old == null) "Marker $number found" else message
+    }
+
+    private val scales = HashMap<Int, ArrayDeque<Float>>()
+    private val scaleWarned = HashSet<Int>()
+
+    /**
+     * Once a marker has been seen 10+ times, ARCore's estimate of its printed width settles; if the
+     * median is more than 8% off, the sheet was likely printed with "Fit to page" (positions from it
+     * are then slightly off). Warns once per marker per scan.
+     */
+    private fun scaleWarning(number: Int, scale: Float): String? {
+        if (scale <= 0f || number in scaleWarned) return null
+        val list = scales.getOrPut(number) { ArrayDeque() }
+        list.addLast(scale)
+        while (list.size > 30) list.removeFirst()
+        if (list.size < 10) return null
+        val median = list.sorted()[list.size / 2]
+        if (median in 0.92f..1.08f) return null
+        scaleWarned += number
+        return "Marker $number looks printed at ${(median * 100).roundToInt()}% of its size: reprint at 100% (\"Actual size\")"
     }
 
     private fun commitScan(s: Scan) {
@@ -387,8 +413,8 @@ class PointAccumulator(private val voxel: Float = 0.04f, private val max: Int = 
 /** Cap on depth frames kept for fusion (about 20 minutes at 2 a second, ~40 KB each). */
 private const val MAX_DEPTH_FRAMES = 2400
 
-/** Cap on logged marker sightings per scan (about 15 minutes of a marker in view). */
-private const val MAX_SIGHTINGS = 1000
+/** Cap on logged marker sightings per scan (about 20 minutes of a marker in view, at 2 a second). */
+private const val MAX_SIGHTINGS = 2500
 
 /**
  * Printed width of a marker pattern, from its number (tools/make_markers.py): 1-8 are 7.5 in

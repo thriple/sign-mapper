@@ -65,4 +65,28 @@ class DriftTest {
         val far = drifted(marker, 0f, 3f, 0f)
         assertNull(Drift.solve(listOf(Sighting(1, 10f, marker), Sighting(1, 60f, far))))
     }
+
+    @Test
+    fun aVisitAveragesItsLastSightings() {
+        // The return visit's last three sightings jitter ±2 cm around the drifted marker; an
+        // earlier one in the same visit (more than 1.5 s before its end) is ignored.
+        val seen = drifted(marker, 0f, 0.10f, 0f)
+        fun jitter(dx: Float) = seen.copyOf().also { it[0] += dx }
+        val d = Drift.solve(listOf(
+            Sighting(3, 5f, marker),
+            Sighting(3, 97f, jitter(0.5f)),
+            Sighting(3, 98.6f, jitter(0.02f)), Sighting(3, 99.2f, jitter(-0.02f)), Sighting(3, 99.8f, jitter(0f)),
+        ))!!
+        val fixed = Drift.moved(seen, d.at(99.8f))
+        for (i in 0..2) assertEquals(marker[i], fixed[i], 1e-3f)
+    }
+
+    @Test
+    fun averagePoseKeepsRotationsOnOneSide() {
+        val a = pose(0f, 0f, 0f, 0.1f)
+        val b = pose(2f, 0f, 0f, 0.1f).also { for (i in 3..6) it[i] = -it[i] } // same rotation, other sign
+        val m = Drift.averagePose(listOf(a, b))
+        assertEquals(1f, m[0], 1e-6f)
+        assertEquals(0.1f, Align.heading(m), 1e-4f)
+    }
 }

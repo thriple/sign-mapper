@@ -120,8 +120,10 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
                         }
                     },
                     onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
-                    onMarker = { n, pose ->
-                        if (live.markerSeen(n, pose)) Toast.makeText(context, "Marker $n found", Toast.LENGTH_SHORT).show()
+                    onMarker = { n, pose, scale ->
+                        live.markerSeen(n, pose, scale)?.let {
+                            Toast.makeText(context, it, if (it.endsWith("found")) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                        }
                     },
                 )
             )

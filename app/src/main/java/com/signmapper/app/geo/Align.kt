@@ -2,6 +2,7 @@ package com.signmapper.app.geo
 
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -66,6 +67,77 @@ object Align {
         )
     }
 
+    /** Markers closer together than this (on the floor plane) can't give the turn from their positions. */
+    const val MIN_SPREAD = 0.5f
+    /** A shared marker this far (m) from where the others put it is set aside as a misread. */
+    const val MAX_RESIDUAL = 0.25f
+
+    /**
+     * Maps scan B into scan A from every marker both saw ([pairs]: pose in B, pose in A).
+     * One marker: [between]. Several: the turn comes from where the markers are relative to each
+     * other (much steadier than one marker's printed direction) when they're at least [MIN_SPREAD]
+     * apart, else from the average of their directions; the shift lines up their centres. With three
+     * or more, a marker that disagrees by more than [MAX_RESIDUAL] is dropped and the rest refitted.
+     */
+    fun fit(pairs: List<Pair<FloatArray, FloatArray>>): YawTransform {
+        require(pairs.isNotEmpty())
+        if (pairs.size == 1) return between(pairs[0].first, pairs[0].second)
+        var use = pairs
+        while (true) {
+            val t = fitAll(use)
+            if (use.size < 3) {
+                // Two markers: if they disagree with each other there's no telling which is wrong.
+                return if (use.size == 2 && worst(use, t).second > MAX_RESIDUAL) between(use[0].first, use[0].second) else t
+            }
+            val (i, r) = worst(use, t)
+            if (r <= MAX_RESIDUAL) return t
+            use = use.filterIndexed { k, _ -> k != i }
+        }
+    }
+
+    private fun worst(pairs: List<Pair<FloatArray, FloatArray>>, t: YawTransform): Pair<Int, Float> {
+        val out = FloatArray(3)
+        var worstI = 0
+        var worstR = -1f
+        for ((i, p) in pairs.withIndex()) {
+            val (b, a) = p
+            t.apply(b[0], b[1], b[2], out)
+            val r = hypot(hypot(out[0] - a[0], out[1] - a[1]), out[2] - a[2])
+            if (r > worstR) { worstR = r; worstI = i }
+        }
+        return worstI to worstR
+    }
+
+    private fun fitAll(pairs: List<Pair<FloatArray, FloatArray>>): YawTransform {
+        val n = pairs.size
+        var bx = 0f; var by = 0f; var bz = 0f; var ax = 0f; var ay = 0f; var az = 0f
+        for ((b, a) in pairs) { bx += b[0]; by += b[1]; bz += b[2]; ax += a[0]; ay += a[1]; az += a[2] }
+        bx /= n; by /= n; bz /= n; ax /= n; ay /= n; az /= n
+        var spread = 0f
+        for (i in 0 until n) for (j in i + 1 until n) {
+            val p = pairs[i].second; val q = pairs[j].second
+            spread = maxOf(spread, hypot(p[0] - q[0], p[2] - q[2]))
+        }
+        val angle = if (spread >= MIN_SPREAD) {
+            // Least-squares turn on the floor plane: R lowers a direction's angle by `angle`, so
+            // angle = arg(sum of b * conj(a)) over the centred positions.
+            var cross = 0f; var dot = 0f
+            for ((b, a) in pairs) {
+                val ux = b[0] - bx; val uz = b[2] - bz; val vx = a[0] - ax; val vz = a[2] - az
+                dot += ux * vx + uz * vz
+                cross += uz * vx - ux * vz
+            }
+            atan2(cross, dot)
+        } else {
+            // Mean of the markers' own turns (as a direction, so ±180° can't cancel out).
+            var c = 0f; var s = 0f
+            for ((b, a) in pairs) { val t = between(b, a).angle; c += cos(t); s += sin(t) }
+            atan2(s, c)
+        }
+        val c = cos(angle); val s = sin(angle)
+        return YawTransform(angle, ax - (c * bx + s * bz), ay - by, az - (-s * bx + c * bz))
+    }
+
     /**
      * Every scan reachable from [rootId] through shared markers, with the transform that maps it
      * into the root scan's coordinates. [markers] is scan id -> (marker number -> pose).
@@ -82,9 +154,10 @@ object Align {
             val aMarkers = markers.getValue(a)
             for ((b, bMarkers) in markers) {
                 if (b in out) continue
-                val shared = aMarkers.keys.firstOrNull { it in bMarkers } ?: continue
-                // b -> a, then a -> root
-                out[b] = between(bMarkers.getValue(shared), aMarkers.getValue(shared)).then(toRoot)
+                val shared = aMarkers.keys.filter { it in bMarkers }.sorted()
+                if (shared.isEmpty()) continue
+                // b -> a (from every shared marker), then a -> root
+                out[b] = fit(shared.map { bMarkers.getValue(it) to aMarkers.getValue(it) }).then(toRoot)
                 queue.addLast(b)
             }
         }

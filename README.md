@@ -29,7 +29,9 @@ Print `markers/Memap-markers.pdf` at 100%, one marker per page (markers 1–8, 7
 
 - **The same marker must be seen by both scans you want linked.** A sheet is visible from one side only, so put it where you can see it from the doorway (for example the hall wall facing a room's door). End one scan by pointing at it from the doorway; start the next scan by pointing at it again.
 - **Any height, any angle, even sideways**; chest height is easiest to aim at. Keep it flat: not folded around a corner, no wrinkles or glare.
-- **Get within about arm's length** until "Marker N found" appears.
+- **Get within about arm's length** until "Marker N found" appears, facing the marker rather than at a steep angle: views from more than about 10 marker widths away or more than 50° off head-on are ignored.
+- **Two markers at a doorway, a metre or more apart, link rooms more exactly** than one: the turn between rooms then comes from where the markers are, not from one marker's printed direction.
+- If the app says a marker "looks printed at 94%", reprint it at 100% ("Actual size").
 - **Use each number once per site**, and don't move a marker until every scan that uses it is done.
 - Outside: a marker on the wall beside the entry door links the exterior scan with the interior one when you start or end one at the door.
 

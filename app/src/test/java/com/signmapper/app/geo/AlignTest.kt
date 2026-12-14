@@ -89,4 +89,55 @@ class AlignTest {
         links.getValue("C").apply(p[0], p[1], p[2], got)
         assertPoint(expect, got)
     }
+
+    // Markers 2 m apart whose printed directions are each misread by a few degrees: positions give
+    // the turn far more exactly than either marker alone.
+    @Test fun fitUsesMarkerPositionsForTheTurn() {
+        val truth = YawTransform(0.4f, 1f, 0.1f, -2f)
+        val inA = listOf(floatArrayOf(0f, 1f, 0f), floatArrayOf(2f, 1.2f, 0.5f), floatArrayOf(1f, 0.8f, 2f))
+        val misread = listOf(0.06f, -0.05f, 0.04f)
+        val pairs = inA.mapIndexed { i, a ->
+            val b = inverse(truth, a[0], a[1], a[2])
+            pose(b[0], b[1], b[2], 0.2f - truth.angle + misread[i]) to pose(a[0], a[1], a[2], 0.2f)
+        }
+        val t = Align.fit(pairs)
+        assertEquals(truth.angle, t.angle, 1e-4f)
+        assertEquals(truth.tx, t.tx, 1e-3f); assertEquals(truth.ty, t.ty, 1e-3f); assertEquals(truth.tz, t.tz, 1e-3f)
+        // One marker alone carries its misreading.
+        assertEquals(truth.angle - 0.06f, Align.between(pairs[0].first, pairs[0].second).angle, 1e-4f)
+    }
+
+    @Test fun fitDropsAMarkerThatDisagrees() {
+        val truth = YawTransform(-0.3f, 0.5f, 0f, 1f)
+        val inA = listOf(floatArrayOf(0f, 1f, 0f), floatArrayOf(2f, 1f, 0f), floatArrayOf(0f, 1f, 2f), floatArrayOf(2f, 1f, 2f))
+        val pairs = inA.mapIndexed { i, a ->
+            val b = inverse(truth, a[0], a[1], a[2])
+            if (i == 3) b[0] += 0.8f // misplaced or misread in scan B
+            pose(b[0], b[1], b[2], -truth.angle) to pose(a[0], a[1], a[2], 0f)
+        }
+        val t = Align.fit(pairs)
+        assertEquals(truth.angle, t.angle, 1e-4f)
+        assertEquals(truth.tx, t.tx, 1e-3f); assertEquals(truth.tz, t.tz, 1e-3f)
+    }
+
+    @Test fun fitOfCloseMarkersAveragesTheirDirections() {
+        val truth = YawTransform(0.5f, 0f, 0f, 0f)
+        val inA = listOf(floatArrayOf(0f, 1f, 0f), floatArrayOf(0.2f, 1f, 0f))
+        val pairs = inA.mapIndexed { i, a ->
+            val b = inverse(truth, a[0], a[1], a[2])
+            pose(b[0], b[1], b[2], -truth.angle + if (i == 0) 0.04f else -0.04f) to pose(a[0], a[1], a[2], 0f)
+        }
+        assertEquals(truth.angle, Align.fit(pairs).angle, 1e-4f)
+    }
+
+    @Test fun linkUsesAllSharedMarkers() {
+        val truth = YawTransform(0.4f, 1f, 0f, -2f)
+        val a = mapOf(1 to pose(0f, 1f, 0f, 0f), 2 to pose(3f, 1f, 0f, 0f))
+        val b = a.mapValues { (k, p) ->
+            val q = inverse(truth, p[0], p[1], p[2])
+            pose(q[0], q[1], q[2], -truth.angle + if (k == 1) 0.08f else -0.08f)
+        }
+        val t = Align.link(mapOf("a" to a, "b" to b), "a").getValue("b")
+        assertEquals(truth.angle, t.angle, 1e-4f)
+    }
 }
