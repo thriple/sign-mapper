@@ -82,7 +82,7 @@ data class Scan(
     val sightings: List<MarkerSighting> = emptyList(),
     /** ARCore timestamp of the scan's first frame: keyframe times are measured from it. */
     val clockStartNs: Long = 0L,
-    /** Largest correction made when the scan was finished (refine, or markers before build 103), cm; -1 if none. */
+    /** Largest correction made when the scan was finished (refine, or markers before build 106), cm; -1 if none. */
     val driftCm: Float = -1f,
     /** Places seen again that refining the scan linked up (loop closures); -1 if not refined (geo/Slam.kt). */
     val loops: Int = -1,
