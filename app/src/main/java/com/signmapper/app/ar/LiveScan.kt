@@ -22,6 +22,7 @@ import android.graphics.YuvImage
 import com.signmapper.app.AppState
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.geo.DepthImage
+import com.signmapper.app.splat.SplatJobs
 import kotlin.math.roundToInt
 import com.signmapper.app.geo.Drift
 import java.io.ByteArrayOutputStream
@@ -172,14 +173,20 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         }
         savePoints()
         save()
-        // After the saves above (same queue): straighten out drift if a marker was seen twice, then
-        // drop points seen in only one frame or seen through by the keyframes' depth, then fuse
-        // all depth frames into smoother surface points (TSDF).
+        // After the saves above (same queue): refine the camera path (SLAM: ICP, places seen again,
+        // markers), then drop points seen in only one frame or seen through by the keyframes'
+        // depth, then fuse all depth frames into smoother surface points (TSDF). Splat training
+        // waits meanwhile, so the two heavy jobs don't share the phone.
         val id = scan.id
+        SplatJobs.hold()
         AppState.io.launch {
-            runCatching { store.fixDrift(id) }
-            runCatching { store.cleanPoints(id) }
-            runCatching { store.fuseDepth(id) }
+            try {
+                runCatching { store.refine(id) }
+                runCatching { store.cleanPoints(id) }
+                runCatching { store.fuseDepth(id) }
+            } finally {
+                SplatJobs.release()
+            }
         }
         return true
     }

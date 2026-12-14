@@ -7,6 +7,8 @@ import com.signmapper.app.export.HtmlExport
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
 import com.signmapper.app.geo.FlatFaces
+import com.signmapper.app.geo.Gray
+import com.signmapper.app.geo.ScanRefine
 import com.signmapper.app.geo.PlanAngle
 import com.signmapper.app.geo.Trim
 import com.signmapper.app.measure.Measure
@@ -52,6 +54,8 @@ class Pipeline(
         try {
             log("Opening ${zip.name}")
             val scan = ScanFolder.unzip(zip, work)
+            // New splats are trained from a refined scan (the phone's splats match the phone's own result).
+            if (trainer != null) refine(scan)
             val info = scan.info
             val all = scan.points()
             val allColors = scan.colors()?.takeIf { it.size == all.size / 3 }
@@ -133,6 +137,45 @@ class Pipeline(
         } finally {
             work.deleteRecursively()
         }
+    }
+
+    /**
+     * Refines the scan again with the thorough settings (more views kept, more places tried as loop
+     * closures: geo/Slam.kt), starting from where the phone left it, then cleans and fuses its
+     * points as the phone does. Scans without depth frames (before build 83) are left as they are.
+     */
+    private fun refine(scan: ScanFolder) {
+        val dir = scan.dir
+        val info = scan.info
+        // Start again from the points before the phone's cleaning.
+        for (name in listOf("points", "colors", "times", "hits")) {
+            File(dir, "$name.full.bin").takeIf { it.exists() }?.copyTo(File(dir, "$name.bin"), overwrite = true)
+        }
+        log("Refining the scan (SLAM)")
+        val r = ScanRefine.refine(dir, info.sightings, info.clockStartNs, thorough = true, gray = ::grayPicture, log = log)
+        if (r == null) {
+            log("No depth frames in this zip (scan made before build 83): using the phone's points")
+            return
+        }
+        log("Refined: ${r.pictureLoops + r.nearbyLoops} links to places seen again, ${r.markerLinks} marker visits; moved up to ${"%.1f".format(r.largestCm)} cm")
+        val cleaned = ScanRefine.clean(dir)
+        val fused = ScanRefine.fuse(dir)
+        if (cleaned >= 0) log("Cleaned: $cleaned noisy points removed")
+        val out = FloatArray(3)
+        fun moved(x: Float, y: Float, z: Float, t: Float): FloatArray {
+            if (t < 0f) return floatArrayOf(x, y, z)
+            r.at(t).apply(x, y, z, out)
+            return out.copyOf()
+        }
+        scan.info = ScanInfo(
+            info.name,
+            info.pins.map { p -> val m = moved(p.x, p.y, p.z, p.t); Pin(m[0], m[1], m[2], p.color, p.inches, p.note, p.t) },
+            info.photos.map { p -> val m = moved(p.x, p.y, p.z, p.t); Photo(p.id, m[0], m[1], m[2], p.t) },
+            info.markers.map { k -> val m = moved(k.x, k.y, k.z, k.t); Marker(k.number, m[0], m[1], m[2], k.t) },
+            info.haze, info.flat, if (fused >= 0) fused else info.fusedPoints, info.useFused, info.sightings, info.clockStartNs,
+        )
+        progress(0.04f)
+        checkCancelled()
     }
 
     /** Writes the training inputs into the scan folder and trains; returns the trained splats. */
@@ -223,6 +266,29 @@ class Pipeline(
             writeJpeg(dst, File(out, name), 0.92f)
             KeyframeInfo("splat/frames/$name", f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness)
         }.toList()
+    }
+
+    /** A keyframe picture in grey at about 480 px wide (decoded at a quarter or less, which is quick). */
+    private fun grayPicture(f: File): Gray? {
+        val input = ImageIO.createImageInputStream(f) ?: return null
+        return input.use {
+            val reader = ImageIO.getImageReaders(it).asSequence().firstOrNull() ?: return null
+            try {
+                reader.input = it
+                val full = reader.getWidth(0)
+                var sample = 1
+                while (full / (sample * 2) >= 480) sample *= 2
+                val img = reader.read(0, reader.defaultReadParam.apply { setSourceSubsampling(sample, sample, 0, 0) })
+                val w = img.width; val h = img.height
+                val argb = img.getRGB(0, 0, w, h, null, 0, w)
+                Gray(w, h, ByteArray(w * h) { i ->
+                    val c = argb[i]
+                    (((c shr 16 and 255) * 77 + (c shr 8 and 255) * 150 + (c and 255) * 29) shr 8).toByte()
+                })
+            } finally {
+                reader.dispose()
+            }
+        }
     }
 
     private fun checkCancelled() {

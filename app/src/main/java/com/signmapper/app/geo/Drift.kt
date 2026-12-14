@@ -53,14 +53,41 @@ class Drift(val anchors: List<Pair<Float, YawTransform>>) {
 
         /** Null when no marker was seen on two separate visits. */
         fun solve(sightings: List<Sighting>): Drift? {
-            // Each visit is represented by the average of its last moments: ARCore's estimate has
-            // settled by then, and averaging a few sightings evens out their jitter.
-            class Visit(val number: Int, val last: Sighting)
-            val visits = ArrayList<Visit>()
+            val first = HashMap<Int, Sighting>()
+            val returns = ArrayList<Sighting>()
+            for (v in visits(sightings)) {
+                if (v.number !in first) first[v.number] = v else returns += v
+            }
+            if (returns.isEmpty()) return null
+
+            var drift = Drift(emptyList())
+            for (r in returns) {
+                val ref = first.getValue(r.number)
+                // Where the marker belongs: its first sighting, itself corrected for drift up to then.
+                val target = moved(ref.pose, drift.at(ref.t))
+                val c = Align.between(r.pose, target)
+                if (abs(c.angle) > MAX_TURN) continue
+                // Shift measured at the marker itself (the transform's own shift is about the origin).
+                val out = FloatArray(3)
+                c.apply(r.pose[0], r.pose[1], r.pose[2], out)
+                if (hypot(hypot(out[0] - r.pose[0], out[1] - r.pose[1]), out[2] - r.pose[2]) > MAX_SHIFT) continue
+                val shift = hypot(hypot(out[0] - r.pose[0], out[1] - r.pose[1]), out[2] - r.pose[2])
+                drift = Drift(drift.anchors + (r.t to c)).also { it.largestCm = maxOf(drift.largestCm, shift * 100f) }
+            }
+            return drift.takeIf { it.anchors.isNotEmpty() }
+        }
+
+        /**
+         * Visits to markers, in time order: sightings of one marker less than [VISIT_GAP] apart are one
+         * visit, represented by the average of its last [AVERAGE_WINDOW] seconds (ARCore's estimate has
+         * settled by then, and averaging a few sightings evens out their jitter) at its last time.
+         */
+        fun visits(sightings: List<Sighting>): List<Sighting> {
+            val visits = ArrayList<Sighting>()
             fun close(n: Int, run: List<Sighting>) {
                 val end = run.last()
                 val recent = run.filter { end.t - it.t <= AVERAGE_WINDOW }.map { it.pose }
-                visits += Visit(n, Sighting(n, end.t, averagePose(recent)))
+                visits += Sighting(n, end.t, averagePose(recent))
             }
             for ((n, list) in sightings.filter { it.t >= 0f }.groupBy { it.number }) {
                 val sorted = list.sortedBy { it.t }
@@ -71,28 +98,7 @@ class Drift(val anchors: List<Pair<Float, YawTransform>>) {
                 }
                 close(n, run)
             }
-            val first = HashMap<Int, Visit>()
-            val returns = ArrayList<Visit>()
-            for (v in visits.sortedBy { it.last.t }) {
-                if (v.number !in first) first[v.number] = v else returns += v
-            }
-            if (returns.isEmpty()) return null
-
-            var drift = Drift(emptyList())
-            for (r in returns) {
-                val ref = first.getValue(r.number).last
-                // Where the marker belongs: its first sighting, itself corrected for drift up to then.
-                val target = moved(ref.pose, drift.at(ref.t))
-                val c = Align.between(r.last.pose, target)
-                if (abs(c.angle) > MAX_TURN) continue
-                // Shift measured at the marker itself (the transform's own shift is about the origin).
-                val out = FloatArray(3)
-                c.apply(r.last.pose[0], r.last.pose[1], r.last.pose[2], out)
-                if (hypot(hypot(out[0] - r.last.pose[0], out[1] - r.last.pose[1]), out[2] - r.last.pose[2]) > MAX_SHIFT) continue
-                val shift = hypot(hypot(out[0] - r.last.pose[0], out[1] - r.last.pose[1]), out[2] - r.last.pose[2])
-                drift = Drift(drift.anchors + (r.last.t to c)).also { it.largestCm = maxOf(drift.largestCm, shift * 100f) }
-            }
-            return drift.takeIf { it.anchors.isNotEmpty() }
+            return visits.sortedBy { it.t }
         }
 
         /**

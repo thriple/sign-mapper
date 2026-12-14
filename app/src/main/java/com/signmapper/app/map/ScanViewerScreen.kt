@@ -347,7 +347,9 @@ fun ScanViewerScreen(
             onBack()
             return@LaunchedEffect
         }
-        val links = Align.link(all.associate { sc -> sc.id to sc.markers.associate { it.number to it.pose } }, scanId)
+        // Markers link scans only within the scan's group (markers are reused from site to site).
+        val group = all.filter { it.groupId != null && it.groupId == s.groupId }
+        val links = Align.link(group.associate { sc -> sc.id to sc.markers.associate { it.number to it.pose } }, scanId)
         linked = all.filter { it.id != scanId && it.id in links }.map { Linked(it, links.getValue(it.id)) }
         scan = s
         ownPoints = pts
@@ -785,9 +787,13 @@ fun ScanViewerScreen(
         // Everything that changes how the scan is shown, off the picture.
         ModalBottomSheet(onDismissRequest = { options = false }) {
             Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-                if (s.driftCm >= 0f) {
+                if (s.loops >= 0 || s.driftCm >= 0f) {
                     Text(
-                        "Drift corrected at markers: up to ${"%.1f".format(s.driftCm)} cm",
+                        if (s.loops >= 0) {
+                            "Refined when finished: ${s.loops} links to places seen again" +
+                                (if (s.markerLinks > 0) ", ${s.markerLinks} marker visits" else "") +
+                                "; moved up to ${"%.1f".format(s.driftCm.coerceAtLeast(0f))} cm"
+                        } else "Drift corrected at markers: up to ${"%.1f".format(s.driftCm)} cm",
                         color = Ui.Muted,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),

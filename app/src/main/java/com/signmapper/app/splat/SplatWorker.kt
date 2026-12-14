@@ -13,6 +13,7 @@ import androidx.work.WorkerParameters
 import com.signmapper.app.R
 import com.signmapper.app.data.ScanStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -42,6 +43,8 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             }
             val name = store.load(id)?.name ?: "Scan"
             showForeground(name, null)
+            // A scan that was just finished is processed first (and may be the one queued).
+            while (SplatJobs.held && !isStopped) delay(1000)
             when (train(id, name)) {
                 Outcome.NEXT -> continue
                 Outcome.RETRY_LATER -> return Result.retry()
@@ -123,6 +126,8 @@ class SplatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                         setForegroundSafely(name, pct, status.left())
                     }
                     if (iter % 10 == 0 && isHot()) stoppedForHeat = true
+                    // Pause (the trainer waits here) while a finished scan is processed.
+                    while (SplatJobs.held && !isStopped) Thread.sleep(500)
                     !isStopped && !stoppedForHeat && queued
                 }
             }

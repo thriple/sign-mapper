@@ -273,6 +273,13 @@ object SplatJobs {
     /** The scan the worker is training now. */
     @Volatile var current: String? = null
 
+    private val holds = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Training waits while a finished scan is being processed ([hold] until [release]). */
+    val held get() = holds.get() > 0
+    fun hold() { holds.incrementAndGet() }
+    fun release() { holds.updateAndGet { maxOf(0, it - 1) } }
+
     /** Called by the worker when a scan is finished or failed. */
     fun finish(context: Context, scanId: String) = synchronized(lock) { saveQueue(context, queue(context) - scanId) }
 

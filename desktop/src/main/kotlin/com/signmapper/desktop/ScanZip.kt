@@ -1,16 +1,20 @@
 package com.signmapper.desktop
 
 import com.signmapper.app.export.KeyframeInfo
+import com.signmapper.app.geo.Sighting
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.File
 import java.util.zip.ZipInputStream
 
-/** A pin, photo or marker spot from scan.json (metres, Y up). */
-class Pin(val x: Float, val y: Float, val z: Float, val color: Int, val inches: Double?, val note: String)
-class Photo(val id: String, val x: Float, val y: Float, val z: Float)
-class Marker(val number: Int, val x: Float, val y: Float, val z: Float)
+/**
+ * A pin, photo or marker spot from scan.json (metres, Y up), with when it was recorded ([t] seconds
+ * into the scan, -1 if unknown) so refining the scan can move it.
+ */
+class Pin(val x: Float, val y: Float, val z: Float, val color: Int, val inches: Double?, val note: String, val t: Float = -1f)
+class Photo(val id: String, val x: Float, val y: Float, val z: Float, val t: Float = -1f)
+class Marker(val number: Int, val x: Float, val y: Float, val z: Float, val t: Float = -1f)
 
 /** What the desktop needs from a scan's scan.json (the phone's ScanStore writes it). */
 class ScanInfo(
@@ -22,14 +26,18 @@ class ScanInfo(
     val flat: Boolean,
     val fusedPoints: Int,
     val useFused: Boolean,
+    /** Every marker sighting as recorded, and the scan's clock start (for refining). */
+    val sightings: List<Sighting> = emptyList(),
+    val clockStartNs: Long = 0L,
 )
 
 /** Reads an unzipped scan export ("Save raw scan data" on the phone). */
 class ScanFolder(val dir: File) {
-    val info: ScanInfo = parseScan(JSONObject(File(dir, "scan.json").readText()))
+    /** The scan's settings and spots; replaced when the scan is refined here (Pipeline). */
+    var info: ScanInfo = parseScan(JSONObject(File(dir, "scan.json").readText()))
 
     /** Whether to use the depth-fusion points, as the phone does. */
-    private val fused = info.useFused && info.fusedPoints > 0 && File(dir, "points.fused.bin").exists()
+    private val fused get() = info.useFused && info.fusedPoints > 0 && File(dir, "points.fused.bin").exists()
 
     fun points(): FloatArray = readFloats(File(dir, if (fused) "points.fused.bin" else "points.bin"))
 
@@ -89,21 +97,26 @@ class ScanFolder(val dir: File) {
                     Pin(
                         it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("z").toFloat(), it.getInt("color"),
                         if (it.has("inches")) it.getDouble("inches") else null, it.optString("note", ""),
+                        it.optDouble("t", -1.0).toFloat(),
                     )
                 },
                 // A photo's spot is where the camera was (the pose's translation), as on the phone.
                 photos = list("photos").map {
                     val p = it.getJSONArray("pose").toFloats()
-                    Photo(it.getString("photoId"), p[0], p[1], p[2])
+                    Photo(it.getString("photoId"), p[0], p[1], p[2], it.optDouble("t", -1.0).toFloat())
                 },
                 markers = list("markers").map {
                     val p = it.getJSONArray("pose").toFloats()
-                    Marker(it.getInt("number"), p[0], p[1], p[2])
+                    Marker(it.getInt("number"), p[0], p[1], p[2], it.optDouble("t", -1.0).toFloat())
                 },
                 haze = o.optInt("haze", 0),
                 flat = o.optBoolean("flat", false),
                 fusedPoints = o.optInt("fusedPoints", -1),
                 useFused = o.optBoolean("useFused", true),
+                sightings = list("sightings").map {
+                    Sighting(it.getInt("number"), it.optDouble("t", -1.0).toFloat(), it.getJSONArray("pose").toFloats())
+                },
+                clockStartNs = o.optLong("clockStartNs", 0L),
             )
         }
     }

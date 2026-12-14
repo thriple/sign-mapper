@@ -11,6 +11,8 @@ import android.graphics.Paint
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
 import com.signmapper.app.geo.Drift
+import com.signmapper.app.geo.Gray
+import com.signmapper.app.geo.ScanRefine
 import com.signmapper.app.geo.Sighting
 import com.signmapper.app.geo.Trim
 import com.signmapper.app.geo.Upright
@@ -18,8 +20,6 @@ import com.signmapper.app.splat.ColorMatch
 import com.signmapper.app.splat.Haze
 import com.signmapper.app.geo.FlatFaces
 import com.signmapper.app.geo.DepthImage
-import com.signmapper.app.geo.PointClean
-import com.signmapper.app.geo.Tsdf
 import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatInit
 import org.json.JSONArray
@@ -82,8 +82,12 @@ data class Scan(
     val sightings: List<MarkerSighting> = emptyList(),
     /** ARCore timestamp of the scan's first frame: keyframe times are measured from it. */
     val clockStartNs: Long = 0L,
-    /** Largest drift correction made at a marker, in cm; -1 if none was made. */
+    /** Largest correction made when the scan was finished (refine, or markers before build 103), cm; -1 if none. */
     val driftCm: Float = -1f,
+    /** Places seen again that refining the scan linked up (loop closures); -1 if not refined (geo/Slam.kt). */
+    val loops: Int = -1,
+    /** Marker visits refining the scan used. */
+    val markerLinks: Int = 0,
     /** Clear haze slider position in the viewer (0 = off, up to Haze.LEVELS). */
     val haze: Int = 0,
     /** Flat Surface mode: show and train from walls, floor and ceiling only, snapped flat (FlatFaces). */
@@ -131,6 +135,7 @@ private fun Scan.toJson() = JSONObject().apply {
     put("markers", JSONArray().apply { markers.forEach { put(it.toJson()) } })
     put("sightings", JSONArray().apply { sightings.forEach { put(it.toJson()) } })
     put("clockStartNs", clockStartNs); put("driftCm", driftCm.toDouble())
+    put("loops", loops); put("markerLinks", markerLinks)
     put("haze", haze)
     put("flat", flat)
     put("cleaned", cleaned)
@@ -164,6 +169,8 @@ private fun scanFromJson(o: JSONObject): Scan {
         sightings = (0 until sightings.length()).map { sightingFromJson(sightings.getJSONObject(it)) },
         clockStartNs = o.optLong("clockStartNs", 0L),
         driftCm = o.optDouble("driftCm", -1.0).toFloat(),
+        loops = o.optInt("loops", -1),
+        markerLinks = o.optInt("markerLinks", 0),
         haze = o.optInt("haze", 0),
         flat = o.optBoolean("flat", false),
         cleaned = o.optInt("cleaned", -1),
@@ -386,6 +393,56 @@ class ScanStore(context: Context) {
     }
 
     /**
+     * Refines a finished scan (geo/Slam.kt via ScanRefine): re-solves the camera path from ARCore's
+     * motion, ICP between depth frames, places seen again (keyframe pictures, nearby views) and
+     * markers, then moves points, keyframes, depth frames, pins, photos and markers to match. Scans
+     * without depth frames (before build 83) get the marker-only drift correction instead.
+     */
+    fun refine(id: String, log: (String) -> Unit = {}) {
+        val s = load(id) ?: return
+        if (s.loops >= 0 || s.driftCm >= 0f) return
+        val r = ScanRefine.refine(
+            dir(id), s.sightings.map { Sighting(it.number, it.t, it.pose) }, s.clockStartNs, thorough = false, gray = ::grayPicture, log = log,
+        ) ?: return fixDrift(id)
+        val out = FloatArray(3)
+        save((load(id) ?: s).copy(
+            pins = s.pins.map { p ->
+                if (p.t < 0f) p else {
+                    r.at(p.t).apply(p.x, p.y, p.z, out)
+                    p.copy(x = out[0], y = out[1], z = out[2])
+                }
+            },
+            photos = s.photos.map { p -> if (p.t < 0f) p else p.copy(pose = Drift.moved(p.pose, r.at(p.t))) },
+            markers = s.markers.map { m -> if (m.t < 0f) m else m.copy(pose = Drift.moved(m.pose, r.at(m.t))) },
+            driftCm = r.largestCm,
+            loops = r.pictureLoops + r.nearbyLoops,
+            markerLinks = r.markerLinks,
+        ))
+    }
+
+    /** A keyframe picture in grey at about 480 px wide, for feature matching. */
+    private fun grayPicture(f: File): Gray? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 480) sample *= 2
+        val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        try {
+            val w = bmp.width; val h = bmp.height
+            val argb = IntArray(w * h)
+            bmp.getPixels(argb, 0, w, 0, 0, w, h)
+            val px = ByteArray(w * h) { i ->
+                val c = argb[i]
+                (((c shr 16 and 255) * 77 + (c shr 8 and 255) * 150 + (c and 255) * 29) shr 8).toByte()
+            }
+            return Gray(w, h, px)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    /**
      * Corrects the scan for drift if it came back to a printed marker (geo/Drift.kt): points,
      * keyframe poses, pins, photos and markers move back into line. Run once, when the scan is
      * finished; the uncorrected points and keyframes are kept as points.raw.bin and keyframes.raw.json.
@@ -518,49 +575,8 @@ class ScanStore(context: Context) {
     fun fuseDepth(id: String) {
         val s = load(id) ?: return
         if (s.fusedPoints >= 0) return
-        val frames = depthFrames(id).filter { it.first.exists() }
-        if (frames.size < 3) return
-        val tsdf = Tsdf()
-        val views = ArrayList<Pair<FloatArray, DepthImage>>()
-        val every = maxOf(1, frames.size / 60) // see-through check on up to ~60 frames
-        for ((k, f) in frames.withIndex()) {
-            val depth = runCatching { DepthImage.fromBytes(f.first.readBytes()) }.getOrNull() ?: continue
-            tsdf.integrate(f.second, depth)
-            if (k % every == 0) views += f.second to depth
-        }
-        var pts = tsdf.extract()
-        val keep = PointClean.keep(pts, null, views)
-        val m = keep.count { it }
-        if (m < pts.size / 3) {
-            val kept = FloatArray(m * 3)
-            var k = 0
-            for (i in keep.indices) if (keep[i]) { System.arraycopy(pts, i * 3, kept, k * 3, 3); k++ }
-            pts = kept
-        }
-        val ref = loadPoints(id, raw = true)
-        val refColors = loadColors(id, raw = true)?.takeIf { it.size == ref.size / 3 }
-        val colors = if (refColors != null) Tsdf.nearestColors(pts, ref, refColors) else IntArray(m)
-        writePoints(File(dir(id), "points.fused.bin"), pts)
-        writeColors(File(dir(id), "colors.fused.bin"), colors)
-        save((load(id) ?: s).copy(fusedPoints = m))
-    }
-
-    private fun writePoints(f: File, xyz: FloatArray) {
-        val tmp = File(f.path + ".tmp")
-        DataOutputStream(tmp.outputStream().buffered()).use { out ->
-            out.writeInt(xyz.size / 3)
-            for (v in xyz) out.writeFloat(v)
-        }
-        tmp.renameTo(f)
-    }
-
-    private fun writeColors(f: File, argb: IntArray) {
-        val tmp = File(f.path + ".tmp")
-        DataOutputStream(tmp.outputStream().buffered()).use { out ->
-            out.writeInt(argb.size)
-            for (c in argb) out.writeInt(c)
-        }
-        tmp.renameTo(f)
+        val m = ScanRefine.fuse(dir(id))
+        if (m >= 0) save((load(id) ?: s).copy(fusedPoints = m))
     }
 
     /** A keyframe's raw depth, next to its JPEG (keyframes/kf_NNNN.depth). */
@@ -577,45 +593,10 @@ class ScanStore(context: Context) {
      * Scans from before build 83 have neither hits nor depth and are left alone.
      */
     fun cleanPoints(id: String) {
-        val d = dir(id)
         val s = load(id) ?: return
         if (s.cleaned >= 0) return
-        val pts = loadPoints(id, raw = true)
-        val n = pts.size / 3
-        if (n == 0) return
-        val hits = loadHits(id)?.takeIf { it.size == n }
-        val views = keyframes(id).mapNotNull { f ->
-            val df = File(d, f.file.removeSuffix(".jpg") + ".depth")
-            if (!df.exists()) null else runCatching { f.pose to DepthImage.fromBytes(df.readBytes()) }.getOrNull()
-        }
-        if (hits == null && views.isEmpty()) return
-        val keep = PointClean.keep(pts, hits, views)
-        val m = keep.count { it }
-        if (m < n) {
-            for (name in listOf("points", "colors", "times", "hits")) {
-                File(d, "$name.bin").takeIf { it.exists() }?.copyTo(File(d, "$name.full.bin"), overwrite = true)
-            }
-            val colors = loadColors(id, raw = true)?.takeIf { it.size == n }
-            val times = loadTimes(id)?.takeIf { it.size == n }
-            val p = FloatArray(m * 3)
-            val c = colors?.let { IntArray(m) }
-            val t = times?.let { FloatArray(m) }
-            val h = hits?.let { ByteArray(m) }
-            var k = 0
-            for (i in 0 until n) {
-                if (!keep[i]) continue
-                System.arraycopy(pts, i * 3, p, k * 3, 3)
-                if (c != null && colors != null) c[k] = colors[i]
-                if (t != null && times != null) t[k] = times[i]
-                if (h != null && hits != null) h[k] = hits[i]
-                k++
-            }
-            savePoints(id, p, m)
-            c?.let { saveColors(id, it) }
-            t?.let { saveTimes(id, it) }
-            h?.let { saveHits(id, it) }
-        }
-        save((load(id) ?: s).copy(cleaned = n - m))
+        val removed = ScanRefine.clean(dir(id))
+        if (removed >= 0) save((load(id) ?: s).copy(cleaned = removed))
     }
 
     /** Saves one keyframe's JPEG (at [KeyframeInfo.file]) and adds it to keyframes.json. */

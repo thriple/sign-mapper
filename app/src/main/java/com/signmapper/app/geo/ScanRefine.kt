@@ -1,0 +1,241 @@
+package com.signmapper.app.geo
+
+import com.signmapper.app.export.KeyframeInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+
+/**
+ * The steps run on a finished scan's folder, shared by the phone (ScanStore) and Memap Desktop:
+ * [refine] (SLAM: geo/Slam.kt), [clean] (geo/PointClean.kt) and [fuse] (geo/Tsdf.kt). They read
+ * and write the scan's own files; scan.json is left to the caller. Pure Kotlin, no Android.
+ */
+object ScanRefine {
+
+    /**
+     * Re-solves the camera path (geo/Slam.kt) and moves the depth frames, keyframes and points to
+     * match; the starting files are kept once as depth/frames.raw.bin, keyframes.raw.json and
+     * points.raw.bin. [gray] loads a keyframe picture (smaller is fine; about 480 px wide is plenty).
+     * Null when the scan has too few depth frames (scans before build 83), with nothing changed.
+     */
+    fun refine(
+        dir: File, sightings: List<Sighting>, clockStartNs: Long, thorough: Boolean,
+        gray: (File) -> Gray?, log: (String) -> Unit = {},
+    ): Slam.Result? {
+        val frames = depthFrames(dir, "depth/frames.bin").filter { it.first.exists() }
+        if (frames.size < 3) return null
+        val allFrames = depthFrames(dir, "depth/frames.bin")
+        val rawFrames = depthFrames(dir, "depth/frames.raw.bin").takeIf { it.size == allFrames.size }
+        val rawByFile = rawFrames?.associate { it.first.name to it.second }
+        val keyframes = readKeyframes(File(dir, "keyframes.json"))
+        val rawKeys = readKeyframes(File(dir, "keyframes.raw.json")).associateBy { it.file }
+        fun keyTime(k: KeyframeInfo) = if (clockStartNs == 0L) -1f else (k.timestampNs - clockStartNs) / 1e9f
+
+        val views = ArrayList<SlamView>()
+        for ((file, pose, t) in frames) {
+            views += SlamView(t, pose, rawByFile?.get(file.name) ?: pose, { DepthImage.fromBytes(file.readBytes()) })
+        }
+        for (k in keyframes) {
+            val t = keyTime(k)
+            val img = File(dir, k.file)
+            val depth = File(dir, k.file.removeSuffix(".jpg") + ".depth")
+            if (t < 0f || !img.exists() || !depth.exists()) continue
+            views += SlamView(
+                t, k.pose, rawKeys[k.file]?.pose ?: k.pose, { DepthImage.fromBytes(depth.readBytes()) },
+                image = { gray(img) }, fullWidth = k.width, intrinsics = k.intrinsics,
+            )
+        }
+        val result = Slam(thorough, log).run(views, sightings) ?: return null
+
+        // Keep what the scan started from, once.
+        File(dir, "depth/frames.bin").copyIfMissing(File(dir, "depth/frames.raw.bin"))
+        File(dir, "keyframes.json").copyIfMissing(File(dir, "keyframes.raw.json"))
+        File(dir, "points.bin").copyIfMissing(File(dir, "points.raw.bin"))
+
+        writeDepthFrames(dir, allFrames.map { (f, pose, t) -> Triple(f, Drift.moved(pose, result.at(t)), t) })
+        if (keyframes.isNotEmpty()) writeKeyframes(dir, keyframes.map { k ->
+            KeyframeInfo(k.file, Drift.moved(k.pose, result.at(keyTime(k))), k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness)
+        })
+        val pts = readPoints(File(dir, "points.bin"))
+        val times = readFloats(File(dir, "times.bin"))
+        if (times != null && times.size == pts.size / 3) {
+            val out = FloatArray(3)
+            for (i in times.indices) {
+                result.at(times[i]).apply(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2], out)
+                pts[i * 3] = out[0]; pts[i * 3 + 1] = out[1]; pts[i * 3 + 2] = out[2]
+            }
+            writePoints(File(dir, "points.bin"), pts)
+        }
+        return result
+    }
+
+    /**
+     * Drops noise from the points (PointClean): seen through by the keyframes' depth, or measured
+     * in only one frame and never confirmed. The full set stays as points.full.bin, colors.full.bin,
+     * times.full.bin, hits.full.bin. Returns how many were removed, or -1 when the scan has neither
+     * hits nor keyframe depth (before build 83) and is left alone.
+     */
+    fun clean(dir: File): Int {
+        val pts = readPoints(File(dir, "points.bin"))
+        val n = pts.size / 3
+        if (n == 0) return -1
+        val hits = File(dir, "hits.bin").takeIf { it.exists() }?.readBytes()?.takeIf { it.size == n }
+        val views = readKeyframes(File(dir, "keyframes.json")).mapNotNull { f ->
+            val df = File(dir, f.file.removeSuffix(".jpg") + ".depth")
+            if (!df.exists()) null else runCatching { f.pose to DepthImage.fromBytes(df.readBytes()) }.getOrNull()
+        }
+        if (hits == null && views.isEmpty()) return -1
+        val keep = PointClean.keep(pts, hits, views)
+        val m = keep.count { it }
+        if (m < n) {
+            for (name in listOf("points", "colors", "times", "hits")) {
+                File(dir, "$name.bin").takeIf { it.exists() }?.copyTo(File(dir, "$name.full.bin"), overwrite = true)
+            }
+            val colors = readInts(File(dir, "colors.bin"))?.takeIf { it.size == n }
+            val times = readFloats(File(dir, "times.bin"))?.takeIf { it.size == n }
+            val p = FloatArray(m * 3)
+            val c = colors?.let { IntArray(m) }
+            val t = times?.let { FloatArray(m) }
+            val h = hits?.let { ByteArray(m) }
+            var k = 0
+            for (i in 0 until n) {
+                if (!keep[i]) continue
+                System.arraycopy(pts, i * 3, p, k * 3, 3)
+                if (c != null && colors != null) c[k] = colors[i]
+                if (t != null && times != null) t[k] = times[i]
+                if (h != null && hits != null) h[k] = hits[i]
+                k++
+            }
+            writePoints(File(dir, "points.bin"), p)
+            c?.let { writeInts(File(dir, "colors.bin"), it) }
+            t?.let { writeFloats(File(dir, "times.bin"), it) }
+            h?.let { writeAtomically(File(dir, "hits.bin"), it) }
+        }
+        return n - m
+    }
+
+    /**
+     * Depth fusion (Tsdf) of every depth frame: writes points.fused.bin and colors.fused.bin (colour
+     * from the nearest captured point), dropping surface points the depth frames saw through.
+     * Returns the number of fused points, or -1 with fewer than three depth frames.
+     */
+    fun fuse(dir: File): Int {
+        val frames = depthFrames(dir, "depth/frames.bin").filter { it.first.exists() }
+        if (frames.size < 3) return -1
+        val tsdf = Tsdf()
+        val views = ArrayList<Pair<FloatArray, DepthImage>>()
+        val every = maxOf(1, frames.size / 60) // see-through check on up to ~60 frames
+        for ((k, f) in frames.withIndex()) {
+            val depth = runCatching { DepthImage.fromBytes(f.first.readBytes()) }.getOrNull() ?: continue
+            tsdf.integrate(f.second, depth)
+            if (k % every == 0) views += f.second to depth
+        }
+        var pts = tsdf.extract()
+        val keep = PointClean.keep(pts, null, views)
+        val m = keep.count { it }
+        if (m < pts.size / 3) {
+            val kept = FloatArray(m * 3)
+            var k = 0
+            for (i in keep.indices) if (keep[i]) { System.arraycopy(pts, i * 3, kept, k * 3, 3); k++ }
+            pts = kept
+        }
+        val ref = readPoints(File(dir, "points.bin"))
+        val refColors = readInts(File(dir, "colors.bin"))?.takeIf { it.size == ref.size / 3 }
+        val colors = if (refColors != null) Tsdf.nearestColors(pts, ref, refColors) else IntArray(m)
+        writePoints(File(dir, "points.fused.bin"), pts)
+        writeInts(File(dir, "colors.fused.bin"), colors)
+        return m
+    }
+
+    // ----- the scan folder's files -----
+
+    /** Depth frames as (file, pose, t) from a frames list (8 little-endian floats per frame). */
+    fun depthFrames(dir: File, name: String): List<Triple<File, FloatArray, Float>> {
+        val f = File(dir, name)
+        if (!f.exists()) return emptyList()
+        val b = ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        return (0 until b.remaining() / 32).map { i ->
+            val pose = FloatArray(7) { b.float }
+            Triple(File(dir, String.format(Locale.US, "depth/d_%05d.depth", i)), pose, b.float)
+        }
+    }
+
+    fun writeDepthFrames(dir: File, frames: List<Triple<File, FloatArray, Float>>) {
+        val b = ByteBuffer.allocate(frames.size * 32).order(ByteOrder.LITTLE_ENDIAN)
+        for ((_, pose, t) in frames) { for (v in pose) b.putFloat(v); b.putFloat(t) }
+        writeAtomically(File(dir, "depth/frames.bin"), b.array())
+    }
+
+    fun readKeyframes(f: File): List<KeyframeInfo> = runCatching {
+        val a = JSONArray(f.readText())
+        (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            KeyframeInfo(
+                o.getString("file"), o.getJSONArray("pose").toFloats(), o.getJSONArray("intrinsics").toFloats(),
+                o.getInt("width"), o.getInt("height"), o.getLong("timestampNs"), o.getDouble("sharpness").toFloat(),
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    fun writeKeyframes(dir: File, list: List<KeyframeInfo>) {
+        val a = JSONArray()
+        list.forEach { f ->
+            a.put(JSONObject().apply {
+                put("file", f.file); put("pose", JSONArray().apply { f.pose.forEach { put(it.toDouble()) } })
+                put("intrinsics", JSONArray().apply { f.intrinsics.forEach { put(it.toDouble()) } })
+                put("width", f.width); put("height", f.height); put("timestampNs", f.timestampNs)
+                put("sharpness", f.sharpness.toDouble())
+            })
+        }
+        writeAtomically(File(dir, "keyframes.json"), a.toString().toByteArray())
+    }
+
+    private fun JSONArray.toFloats() = FloatArray(length()) { getDouble(it).toFloat() }
+
+    /** x, y, z per point (count, then big-endian floats). */
+    fun readPoints(f: File): FloatArray {
+        if (!f.exists()) return FloatArray(0)
+        return runCatching {
+            DataInputStream(f.inputStream().buffered()).use { inp -> FloatArray(inp.readInt() * 3) { inp.readFloat() } }
+        }.getOrDefault(FloatArray(0))
+    }
+
+    fun writePoints(f: File, xyz: FloatArray) = write(f) { out -> out.writeInt(xyz.size / 3); for (v in xyz) out.writeFloat(v) }
+
+    fun readFloats(f: File): FloatArray? {
+        if (!f.exists()) return null
+        return runCatching { DataInputStream(f.inputStream().buffered()).use { inp -> FloatArray(inp.readInt()) { inp.readFloat() } } }.getOrNull()
+    }
+
+    fun writeFloats(f: File, v: FloatArray) = write(f) { out -> out.writeInt(v.size); for (x in v) out.writeFloat(x) }
+
+    fun readInts(f: File): IntArray? {
+        if (!f.exists()) return null
+        return runCatching { DataInputStream(f.inputStream().buffered()).use { inp -> IntArray(inp.readInt()) { inp.readInt() } } }.getOrNull()
+    }
+
+    fun writeInts(f: File, v: IntArray) = write(f) { out -> out.writeInt(v.size); for (x in v) out.writeInt(x) }
+
+    private fun write(f: File, body: (DataOutputStream) -> Unit) {
+        f.parentFile?.mkdirs()
+        val tmp = File(f.path + ".tmp")
+        DataOutputStream(tmp.outputStream().buffered()).use(body)
+        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+    }
+
+    private fun writeAtomically(f: File, bytes: ByteArray) {
+        f.parentFile?.mkdirs()
+        val tmp = File(f.path + ".tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+    }
+
+    private fun File.copyIfMissing(to: File) {
+        if (exists() && !to.exists()) copyTo(to)
+    }
+}
