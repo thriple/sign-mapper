@@ -65,6 +65,9 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
     /** Time of the last candidate skipped because turning would smear it (0 = never). */
     var blurSkipAtNs = 0L
         private set
+    /** Time of the last candidate sharp enough to keep (0 = none yet). */
+    var sharpAtNs = 0L
+        private set
 
     /** Call on every tracked frame so the turn rate is current. */
     fun track(camera: Camera, timestampNs: Long) {
@@ -82,6 +85,7 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
         var score: Float? = null
         if (blurPx > MAX_BLUR_PX) blurSkipAtNs = timestampNs
         if (blurPx <= MAX_BLUR_PX) {
+            sharpAtNs = timestampNs
             val s = sharpness(image)
             score = s
             val b = best

@@ -450,3 +450,20 @@ the same processing.
   (`AppState.processing`) it reads the files as they are (each is replaced whole) and shows
   "Refining…" under the name, then reads again when processing ends. Meanwhile it is view-only
   (edits and exports say "Still refining"), since a save would overwrite the refined scan.
+
+## 2026-12-14: Faster recording (user: moving as slowly as needed isn't practical on real jobs)
+
+- The limit was the blur gate, not ARCore: 6 px of predicted smear at 1/30 s exposure and
+  fx ≈ 1370 allows only about 7–8°/s of turning. The gate stays (user: a speed warning is needed,
+  nobody can judge sharpness while scanning); the rest changes:
+- **60 fps camera mode** when offered at the full CPU-image size with depth (else 30): exposure is
+  capped at 1/60 s, so about twice the turn speed stays under the gate, and tracking copes better.
+  Per-frame work (points, colour sampling, keyframe candidates, pin labels) runs every other frame
+  at 60 fps, so the render thread's load is unchanged. ARCore offers only 30 and 60 fps (the
+  phone's 240 fps is the camera's slow-motion video mode, which ARCore can't track with).
+- **"Turn slower" only after a second with no sharp candidate** (and a skip within 0.7 s): the
+  keyframe recorder keeps the sharpest frame of each half second, and quick moves have brief
+  pauses that give one, so normal pace no longer sets it off.
+- **Depth frames by motion**: every 0.5 s, or every 0.25 s after 15 cm or 10° of movement, so ICP
+  between neighbours still overlaps at walking pace (cap still 2400 frames).
+- The blur limit itself is unchanged (phone training at 960 px halves it; desktop trains at 1920).

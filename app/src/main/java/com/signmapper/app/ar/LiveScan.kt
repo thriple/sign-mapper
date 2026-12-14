@@ -52,6 +52,10 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     var selectedPinId by mutableStateOf<String?>(null)
     /** True while turning too fast for sharp keyframes (the scan shows "Turn slower"). */
     var turnSlower by mutableStateOf(false)
+
+    /** The camera's frame rate (30, or 60 where the phone offers it at full size). */
+    @Volatile var fps = 30
+        private set
     /** False until the user taps Start: the camera runs and tracks, but nothing is recorded. */
     var started by mutableStateOf(false)
         private set
@@ -115,10 +119,20 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
                 }
                 val ns = Session(activity)
                 created = ns
-                // Largest CPU image, so photos from the AR feed are as sharp as possible (~1080p).
+                // Largest CPU image, so photos from the AR feed are as sharp as possible (~1080p), at
+                // 60 fps where the phone offers it at that size: each frame is then exposed for at most
+                // 1/60 s, so turning smears half as much, and tracking copes better with quick moves.
                 val filter = CameraConfigFilter(ns).setFacingDirection(CameraConfig.FacingDirection.BACK)
-                val best = ns.getSupportedCameraConfigs(filter).maxByOrNull { it.imageSize.width * it.imageSize.height }
-                if (best != null) ns.cameraConfig = best
+                    .setTargetFps(java.util.EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30, CameraConfig.TargetFps.TARGET_FPS_60))
+                val configs = ns.getSupportedCameraConfigs(filter)
+                val area = configs.maxOfOrNull { it.imageSize.width * it.imageSize.height }
+                val largest = configs.filter { it.imageSize.width * it.imageSize.height == area }
+                // Fastest first; a mode without depth is passed over (fusion and refining need it).
+                for (c in largest.sortedByDescending { it.fpsRange.upper }) {
+                    ns.cameraConfig = c
+                    fps = c.fpsRange.upper
+                    if (ns.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) break
+                }
                 val config = Config(ns)
                 // Fixed focus (ARCore's tracking-tuned distance): no focus hunting, and the lens geometry stays
                 // the same for every keyframe, which splat training needs. Things closer than ~0.5 m are softer.

@@ -195,23 +195,27 @@ class ArRenderer(
         if (!live.recording) return // camera only until the user taps Start
         frameNo++
         keyframes.track(camera, frame.timestamp)
+        // Work below is counted in frames at 30 fps; at 60 fps every other frame is enough.
+        val k = if (live.fps >= 60) 2L else 1L
 
         // Every 3rd frame, colour new and old points from the camera image (averaged over time).
-        val sampler = if (frameNo % 3 == 0L) {
+        val sampler = if (frameNo % (3 * k) == 0L) {
             try { ColorSampler(frame.acquireCameraImage(), camera) } catch (e: Exception) { null }
         } else null
         live.points.beginFrame() // sightings are counted once per frame
         try {
-            collectFeaturePoints(frame, sampler)
-            if (frameNo % 15 == 0L) collectDepth(frame, camera, sampler, emptyList()) // plane fill off: it added false surfaces (DECISIONS.md)
-            // Keyframe candidates on every 6th frame (5 a second) keep the render thread light.
-            if (sampler != null && frameNo % 6 == 0L && live.keyframeCount < MAX_KEYFRAMES) {
+            if (frameNo % k == 0L) collectFeaturePoints(frame, sampler)
+            if (depthDue(camera, frame.timestamp)) collectDepth(frame, camera, sampler, emptyList()) // plane fill off: it added false surfaces (DECISIONS.md)
+            // Keyframe candidates 5 times a second keep the render thread light.
+            if (sampler != null && frameNo % (6 * k) == 0L && live.keyframeCount < MAX_KEYFRAMES) {
                 val exposure = try {
                     frame.imageMetadata.getLong(ImageMetadata.SENSOR_EXPOSURE_TIME)
                 } catch (e: Exception) { KeyframeRecorder.DEFAULT_EXPOSURE_NS }
                 keyframes.consider(frame, sampler.image, camera, frame.timestamp, exposure)
-                // "Turn slower" while turning keeps smearing the frames (skipped within the last 0.7 s).
-                val fast = keyframes.blurSkipAtNs != 0L && frame.timestamp - keyframes.blurSkipAtNs < 700_000_000L
+                // "Turn slower" only when turning has smeared every frame for a second: a sharp one in
+                // a brief pause is enough for a keyframe, so normal quick moves don't set it off.
+                val fast = keyframes.blurSkipAtNs != 0L && frame.timestamp - keyframes.blurSkipAtNs < 700_000_000L &&
+                    frame.timestamp - keyframes.sharpAtNs > 1_000_000_000L
                 if (fast != turningTooFast) {
                     turningTooFast = fast
                     main.post { live.turnSlower = fast }
@@ -235,7 +239,7 @@ class ArRenderer(
         android.opengl.Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
         drawCloud()
         drawPins()
-        if (frameNo % 3 == 0L) publishPinScreens()
+        if (frameNo % (3 * (if (live.fps >= 60) 2L else 1L)) == 0L) publishPinScreens()
     }
 
     // ----- drawing -----
@@ -262,7 +266,7 @@ class ArRenderer(
 
     private fun drawCloud() {
         val acc = live.points
-        if (acc.version != cloudUploaded && frameNo % 10 == 0L) {
+        if (acc.version != cloudUploaded && frameNo % (10 * (if (live.fps >= 60) 2L else 1L)) == 0L) {
             val snap = acc.snapshot()
             cloudCount = snap.size / 3
             cloudUploaded = acc.version
@@ -352,7 +356,7 @@ class ArRenderer(
     private fun reportTracking(camera: Camera) {
         val tracking = camera.trackingState == TrackingState.TRACKING
         val msg = when {
-            tracking -> "Tracking"
+            tracking -> if (live.fps >= 60) "Tracking · 60 fps" else "Tracking"
             camera.trackingState == TrackingState.STOPPED -> "Tracking stopped"
             else -> when (camera.trackingFailureReason) {
                 TrackingFailureReason.INSUFFICIENT_LIGHT -> "Too dark"
@@ -425,6 +429,28 @@ class ArRenderer(
                 FlatPlane(c.translation, c.xAxis, c.yAxis, c.zAxis, FloatArray(poly.remaining()).also { poly.get(it) })
             }
     } catch (e: Exception) { emptyList() }
+
+    private var depthAtNs = 0L
+    private var depthPose: FloatArray? = null
+
+    /**
+     * Whether to take a depth frame now: every half second, or every quarter second once the phone
+     * has moved 15 cm or turned 10° since the last one, so quick moves still overlap for the refine.
+     */
+    private fun depthDue(camera: Camera, ts: Long): Boolean {
+        val dt = ts - depthAtNs
+        if (dt < 250_000_000L) return false
+        val p = camera.pose
+        val now = floatArrayOf(p.tx(), p.ty(), p.tz(), p.qx(), p.qy(), p.qz(), p.qw())
+        val last = depthPose
+        val due = dt >= 500_000_000L || last == null || run {
+            val dx = now[0] - last[0]; val dy = now[1] - last[1]; val dz = now[2] - last[2]
+            val dot = kotlin.math.abs(now[3] * last[3] + now[4] * last[4] + now[5] * last[5] + now[6] * last[6]).coerceAtMost(1f)
+            kotlin.math.sqrt(dx * dx + dy * dy + dz * dz) >= 0.15f || 2f * kotlin.math.acos(dot) >= 0.1745f
+        }
+        if (due) { depthAtNs = ts; depthPose = now }
+        return due
+    }
 
     private fun collectDepth(frame: Frame, camera: Camera, sampler: ColorSampler?, planes: List<FlatPlane>) {
         val now = live.now()
