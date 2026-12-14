@@ -21,6 +21,8 @@ A scan also keeps sharp camera frames. **Make splats** (in the scan viewer, or s
 
 When it's ready, the viewer's 3D view gets a **Splats** chip, with pins, photos and markers on top. **Trimmed** also crops stray splats, and **Linked** shows neighbouring rooms' splats in place. **Share 3D view** puts the splats in the HTML file too, for any modern browser.
 
+When you press Done, the phone refines the scan before you see it: it re-solves where the camera was from ARCore's motion, how the depth frames line up (ICP), places you saw again (recognised from the keyframe pictures or from being close by) and markers you saw again. Walls seen twice then land on top of each other instead of side by side. This takes a few seconds to about a minute for long scans; splat training pauses meanwhile. Markers are still worth placing at doorways: they help, but scans no longer need them to be corrected.
+
 For good splats: walk slowly, turn slowly (the app says "Turn slower" when frames come out blurred), and look at things from several places, not only from the middle of the room. Views from where you never stood stay soft.
 
 ## Memap Desktop (Windows and Mac)
@@ -35,7 +37,7 @@ Downloads are on each release page: `memap-desktop-N-mac.dmg` and `memap-desktop
 - **Mac**: drag Memap Desktop to Applications; the first time, right-click it and choose Open. If macOS still refuses, open System Settings → Privacy & Security and press **Open Anyway**.
 - **Windows**: unzip anywhere and run `Memap Desktop.exe` in the folder; if SmartScreen warns, choose **More info → Run anyway**.
 
-Clear haze and Flat surfaces follow the scan's settings from the phone; Trimmed is always on. Photos appear in the view for zips saved from build 95 on.
+Before training it refines the scan again with more effort than the phone (more views kept, more places tried as loop closures), then cleans and fuses the points as the phone does. Clear haze and Flat surfaces follow the scan's settings from the phone; Trimmed is always on. Photos appear in the view for zips saved from build 95 on.
 
 ## Placing markers (for linking scans)
 
@@ -47,6 +49,7 @@ Print `markers/Memap-markers.pdf` at 100%, one marker per page (markers 1–8, 7
 - **Two markers at a doorway, a metre or more apart, link rooms more exactly** than one: the turn between rooms then comes from where the markers are, not from one marker's printed direction.
 - If the app says a marker "looks printed at 94%", reprint it at 100% ("Actual size").
 - **Use each number once per site**, and don't move a marker until every scan that uses it is done.
+- **Put a site's scans in one group** (long-press scans on the Home screen, then Group, e.g. "House 1"). Markers link only scans in the same group, so the same numbers can be reused at the next site. Ungrouped scans aren't linked.
 - Outside: a marker on the wall beside the entry door links the exterior scan with the interior one when you start or end one at the door.
 
 ## Install on the phone

@@ -400,3 +400,46 @@ Newest last. Each entry: what was decided, why, and what was ruled out.
 - **Photos in the zip**: the phone now adds each photo with its marks drawn on (the same rendering
   as the HTML share), so the desktop page can show them.
 
+
+## 2026-12-14: Refine when finished (SLAM) and same-group linking
+
+User: most drift comes from turning in tight spaces; add ICP, a pose graph and loop closure from
+pictures, with markers supplemental; markers link only within a group; everything on the phone
+(post-processing where it makes sense), not at the same time as splat training; the desktop gets
+the same processing.
+
+- **No sensor calibration tool.** ARCore takes no outside calibration and re-estimates gyro bias
+  itself; turning in a tight space fails on the camera side (a near wall fills the view, features
+  slide out, blur), so the fix is aligning what the camera saw, not the IMU.
+- **Post-processing, not live.** ARCore's tracking can't be fed corrections, so live ICP would only
+  change what we draw. Every depth frame (2 a second) and keyframe is already saved with its pose,
+  so the whole path is re-solved once on Done, before cleaning and fusion, which then use it.
+- **Four degrees of freedom** (heading + position): gravity from the accelerometer is what ARCore
+  gets right; letting tilt move would let noise tilt rooms. All links (ICP, RANSAC, graph) solve
+  only heading and shift, which also makes RANSAC need two matches and no SVD.
+- **Graph links**: ARCore's motion between neighbours (σ grows with the turn: 0.2 mrad + 5% of the
+  turn, 3 mm + 2% of distance + 1 cm/rad), ICP to the 1–2 previous views (4 on desktop),
+  nearby-view loops (≥ 4 s apart, ≤ 0.8 m, facing within 35°), picture loops (thumbnail similarity
+  or nearest keyframes, ORB 300–500 features, mutual ratio-test matches, 2-point RANSAC on
+  depth-lifted points, then ICP must agree within 10 cm / 5°), marker visits (1 cm + 1% of distance,
+  1.7°). Loops and markers are robust (Cauchy) and dropped above χ² 25. ICP information is
+  shrunk 40× (neighbouring depth pixels share errors; ARCore depth is itself made from motion).
+- **Size limits** (phone): at most 600 views in the graph (keyframes get half; depth frames
+  thinned), up to 40 depth frames cached (~14 MB), conjugate gradients capped at 3000 steps.
+  Desktop: 1500 views, thorough settings. Scan 11 (428 views): 4.8 s on the container's JVM
+  (ICP 1.3 s, pictures 1.8 s with full-size ImageIO decodes, solves ~1 s); a 600-node graph with
+  300 loops solves in 0.2 s, 1500 nodes in 2 s. The phone should be a few times slower.
+- **Check on scan 11** (no ground truth): with 5° of heading drift injected, the refine returned
+  to the same path as without it (max 7.4 cm from ARCore's). Surfaces of views ≥ 4 s apart within
+  3 cm of each other: 59% with ARCore's path, 79% after refining.
+- **Splat training pauses** (`SplatJobs.hold`): the trainer thread waits in its progress callback
+  and a starting run waits before preparing, so a just-finished scan is never trained from
+  unrefined files and the phone doesn't run both.
+- **Same-group linking**: markers are reused at every site, so linking across groups would join
+  unrelated places. Ungrouped scans aren't linked (the linked-rooms test was still pending, so no
+  habit breaks).
+- **Desktop** refines from the phone's result (initial poses = the phone's, ARCore links from the
+  raw files `frames.raw.bin`, `keyframes.raw.json`), restoring the uncleaned points first; only
+  when training new splats, since the phone's splats match the phone's own path.
+- Shared folder code moved to `geo/ScanRefine.kt` (pure) so phone and desktop run the same
+  refine, clean and fuse.
