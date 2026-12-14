@@ -443,3 +443,10 @@ the same processing.
   when training new splats, since the phone's splats match the phone's own path.
 - Shared folder code moved to `geo/ScanRefine.kt` (pure) so phone and desktop run the same
   refine, clean and fuse.
+- **Speed (user, build 106: Plan and Points took much longer to show after Done)**: ICP, picture
+  reading/features and picture matching now run on all cores (parallel streams; the depth-view
+  cache is shared, 64 views); same results on scan 11, 4.8 s to 3.6 s on the container's 4 cores.
+  And the viewer no longer waits: while a just-finished scan is processed
+  (`AppState.processing`) it reads the files as they are (each is replaced whole) and shows
+  "Refining…" under the name, then reads again when processing ends. Meanwhile it is view-only
+  (edits and exports say "Still refining"), since a save would overwrite the refined scan.

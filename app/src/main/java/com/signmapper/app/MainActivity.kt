@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,6 +58,12 @@ object AppState {
     /** Disk writes run here, one at a time and in order, and are not cancelled by leaving a screen. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    /**
+     * Scans being processed after Done: false while their last saves are still queued, true while
+     * refining, cleaning and fusing (the viewer shows them as they are meanwhile, view-only).
+     */
+    val processing = mutableStateMapOf<String, Boolean>()
 
     /** Bumped when thumbnails change, so the photo list reloads. */
     var thumbsVersion by mutableIntStateOf(0)

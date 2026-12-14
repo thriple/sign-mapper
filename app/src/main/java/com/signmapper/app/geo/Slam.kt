@@ -58,8 +58,9 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
     private class Node(val view: SlamView, val index: Int)
 
     private val maxNodes = if (thorough) 1500 else 600
-    private val cache = object : LinkedHashMap<Int, DepthView?>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, DepthView?>) = size > 40
+    // Recently used depth views (~0.35 MB each), shared by the threads below.
+    private val cache = object : LinkedHashMap<Int, DepthView?>(96, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, DepthView?>) = size > 64
     }
 
     /**
@@ -100,11 +101,10 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
         // ICP between near neighbours in time.
         var icp = 0
         val steps = if (thorough) intArrayOf(1, 2, 4) else intArrayOf(1, 2)
-        for (b in nodes.indices) for (s in steps) {
-            val a = b - s
-            if (a < 0) continue
-            val r = align(nodes[a], nodes[b], g.relative(a, b)) ?: continue
-            if (!accept(r, g.relative(a, b), 0.10, 0.09, 0.6, 0.02)) continue
+        val odometry = nodes.indices.flatMap { b -> steps.filter { b - it >= 0 }.map { Triple(b - it, b, g.relative(b - it, b)) } }
+        for ((k, r) in alignAll(nodes, odometry).withIndex()) {
+            val (a, b, guess) = odometry[k]
+            if (r == null || !accept(r, guess, 0.10, 0.09, 0.6, 0.02)) continue
             g.edge(a, b, r.rel, r.info)
             icp++
         }
@@ -171,10 +171,21 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
     }
 
     private fun view(n: Node): DepthView? {
-        if (cache.containsKey(n.index)) return cache[n.index]
+        synchronized(cache) { if (cache.containsKey(n.index)) return cache[n.index] }
+        // Built outside the lock (two threads may build the same view once; harmless).
         val v = runCatching { n.view.depth()?.let { DepthView(it, n.view.pose) } }.getOrNull()?.takeIf { it.valid >= 200 }
-        cache[n.index] = v
+        synchronized(cache) { cache[n.index] = v }
         return v
+    }
+
+    /** ICP for every (target, source, guess), on all cores; results in the same order. */
+    private fun alignAll(nodes: List<Node>, pairs: List<Triple<Int, Int, Rel4>>): Array<Icp.Result?> {
+        val out = arrayOfNulls<Icp.Result>(pairs.size)
+        java.util.stream.IntStream.range(0, pairs.size).parallel().forEach { k ->
+            val (a, b, guess) = pairs[k]
+            out[k] = runCatching { align(nodes[a], nodes[b], guess) }.getOrNull()
+        }
+        return out
     }
 
     private fun align(a: Node, b: Node, init: Rel4): Icp.Result? {
@@ -200,8 +211,8 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
             val c = cos(h); val s = sin(h)
             doubleArrayOf(c * fx + s * fz, -s * fx + c * fz)
         }
-        var added = 0
         val connected = g.edges.filter { it.active }.map { minOf(it.i, it.j).toLong() shl 32 or maxOf(it.i, it.j).toLong() }.toHashSet()
+        val tries = ArrayList<Triple<Int, Int, Rel4>>()
         val every = if (thorough) 1 else 2
         for (b in nodes.indices step every) {
             val pb = g.position(b)
@@ -217,14 +228,16 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
                 candidates += a to d
             }
             for ((a, _) in candidates.sortedBy { it.second }.take(2)) {
-                if ((a.toLong() shl 32 or b.toLong()) in connected) continue
-                val guess = g.relative(a, b)
-                val r = align(nodes[a], nodes[b], guess) ?: continue
-                if (!accept(r, guess, 0.3, 0.17, 0.6, 0.015)) continue
-                g.edge(a, b, r.rel, r.info, robust = true)
-                connected += a.toLong() shl 32 or b.toLong()
-                added++
+                if (!connected.add(a.toLong() shl 32 or b.toLong())) continue
+                tries += Triple(a, b, g.relative(a, b))
             }
+        }
+        var added = 0
+        for ((k, r) in alignAll(nodes, tries).withIndex()) {
+            val (a, b, guess) = tries[k]
+            if (r == null || !accept(r, guess, 0.3, 0.17, 0.6, 0.015)) continue
+            g.edge(a, b, r.rel, r.info, robust = true)
+            added++
         }
         return added
     }
@@ -233,35 +246,17 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
 
     /** Keyframe pairs that look alike are matched by features, the matches lifted to 3D by depth. */
     private fun pictureLoops(nodes: List<Node>, g: PoseGraph): Int {
-        val looks = ArrayList<KeyLook>()
-        for (n in nodes) {
-            val load = n.view.image ?: continue
-            val k = n.view.intrinsics ?: continue
-            val img = runCatching { load() }.getOrNull() ?: continue
-            val dv = view(n) ?: continue
-            val feats = Orb.detect(img, if (thorough) 500 else 300)
-            // Each feature's 3D point in the view's level frame (NaN where there's no depth).
-            val pts = FloatArray(feats.size * 3) { Float.NaN }
-            val sc = img.width.toFloat() / n.view.fullWidth.coerceAtLeast(1)
-            for ((i, f) in feats.withIndex()) {
-                val rx = (f.x / sc + 0.5f / sc - k[2]) / k[0]
-                val ry = (k[3] - (f.y / sc + 0.5f / sc)) / k[1]
-                val du = (dv.depth.cx + dv.depth.fx * rx).toInt()
-                val dvv = (dv.depth.cy - dv.depth.fy * ry).toInt()
-                val d = dv.depth.sureAt(du, dvv)
-                if (d == 0f) continue
-                val cx = rx * d; val cy = ry * d; val cz = -d
-                val t = dv.tilt
-                pts[i * 3] = (t[0] * cx + t[1] * cy + t[2] * cz).toFloat()
-                pts[i * 3 + 1] = (t[3] * cx + t[4] * cy + t[5] * cz).toFloat()
-                pts[i * 3 + 2] = (t[6] * cx + t[7] * cy + t[8] * cz).toFloat()
-            }
-            looks += KeyLook(n.index, feats, pts, Orb.thumb(img))
+        // Pictures are read and their features found on all cores.
+        val keyNodes = nodes.filter { it.view.image != null && it.view.intrinsics != null }
+        val found = arrayOfNulls<KeyLook>(keyNodes.size)
+        java.util.stream.IntStream.range(0, keyNodes.size).parallel().forEach { j ->
+            found[j] = runCatching { look(keyNodes[j]) }.getOrNull()
         }
+        val looks = found.filterNotNull()
         log("SLAM: ${looks.size} pictures read")
         if (looks.size < 2) return 0
-        var added = 0
         val tried = HashSet<Long>()
+        val tries = ArrayList<Pair<KeyLook, KeyLook>>()
         for (bi in looks.indices) {
             val b = looks[bi]
             // Earlier keyframes that look most alike, plus the nearest ones now.
@@ -274,15 +269,55 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
             val byPlace = earlier.sortedBy { val p = g.position(it.node); hypot(hypot(p[0] - pb[0], p[1] - pb[1]), p[2] - pb[2]) }
                 .take(if (thorough) 6 else 2)
             for (a in (bySight + byPlace).distinct()) {
-                if (!tried.add(a.node.toLong() shl 32 or b.node.toLong())) continue
-                val rel = ransac(a, b) ?: continue
-                val r = align(nodes[a.node], nodes[b.node], rel) ?: continue
-                if (!accept(r, rel, 0.1, 0.09, 0.5, 0.02)) continue
-                g.edge(a.node, b.node, r.rel, r.info, robust = true)
-                added++
+                if (tried.add(a.node.toLong() shl 32 or b.node.toLong())) tries += a to b
             }
         }
+        // Matching, RANSAC and the ICP check, on all cores.
+        val results = arrayOfNulls<Icp.Result>(tries.size)
+        val guesses = arrayOfNulls<Rel4>(tries.size)
+        java.util.stream.IntStream.range(0, tries.size).parallel().forEach { k ->
+            val (a, b) = tries[k]
+            runCatching {
+                val rel = ransac(a, b) ?: return@runCatching
+                guesses[k] = rel
+                results[k] = align(nodes[a.node], nodes[b.node], rel)
+            }
+        }
+        var added = 0
+        for (k in tries.indices) {
+            val r = results[k] ?: continue
+            val rel = guesses[k] ?: continue
+            if (!accept(r, rel, 0.1, 0.09, 0.5, 0.02)) continue
+            g.edge(tries[k].first.node, tries[k].second.node, r.rel, r.info, robust = true)
+            added++
+        }
         return added
+    }
+
+    /** A keyframe's features with their 3D points (from its depth); null without picture or depth. */
+    private fun look(n: Node): KeyLook? {
+        val load = n.view.image ?: return null
+        val k = n.view.intrinsics ?: return null
+        val img = load() ?: return null
+        val dv = view(n) ?: return null
+        val feats = Orb.detect(img, if (thorough) 500 else 300)
+        // Each feature's 3D point in the view's level frame (NaN where there's no depth).
+        val pts = FloatArray(feats.size * 3) { Float.NaN }
+        val sc = img.width.toFloat() / n.view.fullWidth.coerceAtLeast(1)
+        for ((i, f) in feats.withIndex()) {
+            val rx = (f.x / sc + 0.5f / sc - k[2]) / k[0]
+            val ry = (k[3] - (f.y / sc + 0.5f / sc)) / k[1]
+            val du = (dv.depth.cx + dv.depth.fx * rx).toInt()
+            val dvv = (dv.depth.cy - dv.depth.fy * ry).toInt()
+            val d = dv.depth.sureAt(du, dvv)
+            if (d == 0f) continue
+            val cx = rx * d; val cy = ry * d; val cz = -d
+            val t = dv.tilt
+            pts[i * 3] = (t[0] * cx + t[1] * cy + t[2] * cz).toFloat()
+            pts[i * 3 + 1] = (t[3] * cx + t[4] * cy + t[5] * cz).toFloat()
+            pts[i * 3 + 2] = (t[6] * cx + t[7] * cy + t[8] * cz).toFloat()
+        }
+        return KeyLook(n.index, feats, pts, Orb.thumb(img))
     }
 
     /**

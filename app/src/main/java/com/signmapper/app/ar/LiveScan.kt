@@ -179,12 +179,15 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         // waits meanwhile, so the two heavy jobs don't share the phone.
         val id = scan.id
         SplatJobs.hold()
+        AppState.processing[id] = false
         AppState.io.launch {
+            AppState.processing[id] = true // saved; the viewer can read it as it is meanwhile
             try {
                 runCatching { store.refine(id) }
                 runCatching { store.cleanPoints(id) }
                 runCatching { store.fuseDepth(id) }
             } finally {
+                AppState.processing.remove(id)
                 SplatJobs.release()
             }
         }

@@ -338,11 +338,18 @@ fun ScanViewerScreen(
     val splatMode = showSplats && splatsReady
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(scanId) {
-        // Read through the write queue, so a scan that was just finished is fully saved first.
-        val (s, pts, all) = AppState.io.async { Triple(scanStore.load(scanId), scanStore.loadPoints(scanId), scanStore.list()) }.await()
-        ownColors = AppState.io.async { scanStore.loadColors(scanId) }.await()
-        hasKeyframes = AppState.io.async { scanStore.keyframes(scanId).size >= 3 }.await()
+    // A just-finished scan is refined in the background: shown as it is meanwhile (view-only), and
+    // read again when that's done.
+    val processing = AppState.processing[scanId]
+    LaunchedEffect(scanId, processing) {
+        if (processing == false) return@LaunchedEffect // its last saves are still queued
+        // Normally read through the write queue, so earlier saves land first; while the scan is
+        // being processed, straight away (its files are replaced whole, never half-written).
+        suspend fun <T> read(block: () -> T): T =
+            if (processing == true) withContext(Dispatchers.IO) { block() } else AppState.io.async { block() }.await()
+        val (s, pts, all) = read { Triple(scanStore.load(scanId), scanStore.loadPoints(scanId), scanStore.list()) }
+        ownColors = read { scanStore.loadColors(scanId) }
+        hasKeyframes = read { scanStore.keyframes(scanId).size >= 3 }
         if (s == null) {
             onBack()
             return@LaunchedEffect
@@ -410,7 +417,15 @@ fun ScanViewerScreen(
     }
     val otherPins = remember(shown) { shown.flatMap { movedPins(it.scan, it.t) } }
 
+    /** False (with a note) while the scan is still being refined: changes would be overwritten. */
+    fun editable(): Boolean {
+        if (processing == null) return true
+        Toast.makeText(context, "Still refining this scan; try again in a moment", Toast.LENGTH_SHORT).show()
+        return false
+    }
+
     fun update(s: Scan) {
+        if (!editable()) return
         scan = s
         AppState.io.launch { scanStore.save(s) }
     }
@@ -504,7 +519,10 @@ fun ScanViewerScreen(
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
             TextButton(onClick = { renaming = true }, modifier = Modifier.weight(1f)) {
-                Text(s?.name ?: "", color = Color.White, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                Column {
+                    Text(s?.name ?: "", color = Color.White, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                    if (processing != null) Text("Refining…", color = Ui.Muted, style = MaterialTheme.typography.bodySmall)
+                }
             }
             IconButton(onClick = { options = true }) { Icon(Icons.Filled.Tune, "View options", tint = Color.White) }
             Box {
@@ -513,6 +531,7 @@ fun ScanViewerScreen(
                     // Each export can be shared (Android share menu) or saved to Download/Memap.
                     fun export(save: Boolean, mime: String, title: String, make: () -> File) {
                         exportMenu = false
+                        if (!editable()) return
                         scope.launch {
                             Toast.makeText(context, "Preparing…", Toast.LENGTH_SHORT).show()
                             val result = AppState.io.async {
