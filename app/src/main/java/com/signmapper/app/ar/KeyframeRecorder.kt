@@ -16,9 +16,9 @@ import kotlin.math.asin
  * kept as raw plane copies (fast to take on the render thread); [toNv21] does the rest off it.
  */
 class CapturedKeyframe(
-    private val y: ByteArray,          // width * height, tightly packed
-    private val u: ByteArray,          // raw U plane bytes
-    private val v: ByteArray,          // raw V plane bytes
+    internal val y: ByteArray,         // width * height, tightly packed
+    internal val u: ByteArray,         // raw U plane bytes
+    internal val v: ByteArray,         // raw V plane bytes
     private val uvRowStride: Int,
     private val uvPixelStride: Int,
     val width: Int,
@@ -89,7 +89,7 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
             val s = sharpness(image)
             score = s
             val b = best
-            if (s >= median() * 0.5f && (b == null || s > b.sharpness)) best = grab(frame, image, camera, timestampNs, s)
+            if (s >= median() * 0.5f && (b == null || s > b.sharpness)) best = grab(frame, image, camera, timestampNs, s, b)
         }
         if (timestampNs - windowStart >= WINDOW_NS) {
             finishWindow(score)
@@ -197,7 +197,8 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
             )
         }
 
-        private fun grab(frame: Frame, image: Image, camera: Camera, timestampNs: Long, score: Float): CapturedKeyframe {
+        /** [old]: the candidate it replaces, not yet handed on; its ~3 MB of buffers are reused (less garbage). */
+        private fun grab(frame: Frame, image: Image, camera: Camera, timestampNs: Long, score: Float, old: CapturedKeyframe?): CapturedKeyframe {
             val pose = camera.pose
             val q = pose.rotationQuaternion
             val intr = camera.imageIntrinsics
@@ -208,7 +209,7 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
             val w = image.width
             val h = image.height
             val yP = image.planes[0]
-            val y = ByteArray(w * h)
+            val y = old?.y?.takeIf { it.size == w * h } ?: ByteArray(w * h)
             val rows = yP.buffer.duplicate()
             if (yP.pixelStride == 1) {
                 for (row in 0 until h) {
@@ -218,9 +219,12 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
             } else {
                 for (row in 0 until h) for (col in 0 until w) y[row * w + col] = rows.get(row * yP.rowStride + col * yP.pixelStride)
             }
-            fun plane(i: Int) = image.planes[i].buffer.duplicate().let { b -> b.rewind(); ByteArray(b.remaining()).also { b.get(it) } }
+            fun plane(i: Int, reuse: ByteArray?) = image.planes[i].buffer.duplicate().let { b ->
+                b.rewind()
+                (reuse?.takeIf { it.size == b.remaining() } ?: ByteArray(b.remaining())).also { b.get(it) }
+            }
             return CapturedKeyframe(
-                y, plane(1), plane(2), image.planes[1].rowStride, image.planes[1].pixelStride, w, h,
+                y, plane(1, old?.u), plane(2, old?.v), image.planes[1].rowStride, image.planes[1].pixelStride, w, h,
                 floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]),
                 floatArrayOf(intr.focalLength[0] * sx, intr.focalLength[1] * sy, intr.principalPoint[0] * sx, intr.principalPoint[1] * sy),
                 timestampNs, score, grabDepth(frame, camera),

@@ -119,6 +119,12 @@ class ArRenderer(
     private var cloudVbo = 0
     private var cloudUploaded = -1
     private var cloudCount = 0
+    // The cloud's vertex data is copied out on a worker thread (it grows to a few MB on long
+    // scans); the render thread only hands the ready buffer to the GPU. One copy in flight at most.
+    private val cloudReady = java.util.concurrent.atomic.AtomicReference<CloudCopy?>(null)
+    @Volatile private var cloudBusy = false
+    private var cloudSpare: FloatBuffer? = null
+    private class CloudCopy(val buf: FloatBuffer, val floats: Int, val version: Int)
     private var viewW = 1
     private var viewH = 1
     private var geometryDirty = true
@@ -128,6 +134,7 @@ class ArRenderer(
     private val markerReported = HashMap<Int, Long>()
     private val keyframes = KeyframeRecorder { k -> main.post { live.addKeyframe(k) } }
     private var turningTooFast = false
+    private var coolRequested = false
 
     private val ndc: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
     private val uv: FloatBuffer = floatBuffer(FloatArray(8))
@@ -209,13 +216,19 @@ class ArRenderer(
         live.points.beginFrame() // sightings are counted once per frame
         try {
             if (frameNo % k == 0L) collectFeaturePoints(frame, sampler)
-            if (depthDue(camera, frame.timestamp)) collectDepth(frame, camera, sampler, emptyList()) // plane fill off: it added false surfaces (DECISIONS.md)
+            if (depthDue(camera, frame.timestamp)) {
+                val t0 = System.nanoTime()
+                collectDepth(frame, camera, sampler, emptyList()) // plane fill off: it added false surfaces (DECISIONS.md)
+                live.perf.part(PerfLog.DEPTH, System.nanoTime() - t0)
+            }
             // Keyframe candidates 5 times a second keep the render thread light.
             if (sampler != null && frameNo % (6 * k) == 0L && live.keyframeCount < MAX_KEYFRAMES) {
                 val exposure = try {
                     frame.imageMetadata.getLong(ImageMetadata.SENSOR_EXPOSURE_TIME)
                 } catch (e: Exception) { KeyframeRecorder.DEFAULT_EXPOSURE_NS }
+                val t0 = System.nanoTime()
                 keyframes.consider(frame, sampler.image, camera, frame.timestamp, exposure)
+                live.perf.part(PerfLog.KEYFRAME, System.nanoTime() - t0)
                 // "Turn slower" only when turning has smeared every frame for a second: a sharp one in
                 // a brief pause is enough for a keyframe, so normal quick moves don't set it off.
                 val fast = keyframes.blurSkipAtNs != 0L && frame.timestamp - keyframes.blurSkipAtNs < 700_000_000L &&
@@ -249,6 +262,13 @@ class ArRenderer(
             val markers = session.getAllTrackables(AugmentedImage::class.java)
                 .count { it.trackingState == TrackingState.TRACKING && it.trackingMethod == AugmentedImage.TrackingMethod.FULL_TRACKING }
             live.perf.flush(live.now(), power, markers, cloudCount, live.keyframeCount, live.fps)
+            // Getting hot: drop to 30 fps for the rest of the scan (each frame then costs the camera,
+            // ARCore and the app about half as much). 0.9 leaves time before Android slows the phone.
+            val hot = live.perf.headroom >= HOT_HEADROOM || live.perf.thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE
+            if (hot && live.fps >= 60 && !coolRequested) {
+                coolRequested = true
+                main.post { live.coolDown()?.let(onMessage) }
+            }
         }
     }
 
@@ -276,13 +296,33 @@ class ArRenderer(
 
     private fun drawCloud() {
         val acc = live.points
-        if (acc.version != cloudUploaded && frameNo % (10 * (if (live.fps >= 60) 2L else 1L)) == 0L) {
-            val snap = acc.snapshot()
-            cloudCount = snap.size / 3
-            cloudUploaded = acc.version
+        if (acc.version != cloudUploaded && !cloudBusy && frameNo % (10 * (if (live.fps >= 60) 2L else 1L)) == 0L) {
+            cloudBusy = true
+            val spare = cloudSpare
+            cloudSpare = null
+            cloudWorker.execute {
+                try {
+                    val version = acc.version
+                    val snap = acc.snapshot()
+                    // Reuse the last buffer when it's big enough (direct buffers are slow to make and free).
+                    val buf = spare?.takeIf { it.capacity() >= snap.size }
+                        ?: ByteBuffer.allocateDirect(snap.size * 5 + 4096).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    buf.clear(); buf.put(snap); buf.position(0)
+                    cloudReady.set(CloudCopy(buf, snap.size, version))
+                } finally {
+                    cloudBusy = false
+                }
+            }
+        }
+        cloudReady.getAndSet(null)?.let { c ->
+            val t0 = System.nanoTime()
+            cloudCount = c.floats / 3
+            cloudUploaded = c.version
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, cloudVbo)
-            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, snap.size * 4, floatBuffer(snap), GLES20.GL_DYNAMIC_DRAW)
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, c.floats * 4, c.buf, GLES20.GL_DYNAMIC_DRAW)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+            cloudSpare = c.buf
+            live.perf.part(PerfLog.CLOUD, System.nanoTime() - t0)
             val n = cloudCount
             main.post { live.pointCount = n }
         }
@@ -366,7 +406,7 @@ class ArRenderer(
     private fun reportTracking(camera: Camera) {
         val tracking = camera.trackingState == TrackingState.TRACKING
         val msg = when {
-            tracking -> if (live.fps >= 60) "Tracking · 60 fps" else "Tracking"
+            tracking -> if (live.fps >= 60) "Tracking · 60 fps" else if (live.cooled) "Tracking · 30 fps (phone warm)" else "Tracking"
             camera.trackingState == TrackingState.STOPPED -> "Tracking stopped"
             else -> when (camera.trackingFailureReason) {
                 TrackingFailureReason.INSUFFICIENT_LIGHT -> "Too dark"
@@ -657,6 +697,12 @@ class ArRenderer(
             GLES20.glLinkProgram(p)
             return p
         }
+
+        /** Android's 10 s heat forecast at which recording drops to 30 fps (1.0 = the phone slows itself). */
+        private const val HOT_HEADROOM = 0.9f
+
+        /** Shared by every scan screen, so no thread is left behind when one closes. */
+        private val cloudWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "cloud-copy").apply { isDaemon = true } }
 
         private fun floatBuffer(a: FloatArray): FloatBuffer =
             ByteBuffer.allocateDirect(a.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {

@@ -21,6 +21,16 @@ class PerfLog {
     private var workMax = 0L
     private var stalls = 0
     private var gapMax = 0L
+    private val partMax = LongArray(3) // slowest depth points, keyframe candidate, cloud upload
+
+    /** Time one piece of the frame's work took ([DEPTH], [KEYFRAME] or [CLOUD]), to find the slow one. */
+    fun part(which: Int, ns: Long) { if (ns > partMax[which]) partMax[which] = ns }
+
+    /** Android's heat status and 10 s headroom forecast at the last [flush] (-1 / NaN if unknown). */
+    var thermal = -1
+        private set
+    var headroom = Float.NaN
+        private set
 
     /** One recorded frame: how long session.update() and the app's own work took, in ns. Returns true when 5 s are up. */
     fun frame(updateNs: Long, workNs: Long, cameraNs: Long): Boolean {
@@ -44,8 +54,8 @@ class PerfLog {
     fun flush(t: Float, power: PowerManager?, markers: Int, points: Int, keyframes: Int, fps: Int) {
         val secs = (System.nanoTime() - windowStart) / 1e9
         val rt = Runtime.getRuntime()
-        val thermal = power?.currentThermalStatus ?: -1
-        val headroom = if (power != null && Build.VERSION.SDK_INT >= 30) power.getThermalHeadroom(10) else Float.NaN
+        thermal = power?.currentThermalStatus ?: -1
+        headroom = if (power != null && Build.VERSION.SDK_INT >= 30) power.getThermalHeadroom(10) else Float.NaN
         fun ms(ns: Long) = String.format(java.util.Locale.US, "%.1f", ns / 1e6)
         csv.append(String.format(java.util.Locale.US, "%.0f,%d,%.1f,%.1f,", t, fps, frames / secs, cameraFrames / secs))
             .append(ms(updateSum / maxOf(1, frames))).append(',').append(ms(updateMax)).append(',')
@@ -53,7 +63,9 @@ class PerfLog {
             .append(stalls).append(',').append(ms(gapMax)).append(',')
             .append(thermal).append(',').append(String.format(java.util.Locale.US, "%.2f", headroom)).append(',')
             .append((rt.totalMemory() - rt.freeMemory()) / 1_000_000).append(',')
-            .append(markers).append(',').append(points).append(',').append(keyframes).append('\n')
+            .append(markers).append(',').append(points).append(',').append(keyframes).append(',')
+            .append(ms(partMax[DEPTH])).append(',').append(ms(partMax[KEYFRAME])).append(',').append(ms(partMax[CLOUD])).append('\n')
+        partMax.fill(0)
         windowStart = System.nanoTime()
         frames = 0; cameraFrames = 0; updateSum = 0; updateMax = 0; workSum = 0; workMax = 0; stalls = 0; gapMax = 0
     }
@@ -65,6 +77,9 @@ class PerfLog {
     fun pause() { lastCall = 0L; windowStart = 0L }
 
     companion object {
+        const val DEPTH = 0
+        const val KEYFRAME = 1
+        const val CLOUD = 2
         private const val WINDOW_NS = 5_000_000_000L
         private const val STALL_NS = 50_000_000L // a visible hitch: 3+ frames at 60 fps
         /**
@@ -72,6 +87,7 @@ class PerfLog {
          * headroom: forecast for 10 s ahead, 1.0 = throttling starts (NaN if not reported).
          */
         const val HEADER = "t_s,target_fps,drawn_fps,camera_fps,update_ms_avg,update_ms_max,work_ms_avg,work_ms_max," +
-            "stalls_over_50ms,longest_gap_ms,thermal,headroom,memory_mb,markers_tracking,points,keyframes\n"
+            "stalls_over_50ms,longest_gap_ms,thermal,headroom,memory_mb,markers_tracking,points,keyframes," +
+            "depth_ms_max,keyframe_ms_max,cloud_upload_ms_max\n"
     }
 }

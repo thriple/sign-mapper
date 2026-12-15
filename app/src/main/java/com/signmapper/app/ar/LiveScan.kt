@@ -54,6 +54,42 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     var turnSlower by mutableStateOf(false)
 
     /** The camera's frame rate (30, or 60 where the phone offers it at full size). */
+    /** True once recording dropped to 30 fps because the phone got warm ([coolDown]). */
+    @Volatile var cooled = false
+        private set
+
+    /**
+     * Switches the camera to 30 fps at the same image size, keeping depth (main thread). Pauses the
+     * camera for a moment; ARCore keeps its map, so tracking carries on. Returns a message to show,
+     * or null if there is no such mode or it failed (it then stays at 60 fps).
+     */
+    fun coolDown(): String? {
+        val s = session ?: return null
+        if (fps < 60 || cooled) return null
+        return try {
+            val now = s.cameraConfig
+            val filter = CameraConfigFilter(s).setFacingDirection(CameraConfig.FacingDirection.BACK)
+                .setTargetFps(java.util.EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30))
+            val slow = s.getSupportedCameraConfigs(filter).firstOrNull {
+                it.imageSize == now.imageSize && it.textureSize == now.textureSize && it.fpsRange.upper < 60
+            } ?: return null
+            s.pause()
+            s.cameraConfig = slow
+            if (!s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+                s.cameraConfig = now
+                s.resume()
+                return null
+            }
+            s.resume()
+            fps = slow.fpsRange.upper
+            cooled = true
+            "Phone is warm: recording at 30 fps now"
+        } catch (e: Exception) {
+            runCatching { s.resume() }
+            null
+        }
+    }
+
     @Volatile var fps = 30
         private set
     /** False until the user taps Start: the camera runs and tracks, but nothing is recorded. */
