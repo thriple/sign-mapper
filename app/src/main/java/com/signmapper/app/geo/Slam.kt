@@ -191,13 +191,14 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
     private fun align(a: Node, b: Node, init: Rel4): Icp.Result? {
         val ta = view(a) ?: return null
         val sb = view(b) ?: return null
-        return Icp.align(ta, sb, init)
+        // Sparse depth (plain walls close up, as in a tight corner) uses every pixel, else every other.
+        return Icp.align(ta, sb, init, stride = if (minOf(ta.valid, sb.valid) < SPARSE) 1 else 2)
     }
 
     /** An ICP result is used when enough matched, well, and it didn't wander far from the guess. */
     private fun accept(r: Icp.Result, guess: Rel4, maxShift: Double, maxTurn: Double, share: Double, rms: Double): Boolean {
         val shift = hypot(hypot(r.rel.dx - guess.dx, r.rel.dy - guess.dy), r.rel.dz - guess.dz)
-        return r.overlap >= 400 && r.inlierShare >= share && r.rms <= rms &&
+        return r.overlap >= (if (r.stride == 1) 200 else 400) && r.inlierShare >= share && r.rms <= rms &&
             shift <= maxShift && abs(Level.wrap(r.rel.yaw - guess.yaw)) <= maxTurn
     }
 
@@ -309,7 +310,14 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
             val ry = (k[3] - (f.y / sc + 0.5f / sc)) / k[1]
             val du = (dv.depth.cx + dv.depth.fx * rx).toInt()
             val dvv = (dv.depth.cy - dv.depth.fy * ry).toInt()
-            val d = dv.depth.sureAt(du, dvv)
+            // Sure depth at the feature, else at a neighbouring depth pixel (depth is sparse on plain walls).
+            var d = dv.depth.sureAt(du, dvv)
+            if (d == 0f) {
+                loop@ for (dy in -1..1) for (dx in -1..1) {
+                    d = dv.depth.sureAt(du + dx, dvv + dy)
+                    if (d != 0f) break@loop
+                }
+            }
             if (d == 0f) continue
             val cx = rx * d; val cy = ry * d; val cz = -d
             val t = dv.tilt
@@ -392,5 +400,7 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
         /** Views closer in time than this (s) are neighbours, not a return to a place. */
         const val MIN_GAP = 4f
         const val MIN_INLIERS = 15
+        /** Depth views with fewer surface pixels than this are aligned using every pixel. */
+        const val SPARSE = 3000
     }
 }

@@ -467,3 +467,18 @@ the same processing.
 - **Depth frames by motion**: every 0.5 s, or every 0.25 s after 15 cm or 10° of movement, so ICP
   between neighbours still overlaps at walking pace (cap still 2400 frames).
 - The blur limit itself is unchanged (phone training at 960 px halves it; desktop trains at 1920).
+
+## 2026-12-15: Refine with sparse depth (user's corner scan, a ~40 in aisle, 5 markers)
+
+- The scan's depth was mostly unsure (15% of pixels at confidence ≥ 200 vs 45% on scan 11:
+  plain walls 0.4–1.5 m away), so ICP mostly failed its 400-pixel overlap check: the desktop
+  log showed 184 ICP links for 762 views. ICP now uses every pixel (not every other) when a
+  view has under 3000 surface pixels, needing 200 overlapping (400 at the old stride). Neighbour
+  ICP on the raw path: 60 accepted → 329, none rejected for fit. Desktop refine: 1089 ICP links.
+- Picture loops lift a feature's depth from a neighbouring depth pixel when its own is unsure:
+  0 → 6 picture loops on this scan, none dropped.
+- **Markers don't confuse it** (user asked): each number is its own landmark, and their visits
+  agreed: spread between visits of the same marker before → after refining: #3 2.1 → 1.7 cm,
+  #9 3.0 → 1.7, #10 0.6 → 0.8, #12 5.7 → 1.6; #11 was seen once (1 s) and adds nothing.
+  Only reusing a number in the same space, or a marker that moved, would mislead it, and
+  disagreeing marker links are dropped.

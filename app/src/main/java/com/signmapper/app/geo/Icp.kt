@@ -132,6 +132,8 @@ object Icp {
         val inliers: Int,
         val overlap: Int,
         val rms: Double,
+        /** Source pixels used: every [stride]th row and column. */
+        val stride: Int = 2,
     ) {
         val inlierShare get() = if (overlap == 0) 0.0 else inliers.toDouble() / overlap
     }
@@ -230,7 +232,7 @@ object Icp {
             for (k in 0..3) for (l in 0..3) sum += m[k * 4 + a] * hm[k * 4 + l] * m[l * 4 + b]
             info[a * 4 + b] = sum / (SIGMA * SIGMA * SHARED)
         }
-        return Result(Rel4(yaw, px, py, pz), info, inliers, overlap, if (inliers > 0) sqrt(sq / inliers) else 1.0)
+        return Result(Rel4(yaw, px, py, pz), info, inliers, overlap, if (inliers > 0) sqrt(sq / inliers) else 1.0, stride)
     }
 
     /** Solves the 4×4 system h x = -b (Gaussian elimination with pivoting); null if singular. */
