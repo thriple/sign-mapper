@@ -72,6 +72,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Tab
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.TabRow
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.Dispatchers
@@ -91,7 +95,7 @@ fun HomeScreen(
     onOpen: (String) -> Unit,
     onTakePhoto: () -> Unit,
     onPickPhoto: () -> Unit,
-    onNewScan: () -> Unit,
+    onNewScan: (outdoor: Boolean, flat: Boolean) -> Unit,
     onOpenScan: (String) -> Unit,
     tab: Int,
     onTab: (Int) -> Unit,
@@ -201,9 +205,9 @@ private sealed class GroupEdit {
     class Existing(val group: ScanGroup) : GroupEdit()
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (String) -> Unit) {
+private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: Boolean) -> Unit, onOpenScan: (String) -> Unit) {
     var scans by remember { mutableStateOf<List<Scan>>(emptyList()) }
     var groups by remember { mutableStateOf<List<ScanGroup>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
@@ -227,12 +231,33 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: () -> Unit, onOpenScan: (S
 
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
 
+    // Kind of scan for the next New AR scan, remembered: 0 Indoor, 1 Outdoor, 2 Flat.
+    val prefs = remember { appContext.getSharedPreferences("scan", android.content.Context.MODE_PRIVATE) }
+    var kind by remember { mutableIntStateOf(prefs.getInt("kind", 0)) }
     if (selected.isEmpty()) {
-        Button(onClick = onNewScan, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+        Button(onClick = { onNewScan(kind == 1, kind == 2) }, modifier = Modifier.fillMaxWidth().height(64.dp)) {
             Icon(Icons.Filled.ViewInAr, null)
             Spacer(Modifier.width(8.dp))
             Text("New AR scan")
         }
+        Spacer(Modifier.height(8.dp))
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf("Indoor", "Outdoor", "Flat").forEachIndexed { i, label ->
+                SegmentedButton(
+                    selected = kind == i,
+                    onClick = { kind = i; prefs.edit().putInt("kind", i).apply() },
+                    shape = SegmentedButtonDefaults.itemShape(i, 3),
+                ) { Text(label) }
+            }
+        }
+        Text(
+            when (kind) {
+                1 -> "Building outsides: depth out to 8 m (indoor stops at 5 m), coarser surfaces"
+                2 -> "Rooms, shown as walls, floor and ceiling only, snapped flat (can be changed later)"
+                else -> "Rooms and close-up work: depth out to 5 m"
+            },
+            color = Ui.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
+        )
     } else {
         // Selection bar, in place of the New scan button.
         Row(

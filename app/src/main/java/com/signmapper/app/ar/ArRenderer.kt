@@ -25,6 +25,7 @@ import com.google.ar.core.ImageMetadata
 import com.google.ar.core.Plane
 import com.google.ar.core.Point
 import com.google.ar.core.Session
+import com.signmapper.app.geo.DepthImage
 import com.signmapper.app.geo.FlatPlane
 import com.signmapper.app.geo.PlaneFill
 import com.google.ar.core.TrackingFailureReason
@@ -463,6 +464,7 @@ class ArRenderer(
 
     private fun collectDepth(frame: Frame, camera: Camera, sampler: ColorSampler?, planes: List<FlatPlane>) {
         val now = live.now()
+        val maxMm = if (live.scan.outdoor) DepthImage.OUTDOOR_MM else DepthImage.INDOOR_MM
         val depth: Image
         val conf: Image
         try {
@@ -519,7 +521,7 @@ class ArRenderer(
                 while (u < dw) {
                     val mm = mmAt(u, v)
                     val cf = cBuf.get(v * cPlane.rowStride + u * cPlane.pixelStride).toInt() and 0xFF
-                    if (mm in 200..5000 && cf >= 200 && !onEdge(u, v, mm)) {
+                    if (mm >= 200 && mm <= maxMm && cf >= 200 && !onEdge(u, v, mm)) {
                         val d = mm / 1000f
                         // Image pixel to camera space (OpenGL camera: +Y up, looking along -Z).
                         local[0] = d * (u - cx) / fx

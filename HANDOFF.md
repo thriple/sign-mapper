@@ -12,6 +12,10 @@ _Last updated: 2026-12-14_
 
 ## Start here next session
 
+**Scan kind** (build 121+, DECISIONS.md 2026-12-15): Indoor / Outdoor / Flat under New AR scan; Outdoor trusts depth to 8 m. Tested by reprocessing the user's scan 12 (building exterior), not yet on the phone.
+
+**Speed log result** (scan 12): heat headroom 0.69 -> 0.86 over 140 s; app work spikes 50-125 ms most windows. Likely next: move depth-point projection and keyframe copies off the render thread, and drop to 30 fps when headroom passes ~0.9. Ask the user first.
+
 **Camera lag after ~100 frames** (user, Dec 15): not found in the app's code; build 119+ writes `perf.csv` (5 s lines: update/work ms, stalls, thermal, memory, markers) into the scan zip. Next: read it from the user's next zip; if thermal climbs, drop to 30 fps when hot; if ARCore's update time climbs with markers, that's ARCore.
 
 **Sparse depth** (build 115+, DECISIONS.md 2026-12-15): the user's corner scan (Dec 15, ~40 in aisle, markers 3, 9–12) had little sure depth, so ICP now uses every pixel on sparse views and picture loops look around for depth. The zip was in this session's uploads; markers there agree (spread ≤ 1.7 cm after refining).

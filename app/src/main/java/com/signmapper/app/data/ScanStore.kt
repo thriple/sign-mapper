@@ -92,6 +92,8 @@ data class Scan(
     val haze: Int = 0,
     /** Flat Surface mode: show and train from walls, floor and ceiling only, snapped flat (FlatFaces). */
     val flat: Boolean = false,
+    /** Outdoor mode (chosen at New AR scan): depth trusted out to 8 m instead of 5, coarser fusion. */
+    val outdoor: Boolean = false,
     /** Points removed by [ScanStore.cleanPoints] when the scan was finished; -1 if not cleaned. */
     val cleaned: Int = -1,
     /** Points from depth fusion ([ScanStore.fuseDepth]); -1 if not built (scans before build 83). */
@@ -138,6 +140,7 @@ private fun Scan.toJson() = JSONObject().apply {
     put("loops", loops); put("markerLinks", markerLinks)
     put("haze", haze)
     put("flat", flat)
+    put("outdoor", outdoor)
     put("cleaned", cleaned)
     put("fusedPoints", fusedPoints)
     put("useFused", useFused)
@@ -173,6 +176,7 @@ private fun scanFromJson(o: JSONObject): Scan {
         markerLinks = o.optInt("markerLinks", 0),
         haze = o.optInt("haze", 0),
         flat = o.optBoolean("flat", false),
+        outdoor = o.optBoolean("outdoor", false),
         cleaned = o.optInt("cleaned", -1),
         fusedPoints = o.optInt("fusedPoints", -1),
         useFused = o.optBoolean("useFused", true),
@@ -344,10 +348,10 @@ class ScanStore(context: Context) {
         runCatching { scanFromJson(JSONObject(File(dir(id), "scan.json").readText())) }.getOrNull()
 
     /** A new, empty scan named like "Scan 3 · Dec 10, 2:14 PM"; rename it later. */
-    fun create(): Scan {
+    fun create(outdoor: Boolean = false, flat: Boolean = false): Scan {
         val n = (root.listFiles()?.size ?: 0) + 1
         val stamp = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date())
-        val scan = Scan(UUID.randomUUID().toString(), "Scan $n · $stamp", System.currentTimeMillis())
+        val scan = Scan(UUID.randomUUID().toString(), "Scan $n · $stamp", System.currentTimeMillis(), outdoor = outdoor, flat = flat)
         save(scan)
         return scan
     }

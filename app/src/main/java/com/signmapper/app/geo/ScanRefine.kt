@@ -34,11 +34,12 @@ object ScanRefine {
         val rawByFile = rawFrames?.associate { it.first.name to it.second }
         val keyframes = readKeyframes(File(dir, "keyframes.json"))
         val rawKeys = readKeyframes(File(dir, "keyframes.raw.json")).associateBy { it.file }
+        val maxMm = maxDepthMm(dir)
         fun keyTime(k: KeyframeInfo) = if (clockStartNs == 0L) -1f else (k.timestampNs - clockStartNs) / 1e9f
 
         val views = ArrayList<SlamView>()
         for ((file, pose, t) in frames) {
-            views += SlamView(t, pose, rawByFile?.get(file.name) ?: pose, { DepthImage.fromBytes(file.readBytes()) })
+            views += SlamView(t, pose, rawByFile?.get(file.name) ?: pose, { DepthImage.fromBytes(file.readBytes()).also { it.maxMm = maxMm } })
         }
         for (k in keyframes) {
             val t = keyTime(k)
@@ -46,7 +47,7 @@ object ScanRefine {
             val depth = File(dir, k.file.removeSuffix(".jpg") + ".depth")
             if (t < 0f || !img.exists() || !depth.exists()) continue
             views += SlamView(
-                t, k.pose, rawKeys[k.file]?.pose ?: k.pose, { DepthImage.fromBytes(depth.readBytes()) },
+                t, k.pose, rawKeys[k.file]?.pose ?: k.pose, { DepthImage.fromBytes(depth.readBytes()).also { it.maxMm = maxMm } },
                 image = { gray(img) }, fullWidth = k.width, intrinsics = k.intrinsics,
             )
         }
@@ -85,9 +86,10 @@ object ScanRefine {
         val n = pts.size / 3
         if (n == 0) return -1
         val hits = File(dir, "hits.bin").takeIf { it.exists() }?.readBytes()?.takeIf { it.size == n }
+        val maxMm = maxDepthMm(dir)
         val views = readKeyframes(File(dir, "keyframes.json")).mapNotNull { f ->
             val df = File(dir, f.file.removeSuffix(".jpg") + ".depth")
-            if (!df.exists()) null else runCatching { f.pose to DepthImage.fromBytes(df.readBytes()) }.getOrNull()
+            if (!df.exists()) null else runCatching { f.pose to DepthImage.fromBytes(df.readBytes()).also { it.maxMm = maxMm } }.getOrNull()
         }
         if (hits == null && views.isEmpty()) return -1
         val keep = PointClean.keep(pts, hits, views)
@@ -127,11 +129,13 @@ object ScanRefine {
     fun fuse(dir: File): Int {
         val frames = depthFrames(dir, "depth/frames.bin").filter { it.first.exists() }
         if (frames.size < 3) return -1
-        val tsdf = Tsdf()
+        val maxMm = maxDepthMm(dir)
+        // Outdoors, depth 5-8 m away is rougher and its pixels cover more ground: coarser cells.
+        val tsdf = if (maxMm > DepthImage.INDOOR_MM) Tsdf(voxel = 0.05f, trunc = 0.15f) else Tsdf()
         val views = ArrayList<Pair<FloatArray, DepthImage>>()
         val every = maxOf(1, frames.size / 60) // see-through check on up to ~60 frames
         for ((k, f) in frames.withIndex()) {
-            val depth = runCatching { DepthImage.fromBytes(f.first.readBytes()) }.getOrNull() ?: continue
+            val depth = runCatching { DepthImage.fromBytes(f.first.readBytes()) }.getOrNull()?.also { it.maxMm = maxMm } ?: continue
             tsdf.integrate(f.second, depth)
             if (k % every == 0) views += f.second to depth
         }
@@ -153,6 +157,11 @@ object ScanRefine {
     }
 
     // ----- the scan folder's files -----
+
+    /** How far depth is trusted for this scan: farther for Outdoor scans ("outdoor" in scan.json). */
+    fun maxDepthMm(dir: File): Int = runCatching {
+        if (JSONObject(File(dir, "scan.json").readText()).optBoolean("outdoor", false)) DepthImage.OUTDOOR_MM else DepthImage.INDOOR_MM
+    }.getOrDefault(DepthImage.INDOOR_MM)
 
     /** Depth frames as (file, pose, t) from a frames list (8 little-endian floats per frame). */
     fun depthFrames(dir: File, name: String): List<Triple<File, FloatArray, Float>> {

@@ -14,6 +14,9 @@ class DepthImage(
     val fx: Float, val fy: Float, val cx: Float, val cy: Float,
     val mm: ShortArray, val conf: ByteArray,
 ) {
+    /** Farthest depth trusted, mm: [INDOOR_MM], or [OUTDOOR_MM] for Outdoor scans. Not saved in the file. */
+    var maxMm: Int = INDOOR_MM
+
     fun toBytes(): ByteArray {
         val b = ByteBuffer.allocate(4 + 8 + 16 + width * height * 3).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(MAGIC).putInt(width).putInt(height).putFloat(fx).putFloat(fy).putFloat(cx).putFloat(cy)
@@ -28,7 +31,7 @@ class DepthImage(
         val i = v * width + u
         if ((conf[i].toInt() and 0xFF) < MIN_CONF) return 0f
         val d = mm[i].toInt() and 0xFFFF
-        if (d !in 200..5000) return 0f
+        if (d < 200 || d > maxMm) return 0f
         // Edges between near and far are smeared ("flying pixels"): skip a jump over 8%.
         for (n in intArrayOf(i - 1, i + 1, i - width, i + width)) {
             val o = mm[n].toInt() and 0xFFFF
@@ -40,6 +43,10 @@ class DepthImage(
     companion object {
         private const val MAGIC = 0x4D444550 // "MDEP"
         const val MIN_CONF = 200
+        /** ARCore's depth is best within 5 m. Outdoors, sure readings of a building wall at 5-8 m were
+         *  still within 10 cm two times in three (DECISIONS.md 2026-12-15); farther ones were noise. */
+        const val INDOOR_MM = 5000
+        const val OUTDOOR_MM = 8000
 
         fun fromBytes(bytes: ByteArray): DepthImage {
             val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)

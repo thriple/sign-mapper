@@ -490,3 +490,23 @@ the same processing.
   the phone heating up (camera + depth, 60 fps since build 112) or ARCore tracking 5 markers. Rather
   than guess, `perf.csv` (ar/PerfLog.kt) now records both, plus the app's own time, so the next scan
   zip shows which. A scan resumed later overwrites the earlier log (diagnostic only).
+
+## 2026-12-15: Indoor / Outdoor / Flat at New AR scan
+
+- The user scanned the outside of a metal building (scan 12) and got only the ground. Depth was cut
+  at 5 m everywhere (live points, fusion, cleaning, refine). In that scan, sure depth (confidence
+  >= 200) of the wall sat at 5-8 m: 146k samples, 67% within 10 cm of the wall plane, 88% within
+  30 cm. Unsure depth was poor at every distance (22% within 10 cm at best) and sure depth past 8 m
+  was noise, so Outdoor raises the range to 8 m and keeps the confidence bar. Fusion uses 5 cm cells,
+  15 cm truncation outdoors (a depth pixel covers about 6 cm at 7 m). Reprocessing scan 12 as Outdoor
+  brought the wall in (fused 44k points at 5 cm vs 61k at 3 cm: about twice the surface).
+- The user asked for a selector of Indoor, Outdoor and Flat under New AR scan. Flat presets the
+  existing Flat surfaces option, which stays a View option too. The choice is stored per scan as
+  `outdoor` / `flat` in scan.json, so Memap Desktop (same ScanRefine) follows it.
+
+## 2026-12-15: Speed log from scan 12 (outdoor, 140 s, 60 fps)
+
+- Camera frames fell from about 53 to 48 a second; Android's heat headroom rose steadily 0.69 -> 0.86
+  (1.0 = slowing down) and status went "light" at 105 s. ARCore's update stayed 3-5 ms; the app's own
+  work averaged 3-5 ms but peaked at 50-125 ms in most 5 s windows (2-10 hitches over 50 ms each).
+  So: heat building, plus spikes from the app's work. Not acted on yet (see HANDOFF).

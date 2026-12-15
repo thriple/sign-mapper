@@ -37,7 +37,7 @@ Downloads are on each release page: `memap-desktop-N-mac.dmg` and `memap-desktop
 - **Mac**: drag Memap Desktop to Applications; the first time, right-click it and choose Open. If macOS still refuses, open System Settings → Privacy & Security and press **Open Anyway**.
 - **Windows**: unzip anywhere and run `Memap Desktop.exe` in the folder; if SmartScreen warns, choose **More info → Run anyway**.
 
-Before training it refines the scan again with more effort than the phone (more views kept, more places tried as loop closures), then cleans and fuses the points as the phone does. Clear haze and Flat surfaces follow the scan's settings from the phone; Trimmed is always on. Photos appear in the view for zips saved from build 95 on.
+Before training it refines the scan again with more effort than the phone (more views kept, more places tried as loop closures), then cleans and fuses the points as the phone does. Clear haze, Flat surfaces and the scan kind (Indoor or Outdoor) follow the scan's settings from the phone; Trimmed is always on. Photos appear in the view for zips saved from build 95 on.
 
 ## Placing markers (for linking scans)
 
