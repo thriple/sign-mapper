@@ -509,4 +509,13 @@ the same processing.
 - Camera frames fell from about 53 to 48 a second; Android's heat headroom rose steadily 0.69 -> 0.86
   (1.0 = slowing down) and status went "light" at 105 s. ARCore's update stayed 3-5 ms; the app's own
   work averaged 3-5 ms but peaked at 50-125 ms in most 5 s windows (2-10 hitches over 50 ms each).
-  So: heat building, plus spikes from the app's work. Not acted on yet (see HANDOFF).
+  So: heat building, plus spikes from the app's work. The user agreed to both fixes:
+- **Cool down**: when Android's 10 s heat forecast reaches 0.9 (or status moderate), recording switches
+  to 30 fps at the same image size, with depth, for the rest of the scan (LiveScan.coolDown: a short
+  camera pause; ARCore keeps its map). One way only, so it can't flip back and forth. Status reads
+  "Tracking · 30 fps (phone warm)" and a message says so.
+- **Spikes**: the point cloud's copy for drawing (several MB on long scans, a new direct buffer each
+  time) now happens on a worker thread into a reused buffer; the render thread only uploads it.
+  Keyframe candidates reuse the buffers of the one they replace (about 3 MB less garbage each).
+  Turning depth into points stays on the render thread (small: ~3600 samples a depth frame); perf.csv
+  now times depth, keyframe and cloud upload separately, to confirm on the next scan.
