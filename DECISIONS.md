@@ -482,3 +482,11 @@ the same processing.
   #9 3.0 → 1.7, #10 0.6 → 0.8, #12 5.7 → 1.6; #11 was seen once (1 s) and adds nothing.
   Only reusing a number in the same space, or a marker that moved, would mislead it, and
   disagreeing marker links are dropped.
+
+## 2026-12-15: Log scan speed before fixing the lag
+
+- The user saw more camera lag after about 100 frames (2 min 18 s into the corner scan). Nothing the
+  app does per frame grows enough by then (about 50k points, small files), so the likely causes are
+  the phone heating up (camera + depth, 60 fps since build 112) or ARCore tracking 5 markers. Rather
+  than guess, `perf.csv` (ar/PerfLog.kt) now records both, plus the app's own time, so the next scan
+  zip shows which. A scan resumed later overwrites the earlier log (diagnostic only).

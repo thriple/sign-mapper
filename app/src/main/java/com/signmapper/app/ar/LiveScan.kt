@@ -70,6 +70,9 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
 
     /** Keyframes saved for splat training (also read by the render thread to stop at the cap). */
     var keyframeCount by mutableIntStateOf(0)
+
+    /** Frame times, memory and heat every 5 s while recording (perf.csv), to find what slows long scans. */
+    val perf = PerfLog()
         private set
 
     // ----- clock (set by the render thread, read anywhere) -----
@@ -166,6 +169,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
 
     fun pause() {
         session?.pause()
+        perf.pause()
         // A finished scan was saved (and cleaned) already; saving again would undo the cleaning.
         if (!finished) savePoints()
     }
@@ -316,6 +320,9 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     }
 
     private fun savePoints() {
+        val perfCsv = perf.text()
+        val perfId = scan.id
+        AppState.io.launch { store.savePerf(perfId, perfCsv) }
         val (snap, colors) = points.snapshotWithColors()
         if (snap.isEmpty()) return
         val times = points.snapshotTimes().copyOf(snap.size / 3)

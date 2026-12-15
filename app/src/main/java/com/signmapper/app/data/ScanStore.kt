@@ -580,6 +580,13 @@ class ScanStore(context: Context) {
     }
 
     /** A keyframe's raw depth, next to its JPEG (keyframes/kf_NNNN.depth). */
+    /** Frame times and heat while recording (ar/PerfLog.kt); only for diagnosing slow scans. */
+    fun savePerf(id: String, csv: String) {
+        if (csv.count { it == '\n' } <= 1) return
+        dir(id).mkdirs()
+        writeAtomically(File(dir(id), "perf.csv"), csv.toByteArray())
+    }
+
     fun saveKeyframeDepth(id: String, file: String, depth: DepthImage) {
         val f = File(dir(id), file)
         f.parentFile?.mkdirs()
@@ -670,7 +677,7 @@ class ScanStore(context: Context) {
             for (name in listOf(
                 "scan.json", "points.bin", "colors.bin", "times.bin", "hits.bin", "points.raw.bin", "keyframes.raw.json",
                 "points.full.bin", "colors.full.bin", "times.full.bin", "hits.full.bin",
-                "points.fused.bin", "colors.fused.bin", "depth/frames.bin", "depth/frames.raw.bin",
+                "points.fused.bin", "colors.fused.bin", "depth/frames.bin", "depth/frames.raw.bin", "perf.csv",
             )) {
                 val f = File(dir(id), name)
                 if (!f.exists()) continue

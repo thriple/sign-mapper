@@ -109,6 +109,7 @@ class ArRenderer(
 ) : GLSurfaceView.Renderer {
 
     private val main = Handler(Looper.getMainLooper())
+    private val power = context.getSystemService(android.os.PowerManager::class.java)
 
     private var cameraTex = 0
     private var textureSession: Session? = null
@@ -175,6 +176,7 @@ class ArRenderer(
             session.setDisplayGeometry(displayRotation(), viewW, viewH)
             geometryDirty = false
         }
+        val updateStart = System.nanoTime()
         val frame = try {
             session.update()
         } catch (e: Exception) {
@@ -186,6 +188,7 @@ class ArRenderer(
             uvReady = true
         }
         if (frame.timestamp == 0L) return
+        val workStart = System.nanoTime()
         drawBackground()
 
         val camera = frame.camera
@@ -240,6 +243,12 @@ class ArRenderer(
         drawCloud()
         drawPins()
         if (frameNo % (3 * (if (live.fps >= 60) 2L else 1L)) == 0L) publishPinScreens()
+        val end = System.nanoTime()
+        if (live.perf.frame(workStart - updateStart, end - workStart, frame.timestamp)) {
+            val markers = session.getAllTrackables(AugmentedImage::class.java)
+                .count { it.trackingState == TrackingState.TRACKING && it.trackingMethod == AugmentedImage.TrackingMethod.FULL_TRACKING }
+            live.perf.flush(live.now(), power, markers, cloudCount, live.keyframeCount, live.fps)
+        }
     }
 
     // ----- drawing -----
