@@ -152,7 +152,7 @@ class Pipeline(
             File(dir, "$name.full.bin").takeIf { it.exists() }?.copyTo(File(dir, "$name.bin"), overwrite = true)
         }
         log("Refining the scan (SLAM)")
-        val r = ScanRefine.refine(dir, info.sightings, info.clockStartNs, thorough = true, gray = ::grayPicture, log = log)
+        val r = ScanRefine.refine(dir, info.sightings, info.clockStartNs, thorough = true, gray = { grayPicture(it) }, log = log)
         if (r == null) {
             log("No depth frames in this zip (scan made before build 83): using the phone's points")
             return
@@ -161,6 +161,9 @@ class Pipeline(
         val cleaned = ScanRefine.clean(dir)
         val fused = ScanRefine.fuse(dir)
         if (cleaned >= 0) log("Cleaned: $cleaned noisy points removed")
+        // Keyframes nudged so their photos' edges agree, for sharper splats.
+        val aligned = ScanRefine.alignKeyframes(dir, { grayPicture(it, 960) })
+        if (aligned >= 0) log("Keyframes aligned by their edges: $aligned moved")
         val out = FloatArray(3)
         fun moved(x: Float, y: Float, z: Float, t: Float): FloatArray {
             if (t < 0f) return floatArrayOf(x, y, z)
@@ -268,8 +271,8 @@ class Pipeline(
         }.toList()
     }
 
-    /** A keyframe picture in grey at about 480 px wide (decoded at a quarter or less, which is quick). */
-    private fun grayPicture(f: File): Gray? {
+    /** A keyframe picture in grey at about [width] px wide (decoded at a half or less, which is quick). */
+    private fun grayPicture(f: File, width: Int = 480): Gray? {
         val input = ImageIO.createImageInputStream(f) ?: return null
         return input.use {
             val reader = ImageIO.getImageReaders(it).asSequence().firstOrNull() ?: return null
@@ -277,7 +280,7 @@ class Pipeline(
                 reader.input = it
                 val full = reader.getWidth(0)
                 var sample = 1
-                while (full / (sample * 2) >= 480) sample *= 2
+                while (full / (sample * 2) >= width) sample *= 2
                 val img = reader.read(0, reader.defaultReadParam.apply { setSourceSubsampling(sample, sample, 0, 0) })
                 val w = img.width; val h = img.height
                 val argb = img.getRGB(0, 0, w, h, null, 0, w)

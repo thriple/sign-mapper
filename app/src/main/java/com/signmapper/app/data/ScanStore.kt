@@ -262,6 +262,8 @@ class ScanStore(context: Context) {
      * Returns false if the scan has no usable keyframes or points.
      */
     fun prepareSplatDataset(id: String): Boolean {
+        // Keyframes nudged so their photos' edges agree, for sharper splats (geo/EdgeAlign.kt).
+        runCatching { ScanRefine.alignKeyframes(dir(id), { grayPicture(it, 960) }) }
         val frames = keyframes(id).filter { File(dir(id), it.file).exists() }
         val all = loadPoints(id)
         val allColors = loadColors(id)?.takeIf { it.size == all.size / 3 }
@@ -406,7 +408,7 @@ class ScanStore(context: Context) {
         val s = load(id) ?: return
         if (s.loops >= 0 || s.driftCm >= 0f) return
         val r = ScanRefine.refine(
-            dir(id), s.sightings.map { Sighting(it.number, it.t, it.pose) }, s.clockStartNs, thorough = false, gray = ::grayPicture, log = log,
+            dir(id), s.sightings.map { Sighting(it.number, it.t, it.pose) }, s.clockStartNs, thorough = false, gray = { grayPicture(it) }, log = log,
         ) ?: return fixDrift(id)
         val out = FloatArray(3)
         save((load(id) ?: s).copy(
@@ -424,13 +426,13 @@ class ScanStore(context: Context) {
         ))
     }
 
-    /** A keyframe picture in grey at about 480 px wide, for feature matching. */
-    private fun grayPicture(f: File): Gray? {
+    /** A keyframe picture in grey at about [width] px wide: 480 for feature matching, 960 for edges. */
+    private fun grayPicture(f: File, width: Int = 480): Gray? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.path, bounds)
         if (bounds.outWidth <= 0) return null
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 480) sample *= 2
+        while (bounds.outWidth / (sample * 2) >= width) sample *= 2
         val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
         try {
             val w = bmp.width; val h = bmp.height

@@ -12,6 +12,8 @@ _Last updated: 2026-12-14_
 
 ## Start here next session
 
+**Keyframe edge alignment** (build 149+, DECISIONS.md 2026-12-16): before splat training, keyframes are nudged so photo edges agree with neighbours, gated by confidence. Checked on held-out keyframe pairs of scans 15-17 (median 2.2-3.3 -> 2.0-2.9 px). Untested on the phone: how long "preparing" takes, and whether splats are sharper (train a scan with this build and compare with an older splat).
+
 **Unsure depth in fusion** (build 147+, DECISIONS.md 2026-12-16, desk scan 17): indoors, fusion uses unsure depth within 2 m at weight 0.35 (dark monitor fills in). Edges in refine were tried and left out (no gain on scans 15-17); pose refinement in splat training researched, not started (needs camera gradients in the trainer). Ask: does the monitor/desk look fuller, any new false surfaces?
 
 **Confidence heatmap + triangles** (build 137+, DECISIONS.md 2026-12-16): geo/ConfidenceGrid.kt. Thresholds from replays (scratchpad tool replay.py, not in the repo). Untested on the phone: check triangle count and that points colour sensibly.

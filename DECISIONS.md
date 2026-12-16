@@ -621,3 +621,31 @@ refinement during splat training).
   found in the code we use. Not started: GPU shader work, can only be checked on CI and the desktop
   app, and after refine the poses are already about 1-2 cm apart at markers.
 
+## 2026-12-16: Keyframes aligned by their photos' edges before splat training
+
+User asked for edge matching that cross-references the photos with the 3D data, with "some kind of
+confidence before nudging anything". The depth-edge refine test (above) stays out; colours and loop
+closures are unchanged.
+
+- **Measured first** (scan 17, refined): edges of one keyframe, lifted to 3D with its depth and
+  projected into the next, land a median 1.3-1.7 px (at 960 px wide) from the nearest edge there,
+  2.2-2.7 px for keyframes 4-6 apart: about 5 mm at desk distance. Splats feel that as softness.
+- **What it does** (`geo/EdgeAlign.kt`, `ScanRefine.alignKeyframes`): each keyframe's edges (Sobel,
+  thinned, strongest 10%, every other pixel) are lifted with its own depth where the depth is smooth
+  and trusted (sure, or unsure within 2 m), projected into the 3 keyframes before and after it, and
+  pulled onto their edges (distance to nearest edge, Gauss-Newton over turn and shift, robust, held
+  to the refined pose within about 0.5° / 1 cm). Two rounds.
+- **Confidence gate**: a keyframe moves only when the change is at most 1° and 3 cm and its edges
+  land at least 5% closer on two thirds of its neighbours, each checked on its own. Otherwise it
+  keeps the refined pose. Only keyframes move (for splats); points, pins and markers don't.
+- **Checked on keyframe pairs it never solved with** (4-6 and 7-10 apart), for the keyframes it
+  moved: scan 17 median 2.19 -> 2.03 px (114 pairs better, 35 worse), scan 16 2.73 -> 2.34 px
+  (155 / 35), corner scan 3.32 -> 2.87 px (140 / 50); 7-10 apart also better. It moved 40 of 101,
+  41 of 164 and 85 of 190 keyframes, a median 0.8-1.1 cm, at most 2.8 cm. About 10 s on the JVM.
+- A half-pixel offset (pixel centres) in the first version made it move keyframes that were already
+  right; the unit test (`EdgeAlignTest`: a knocked keyframe is pulled back, nothing moves when all
+  agree) caught it, and the numbers above are after the fix.
+- Runs on the phone when splat training starts (`ScanStore.prepareSplatDataset`) and on the
+  desktop after refine. Untested on the phone: time (several keyframe decodes at 960 px each) and
+  whether splats look sharper (needs training both ways).
+

@@ -76,6 +76,34 @@ object ScanRefine {
     }
 
     /**
+     * Nudges the keyframes so their photos' edges agree (EdgeAlign), for sharper splats, and writes
+     * them to keyframes.json; points and everything else stay. [gray]: a keyframe picture in grey at
+     * about 960 px wide. Returns how many keyframes moved, or -1 with fewer than three usable.
+     */
+    fun alignKeyframes(dir: File, gray: (File) -> Gray?, log: (String) -> Unit = {}): Int {
+        val keyframes = readKeyframes(File(dir, "keyframes.json"))
+        val maxMm = maxDepthMm(dir)
+        val usable = keyframes.indices.filter {
+            File(dir, keyframes[it].file).exists() && File(dir, keyframes[it].file.removeSuffix(".jpg") + ".depth").exists()
+        }.sortedBy { keyframes[it].timestampNs }
+        if (usable.size < 3) return -1
+        val views = usable.map { i ->
+            val k = keyframes[i]
+            val depth = File(dir, k.file.removeSuffix(".jpg") + ".depth")
+            SlamView(
+                0f, k.pose, k.pose, { DepthImage.fromBytes(depth.readBytes()).also { it.maxMm = maxMm } },
+                image = { gray(File(dir, k.file)) }, fullWidth = k.width, intrinsics = k.intrinsics,
+            )
+        }
+        val r = EdgeAlign.run(views, log)
+        if (r.moved == 0) return 0
+        val poses = keyframes.map { it.pose }.toMutableList()
+        usable.forEachIndexed { j, i -> poses[i] = r.poses[j] }
+        writeKeyframes(dir, keyframes.mapIndexed { i, k -> KeyframeInfo(k.file, poses[i], k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness) })
+        return r.moved
+    }
+
+    /**
      * Drops noise from the points (PointClean): seen through by the keyframes' depth, or measured
      * in only one frame and never confirmed. The full set stays as points.full.bin, colors.full.bin,
      * times.full.bin, hits.full.bin. Returns how many were removed, or -1 when the scan has neither
