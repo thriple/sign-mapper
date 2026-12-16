@@ -12,6 +12,7 @@ import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
 import com.signmapper.app.geo.Drift
 import com.signmapper.app.geo.Gray
+import com.signmapper.app.geo.PhotoAlign
 import com.signmapper.app.geo.ScanRefine
 import com.signmapper.app.geo.Stills
 import com.signmapper.app.geo.Sighting
@@ -282,6 +283,9 @@ class ScanStore(context: Context) {
     fun prepareSplatDataset(id: String): Boolean {
         // Keyframes nudged so their photos' edges agree, for sharper splats (geo/EdgeAlign.kt).
         runCatching { ScanRefine.alignKeyframes(dir(id), { grayPicture(it, 960) }) }
+        // Then so the photos agree with each other: no double images in the splats (geo/PhotoAlign.kt).
+        // Running it again changes nothing (no gain), so repeat trainings don't add up.
+        runCatching { ScanRefine.photoAlign(dir(id), { grayPicture(it, PhotoAlign.WIDTH) }) }
         val frames = keyframes(id).filter { File(dir(id), it.file).exists() }
         val all = loadPoints(id)
         val allColors = loadColors(id)?.takeIf { it.size == all.size / 3 }
