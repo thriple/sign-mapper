@@ -519,3 +519,18 @@ the same processing.
   Keyframe candidates reuse the buffers of the one they replace (about 3 MB less garbage each).
   Turning depth into points stays on the render thread (small: ~3600 samples a depth frame); perf.csv
   now times depth, keyframe and cloud upload separately, to confirm on the next scan.
+
+## 2026-12-16: Markers re-centre sooner and explain themselves; depth points off the render thread
+
+- User: returning to an off-centre marker, it sometimes didn't re-centre even when held still.
+  Scan 15: on returning to marker 11, ARCore's reading was 1.7 cm from the saved one, under the 2 cm
+  needed to move it. Readings are also ignored, silently, past 10 marker widths (1 m for the small
+  ones) or more than 50° off head-on, and when ARCore isn't fully tracking the image. Now: re-centre
+  from 1 cm; the label shows a ✓ while the marker is being read; a seen-but-ignored marker says why
+  ("move closer (within 1.0 m)" / "face it more squarely"), every 3 s at most.
+- Scan 15's perf.csv: turning depth into points took 30-120 ms on the render thread (cloud upload
+  now under 5 ms). It now runs on a worker; only the colours of the sampled pixels are read on the
+  render thread (the camera-image pixel a depth pixel lands on doesn't depend on its distance). If
+  the worker is two frames behind, a depth frame's points are skipped (it is still kept for fusion).
+- Plan view looking "skewed" on the desk scan: checked, the plan is straight top-down and level
+  (largest flat surface 2° off); it is turned 12° to line up the desk edge. Waiting on a screenshot.
