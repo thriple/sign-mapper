@@ -48,3 +48,19 @@ class ConfidenceGridTest {
         assertTrue((green shr 8 and 255) > 200 && (green shr 16 and 255) < 30)
     }
 }
+
+class ConfidenceGridPreviewTest {
+    @Test
+    fun unsureAreasGetPreviewPoints() {
+        val g = ConfidenceGrid()
+        for (f in 0 until 4) {
+            for (i in 0 until 10) g.add(0.05f + i * 0.01f, 0.05f, -1f, sure = false, d = 1f, t = f.toFloat()) // blank wall: all unsure
+            for (i in 0 until 10) g.add(1.05f + i * 0.01f, 0.05f, -1f, sure = true, d = 1f, t = f.toFloat())  // textured: all sure
+            g.endFrame(f.toFloat(), 0.25f)
+        }
+        val (xyz, argb) = g.preview()
+        assertEquals(ConfidenceGrid.PREVIEW, xyz.size / 3) // only the unsure cell, 6 samples
+        assertTrue(xyz.all { it < 0.5f || it == -1f })
+        assertEquals(ConfidenceGrid.color(0f), argb[0])
+    }
+}

@@ -144,7 +144,7 @@ class ArRenderer(
     private var lastDepthT = -1f // depth worker only
     private var cloudColorVbo = 0
     private var cloudProgram = 0
-    private class CloudCopy(val buf: FloatBuffer, val floats: Int, val version: Int, val colors: ByteBuffer)
+    private class CloudCopy(val buf: FloatBuffer, val floats: Int, val version: Int, val colors: ByteBuffer, val kept: Int)
     private var viewW = 1
     private var viewH = 1
     private var geometryDirty = true
@@ -319,7 +319,7 @@ class ArRenderer(
 
     private fun drawCloud() {
         val acc = live.points
-        if (acc.version != cloudUploaded && !cloudBusy && frameNo % (10 * (if (live.fps >= 60) 2L else 1L)) == 0L) {
+        if (acc.version + live.confidence.version != cloudUploaded && !cloudBusy && frameNo % (10 * (if (live.fps >= 60) 2L else 1L)) == 0L) {
             cloudBusy = true
             val spare = cloudSpare
             cloudSpare = null
@@ -327,19 +327,23 @@ class ArRenderer(
             cloudColorSpare = null
             cloudWorker.execute {
                 try {
-                    val version = acc.version
-                    val snap = acc.snapshot()
+                    val version = acc.version + live.confidence.version
+                    // The kept points, then preview-only points from unsure depth (red/orange, never
+                    // saved), so a blank wall shows as red instead of staying empty.
+                    val kept = acc.snapshot()
+                    val (previewXyz, previewArgb) = live.confidence.preview()
+                    val snap = kept + previewXyz
                     // Reuse the last buffer when it's big enough (direct buffers are slow to make and free).
                     val buf = spare?.takeIf { it.capacity() >= snap.size }
                         ?: ByteBuffer.allocateDirect(snap.size * 5 + 4096).order(ByteOrder.nativeOrder()).asFloatBuffer()
                     buf.clear(); buf.put(snap); buf.position(0)
                     // Heatmap: each point coloured by how sure the depth around it is (RGBA bytes).
-                    val argb = live.confidence.colors(snap, snap.size / 3)
+                    val argb = live.confidence.colors(kept, kept.size / 3) + previewArgb
                     val col = spareColors?.takeIf { it.capacity() >= argb.size * 4 }?.also { it.clear() }
                         ?: ByteBuffer.allocateDirect(argb.size * 5 + 4096).order(ByteOrder.nativeOrder())
                     for (c in argb) { col.put((c shr 16).toByte()); col.put((c shr 8).toByte()); col.put(c.toByte()); col.put((c ushr 24).toByte()) }
                     col.position(0)
-                    cloudReady.set(CloudCopy(buf, snap.size, version, col))
+                    cloudReady.set(CloudCopy(buf, snap.size, version, col, kept.size / 3))
                 } finally {
                     cloudBusy = false
                 }
@@ -357,7 +361,7 @@ class ArRenderer(
             cloudSpare = c.buf
             cloudColorSpare = c.colors
             live.perf.part(PerfLog.CLOUD, System.nanoTime() - t0)
-            val n = cloudCount
+            val n = c.kept // points kept (preview ones are only drawn)
             main.post { live.pointCount = n }
         }
         if (cloudCount == 0) return

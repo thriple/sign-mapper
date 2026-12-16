@@ -553,3 +553,7 @@ the same processing.
   glass, behind shelving and a clear acrylic sign. Clears at 20 sure samples; fades for good after
   3 s seen from within 1.5 m without improving (such spots can't be helped).
 - Unsure samples are placed with their own (noisy) depth; good enough for 20 cm cells.
+- Preview points (user's note from another chat): the live cloud only had sure points, so a blank
+  wall stayed empty instead of showing red. Each cell now keeps up to 6 unsure samples (newest
+  replace oldest), drawn in its heatmap colour where it is under 45% sure and was unsure in 3+
+  frames. They are only drawn, never saved, fused or counted in the points total.

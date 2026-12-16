@@ -20,7 +20,13 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
         var state = WAITING
         var lookS = 0f
         var close = false
+        var preview: FloatArray? = null // a few unsure samples, for drawing only
+        var previewN = 0
     }
+
+    /** Goes up whenever a depth frame was added (the drawn cloud is redone then). */
+    @Volatile var version = 0
+        private set
 
     private val cells = HashMap<Long, Cell>()
     private val touched = HashSet<Cell>()
@@ -36,6 +42,11 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
         } else {
             c.unsure++
             if (c.lastFrame != frame) { c.lastFrame = frame; c.unsureFrames++ }
+            // Keep up to PREVIEW samples per cell, newest replacing oldest.
+            val p = c.preview ?: FloatArray(PREVIEW * 3).also { c.preview = it }
+            val k = (c.previewN % PREVIEW) * 3
+            p[k] = x; p[k + 1] = y; p[k + 2] = z
+            c.previewN++
         }
         if (d < NEAR_M) c.close = true
         touched += c
@@ -61,6 +72,7 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
         }
         touched.clear()
         frame++
+        version++
     }
 
     private fun solidNeighbours(c: Cell): Int {
@@ -89,6 +101,27 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
         color(if (c == null || total == 0) -1f else c.sure.toFloat() / total)
     }
 
+    /**
+     * Points to draw (not keep) where the depth is mostly unsure: up to [PREVIEW] unsure samples from
+     * each cell under 45% sure that was unsure in 3+ frames, with its heatmap colour.
+     */
+    @Synchronized
+    fun preview(): Pair<FloatArray, IntArray> {
+        val xyz = ArrayList<Float>()
+        val argb = ArrayList<Int>()
+        for (c in cells.values) {
+            val p = c.preview ?: continue
+            val share = c.sure.toFloat() / (c.sure + c.unsure)
+            if (share >= 0.45f || c.unsureFrames < 3) continue
+            val color = color(share)
+            for (i in 0 until minOf(c.previewN, PREVIEW)) {
+                xyz += p[i * 3]; xyz += p[i * 3 + 1]; xyz += p[i * 3 + 2]
+                argb += color
+            }
+        }
+        return xyz.toFloatArray() to argb.toIntArray()
+    }
+
     /** Centres (x, y, z triples) of the cells showing a warning triangle now. */
     @Synchronized
     fun warnings(): FloatArray {
@@ -115,6 +148,7 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
         const val SOLID_SURE = 20
         const val NEAR_M = 1.5f
         const val LOOK_S = 3f
+        const val PREVIEW = 6
 
         /** Heatmap colour (ARGB) for a [share] of sure depth: red under 10%, yellow ~25%, green from 45%. */
         fun color(share: Float): Int {
