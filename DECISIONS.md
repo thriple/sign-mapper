@@ -806,7 +806,7 @@ before you put on the 3d glasses"; then "What would it take to get the matching 
   then mostly overrides it for the photos). Moves keyframes about 0.5-1.5 degrees and 1-7 cm
   median; the points are not moved. 12 MP stills follow their nearest keyframe's change as before
   (their own intrinsics are left alone). Not on the phone yet: untested there for time and memory.
-- **Phone too** (user: "add the photo alignment to the phone too", build 172): `ScanStore.prepareSplatDataset`
+- **Phone too** (user: "add the photo alignment to the phone too", build 174): `ScanStore.prepareSplatDataset`
   runs it after edge alignment, before every training. A second run on already aligned keyframes
   finds no gain and changes nothing (checked on the tree scan), so repeat trainings don't compound
   the focal scale.
