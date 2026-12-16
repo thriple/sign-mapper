@@ -197,9 +197,17 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
 
         // Spots where the depth stays unsure (ConfidenceGrid): hollow white triangles, point up.
         // Aim at them from closer or another angle until they clear.
-        if (live.warnScreen.isNotEmpty()) {
+        if (live.warnScreen.isNotEmpty() || live.clearedScreen.isNotEmpty()) {
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                 val r = 14.dp.toPx()
+                // Just cleared: a green outline that grows and fades (about 0.6 s).
+                for ((p, f) in live.clearedScreen) {
+                    val rr = r * (1f + 0.6f * f)
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(p.x, p.y - rr); lineTo(p.x + rr * 0.87f, p.y + rr * 0.5f); lineTo(p.x - rr * 0.87f, p.y + rr * 0.5f); close()
+                    }
+                    drawPath(path, Color(0xFF4CE07A).copy(alpha = 1f - f), style = Stroke(2.5.dp.toPx()))
+                }
                 for (p in live.warnScreen) {
                     val path = androidx.compose.ui.graphics.Path().apply {
                         moveTo(p.x, p.y - r); lineTo(p.x + r * 0.87f, p.y + r * 0.5f); lineTo(p.x - r * 0.87f, p.y + r * 0.5f); close()

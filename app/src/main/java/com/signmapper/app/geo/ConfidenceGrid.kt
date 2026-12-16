@@ -30,6 +30,7 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
 
     private val cells = HashMap<Long, Cell>()
     private val touched = HashSet<Cell>()
+    private val clearedAt = ArrayList<FloatArray>() // x, y, z, scan time: triangles just cleared
     private var frame = 0
 
     /** One depth sample at world (x, y, z), [d] metres from the camera, at scan time [t]. */
@@ -59,7 +60,10 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
             when (c.state) {
                 WAITING -> if (c.unsureFrames >= MIN_FRAMES && t - c.firstT >= 1f && c.sure < MAX_SURE && solidNeighbours(c) >= MIN_SOLID) c.state = WARN
                 WARN -> when {
-                    c.sure >= 2 * MAX_SURE -> c.state = CLEARED // rescanned it: enough sure depth now
+                    c.sure >= 2 * MAX_SURE -> { // rescanned it: enough sure depth now
+                        c.state = CLEARED
+                        clearedAt += floatArrayOf((c.ix + 0.5f) * cell, (c.iy + 0.5f) * cell, (c.iz + 0.5f) * cell, t)
+                    }
                     c.close -> {
                         c.lookS += dt
                         // Looked at up close for 3 s without getting better: glass, black, shiny.
@@ -122,6 +126,18 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
         return xyz.toFloatArray() to argb.toIntArray()
     }
 
+    /**
+     * Triangles cleared within [window] s before scan time [t]: x, y, z and age (s), four floats each,
+     * for the short green pop that rewards rescanning a spot.
+     */
+    @Synchronized
+    fun justCleared(t: Float, window: Float = POP_S): FloatArray {
+        clearedAt.removeAll { t - it[3] > window }
+        val out = FloatArray(clearedAt.size * 4)
+        for ((i, c) in clearedAt.withIndex()) { out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2]; out[i * 4 + 3] = t - c[3] }
+        return out
+    }
+
     /** Centres (x, y, z triples) of the cells showing a warning triangle now. */
     @Synchronized
     fun warnings(): FloatArray {
@@ -149,6 +165,7 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
         const val NEAR_M = 1.5f
         const val LOOK_S = 3f
         const val PREVIEW = 6
+        const val POP_S = 0.6f
 
         /** Heatmap colour (ARGB) for a [share] of sure depth: red under 10%, yellow ~25%, green from 45%. */
         fun color(share: Float): Int {

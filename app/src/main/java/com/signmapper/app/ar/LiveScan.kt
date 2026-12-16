@@ -117,6 +117,9 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     /** Screen positions of the warning triangles in view (render thread → UI). */
     var warnScreen by mutableStateOf<List<Offset>>(emptyList())
 
+    /** Triangles just cleared: screen position and 0..1 of their fade (green pop). */
+    var clearedScreen by mutableStateOf<List<Pair<Offset, Float>>>(emptyList())
+
     // ----- clock (set by the render thread, read anywhere) -----
     /** ARCore timestamp of the latest frame, and of the scan's first. */
     @Volatile var frameNs = 0L

@@ -453,8 +453,23 @@ class ArRenderer(
             if (sx < -1f || sx > 1f || sy < -1f || sy > 1f) continue
             inView += r[3] to Offset((sx + 1f) / 2f * viewW, (1f - sy) / 2f * viewH)
         }
-        val tri = inView.sortedBy { it.first }.take(10).map { it.second }
-        main.post { live.pinScreen = out; live.warnScreen = tri }
+        // Nearest first, and none within ~60 dp of one already placed: a blank wall gives one or two
+        // triangles, not a swarm of neighbouring cells.
+        val minGap = 60f * context.resources.displayMetrics.density
+        val tri = ArrayList<Offset>()
+        for ((_, o) in inView.sortedBy { it.first }) {
+            if (tri.size >= 10) break
+            if (tri.none { (it - o).getDistance() < minGap }) tri += o
+        }
+        val done = live.confidence.justCleared(live.now())
+        val pops = ArrayList<Pair<Offset, Float>>()
+        for (i in 0 until done.size / 4) {
+            v[0] = done[i * 4]; v[1] = done[i * 4 + 1]; v[2] = done[i * 4 + 2]; v[3] = 1f
+            android.opengl.Matrix.multiplyMV(r, 0, vp, 0, v, 0)
+            if (r[3] <= 0.1f) continue
+            pops += Offset((r[0] / r[3] + 1f) / 2f * viewW, (1f - r[1] / r[3]) / 2f * viewH) to (done[i * 4 + 3] / com.signmapper.app.geo.ConfidenceGrid.POP_S).coerceIn(0f, 1f)
+        }
+        main.post { live.pinScreen = out; live.warnScreen = tri; live.clearedScreen = pops }
     }
 
     // ----- tracking, points, pins, photos -----

@@ -64,3 +64,24 @@ class ConfidenceGridPreviewTest {
         assertEquals(ConfidenceGrid.color(0f), argb[0])
     }
 }
+
+class ConfidenceGridClearTest {
+    @Test
+    fun clearedTriangleIsReportedBrieflyForThePop() {
+        val g = ConfidenceGrid()
+        fun frame(t: Float, sureGap: Boolean) {
+            for (cx in 0 until 5) for (cy in 0 until 5) for (cz in 0..1) for (s in 0 until 4) {
+                val gap = cx == 2 && cy == 2
+                g.add(cx * 0.2f + 0.05f + s * 0.03f, cy * 0.2f + 0.05f + s * 0.03f, -1f + cz * 0.2f + 0.1f, sure = !gap || sureGap, d = 2f, t = t)
+            }
+            g.endFrame(t, 0.25f)
+        }
+        for (i in 0 until 30) frame(i * 0.25f, false)
+        val shown = g.warnings().size / 3
+        assertTrue(shown > 0)
+        var t = 8f
+        while (g.warnings().isNotEmpty()) { frame(t, true); t += 0.25f }
+        assertEquals(shown, g.justCleared(t).size / 4)
+        assertEquals(0, g.justCleared(t + 1f).size / 4)
+    }
+}

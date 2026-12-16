@@ -557,3 +557,7 @@ the same processing.
   wall stayed empty instead of showing red. Each cell now keeps up to 6 unsure samples (newest
   replace oldest), drawn in its heatmap colour where it is under 45% sure and was unsure in 3+
   frames. They are only drawn, never saved, fused or counted in the points total.
+- Clear on recovery (user's note): a triangle already cleared at 20 sure samples; it now also
+  pops: a green outline grows and fades over 0.6 s where it was, as reward for rescanning.
+- No swarms (user's note): one triangle per 20 cm cell already; on screen, a triangle within ~60 dp
+  of a nearer one is left out, and at most 10 show.
