@@ -8,6 +8,7 @@ import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
 import com.signmapper.app.geo.FlatFaces
 import com.signmapper.app.geo.Gray
+import com.signmapper.app.geo.Rgb
 import com.signmapper.app.geo.ScanRefine
 import com.signmapper.app.geo.Stills
 import com.signmapper.app.geo.PlanAngle
@@ -130,7 +131,7 @@ class Pipeline(
             val vert = if (packed != null) resource("splat/splat.vert") else ""
             val frag = if (packed != null) resource("splat/splat.frag") else ""
             fun page(photos: List<ExportPhoto>) =
-                HtmlExport.build(template, info.name, pts, colors, pins, markers, photos, angle, packed, vert, frag)
+                HtmlExport.build(template, info.name, pts, colors, pins, markers, photos, angle, packed, vert, frag, scan.sky())
             File(out, "index.html").writeText(page(folderPhotos))
             File(out, "${safeName(info.name)}.html").writeText(page(embeddedPhotos))
             splats?.copyTo(File(out, "splats.ply"))
@@ -165,6 +166,15 @@ class Pipeline(
         val cleaned = ScanRefine.clean(dir)
         val fused = ScanRefine.fuse(dir)
         if (cleaned >= 0) log("Cleaned: $cleaned noisy points removed")
+        // Outdoor: fuzzy layer of far, less sure depth and the sky sphere (geo/Far.kt).
+        ScanRefine.far(dir) { colorPicture(it) }?.let { (fuzzy, sky) ->
+            log("Far fill: $fuzzy coarse points" + if (sky != null) "; sky sphere made" else "; no sky in view")
+            if (sky != null) {
+                val img = BufferedImage(sky.width, sky.height, BufferedImage.TYPE_INT_RGB)
+                img.setRGB(0, 0, sky.width, sky.height, sky.px, 0, sky.width)
+                writeJpeg(img, File(dir, "sky.jpg"), 0.88f)
+            } else File(dir, "sky.jpg").delete()
+        }
         // Keyframes nudged so their photos' edges agree, for sharper splats.
         val aligned = ScanRefine.alignKeyframes(dir, { grayPicture(it, 960) })
         if (aligned >= 0) log("Keyframes aligned by their edges: $aligned moved")
@@ -180,6 +190,7 @@ class Pipeline(
             info.photos.map { p -> val m = moved(p.x, p.y, p.z, p.t); Photo(p.id, m[0], m[1], m[2], p.t) },
             info.markers.map { k -> val m = moved(k.x, k.y, k.z, k.t); Marker(k.number, m[0], m[1], m[2], k.t) },
             info.haze, info.flat, if (fused >= 0) fused else info.fusedPoints, info.useFused, info.sightings, info.clockStartNs,
+            info.farFill, info.sky,
         )
         progress(0.04f)
         checkCancelled()
@@ -279,6 +290,17 @@ class Pipeline(
 
     /** A keyframe picture in grey at about [width] px wide (decoded at a half or less, which is quick). */
     private fun grayPicture(f: File, width: Int = 480): Gray? {
+        val (w, h, argb) = smallPicture(f, width) ?: return null
+        return Gray(w, h, ByteArray(w * h) { i ->
+            val c = argb[i]
+            (((c shr 16 and 255) * 77 + (c shr 8 and 255) * 150 + (c and 255) * 29) shr 8).toByte()
+        })
+    }
+
+    /** A keyframe picture in colour at about [width] px wide, for the fuzzy layer and sky. */
+    private fun colorPicture(f: File, width: Int = 480): Rgb? = smallPicture(f, width)?.let { (w, h, argb) -> Rgb(w, h, argb) }
+
+    private fun smallPicture(f: File, width: Int): Triple<Int, Int, IntArray>? {
         val input = ImageIO.createImageInputStream(f) ?: return null
         return input.use {
             val reader = ImageIO.getImageReaders(it).asSequence().firstOrNull() ?: return null
@@ -289,11 +311,7 @@ class Pipeline(
                 while (full / (sample * 2) >= width) sample *= 2
                 val img = reader.read(0, reader.defaultReadParam.apply { setSourceSubsampling(sample, sample, 0, 0) })
                 val w = img.width; val h = img.height
-                val argb = img.getRGB(0, 0, w, h, null, 0, w)
-                Gray(w, h, ByteArray(w * h) { i ->
-                    val c = argb[i]
-                    (((c shr 16 and 255) * 77 + (c shr 8 and 255) * 150 + (c and 255) * 29) shr 8).toByte()
-                })
+                Triple(w, h, img.getRGB(0, 0, w, h, null, 0, w))
             } finally {
                 reader.dispose()
             }

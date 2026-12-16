@@ -17,6 +17,7 @@ import com.signmapper.app.geo.Stills
 import com.signmapper.app.geo.Sighting
 import com.signmapper.app.geo.Trim
 import com.signmapper.app.geo.Upright
+import com.signmapper.app.geo.Rgb
 import com.signmapper.app.splat.ColorMatch
 import com.signmapper.app.splat.Haze
 import com.signmapper.app.geo.FlatFaces
@@ -103,6 +104,12 @@ data class Scan(
     val useFused: Boolean = true,
     /** "12 MP stills" toggle (chosen at New AR scan): full-size stills for desktop splats (geo/Stills.kt). */
     val stills: Boolean = false,
+    /** Outdoor fuzzy layer points ([ScanStore.fuseDepth], geo/Far.kt); -1 if not built. */
+    val fuzzyPoints: Int = -1,
+    /** Show and train from the fuzzy layer along with the fused points (View options "Far fill"). */
+    val farFill: Boolean = true,
+    /** Show the sky sphere (sky.jpg) behind the 3D view and in the shared HTML, if built. */
+    val sky: Boolean = true,
 )
 
 /** A named, colour-coded set of scans (a job or a site), chosen in the scan list. */
@@ -148,6 +155,9 @@ private fun Scan.toJson() = JSONObject().apply {
     put("fusedPoints", fusedPoints)
     put("useFused", useFused)
     put("stills", stills)
+    put("fuzzyPoints", fuzzyPoints)
+    put("farFill", farFill)
+    put("sky", sky)
 }
 
 private fun MarkerSighting.toJson() = JSONObject().apply { put("number", number); put("pose", pose.toJson()); put("t", t.toDouble()) }
@@ -185,6 +195,9 @@ private fun scanFromJson(o: JSONObject): Scan {
         fusedPoints = o.optInt("fusedPoints", -1),
         useFused = o.optBoolean("useFused", true),
         stills = o.optBoolean("stills", false),
+        fuzzyPoints = o.optInt("fuzzyPoints", -1),
+        farFill = o.optBoolean("farFill", true),
+        sky = o.optBoolean("sky", true),
     )
 }
 
@@ -509,13 +522,27 @@ class ScanStore(context: Context) {
     fun loadPoints(id: String, raw: Boolean = false): FloatArray {
         val f = File(dir(id), if (!raw && fused(id)) "points.fused.bin" else "points.bin")
         if (!f.exists()) return FloatArray(0)
-        return runCatching {
+        val pts = runCatching {
             DataInputStream(f.inputStream().buffered()).use { inp ->
                 val n = inp.readInt()
                 FloatArray(n * 3) { inp.readFloat() }
             }
         }.getOrDefault(FloatArray(0))
+        return if (!raw && fuzzy(id)) pts + ScanRefine.readPoints(File(dir(id), "points.fuzzy.bin")) else pts
     }
+
+    /**
+     * Whether the fuzzy layer (Outdoor, geo/Far.kt) is added after the fused points by [loadPoints]
+     * and [loadColors]; its colours carry alpha Far.FUZZY_ALPHA so viewers can draw it softer.
+     */
+    private fun fuzzy(id: String): Boolean =
+        fused(id) && load(id)?.farFill == true && File(dir(id), "points.fuzzy.bin").exists() && File(dir(id), "colors.fuzzy.bin").exists()
+
+    /** Whether the scan has a sky sphere picture (Outdoor scans with sky in view). */
+    fun hasSky(id: String): Boolean = File(dir(id), "sky.jpg").exists()
+
+    /** The sky sphere picture (equirectangular JPEG, geo/Far.kt), when built and switched on. */
+    fun skyFile(id: String): File? = File(dir(id), "sky.jpg").takeIf { it.exists() && load(id)?.sky == true }
 
     fun saveColors(id: String, argb: IntArray) {
         dir(id).mkdirs()
@@ -531,12 +558,13 @@ class ScanStore(context: Context) {
     fun loadColors(id: String, raw: Boolean = false): IntArray? {
         val f = File(dir(id), if (!raw && fused(id)) "colors.fused.bin" else "colors.bin")
         if (!f.exists()) return null
-        return runCatching {
+        val colors = runCatching {
             DataInputStream(f.inputStream().buffered()).use { inp ->
                 val n = inp.readInt()
                 IntArray(n) { inp.readInt() }
             }
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        return if (!raw && fuzzy(id)) colors + (ScanRefine.readInts(File(dir(id), "colors.fuzzy.bin")) ?: IntArray(0)) else colors
     }
 
     /** Frames that measured each point (unsigned bytes, PointAccumulator), for cleaning. */
@@ -588,6 +616,30 @@ class ScanStore(context: Context) {
         if (s.fusedPoints >= 0) return
         val m = ScanRefine.fuse(dir(id))
         if (m >= 0) save((load(id) ?: s).copy(fusedPoints = m))
+        if (m <= 0 || !s.outdoor) return
+        // Outdoor: the fuzzy layer of far, less sure depth and the sky sphere (geo/Far.kt).
+        val (fuzzy, sky) = ScanRefine.far(dir(id)) { colorPicture(it) } ?: return
+        if (sky != null) {
+            val bmp = Bitmap.createBitmap(sky.px, sky.width, sky.height, Bitmap.Config.ARGB_8888)
+            val tmp = File(dir(id), "sky.jpg.tmp")
+            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            bmp.recycle()
+            tmp.renameTo(File(dir(id), "sky.jpg"))
+        }
+        save((load(id) ?: s).copy(fuzzyPoints = fuzzy))
+    }
+
+    /** A keyframe in colour, about [width] px wide, for the fuzzy layer and sky. */
+    private fun colorPicture(f: File, width: Int = 480): Rgb? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= width) sample *= 2
+        val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        val px = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        return Rgb(bmp.width, bmp.height, px).also { bmp.recycle() }
     }
 
     /** A keyframe's raw depth, next to its JPEG (keyframes/kf_NNNN.depth). */
@@ -705,7 +757,7 @@ class ScanStore(context: Context) {
             for (name in listOf(
                 "scan.json", "points.bin", "colors.bin", "times.bin", "hits.bin", "points.raw.bin", "keyframes.raw.json",
                 "points.full.bin", "colors.full.bin", "times.full.bin", "hits.full.bin",
-                "points.fused.bin", "colors.fused.bin", "depth/frames.bin", "depth/frames.raw.bin", "perf.csv",
+                "points.fused.bin", "colors.fused.bin", "points.fuzzy.bin", "colors.fuzzy.bin", "sky.jpg", "depth/frames.bin", "depth/frames.raw.bin", "perf.csv",
             )) {
                 val f = File(dir(id), name)
                 if (!f.exists()) continue

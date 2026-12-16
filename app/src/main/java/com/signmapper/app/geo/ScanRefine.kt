@@ -186,6 +186,37 @@ object ScanRefine {
         return m
     }
 
+    /**
+     * Outdoor scans' fuzzy layer and sky (geo/Far.kt), after [fuse]: writes points.fuzzy.bin and
+     * colors.fuzzy.bin and returns how many fuzzy points there are and the sky picture (null: none
+     * seen) for the caller to save as sky.jpg. [picture] loads a keyframe in colour about 480 px wide.
+     * Null for Indoor scans or without fused points, with nothing written.
+     */
+    fun far(dir: File, picture: (File) -> Rgb?): Pair<Int, Rgb?>? {
+        if (maxDepthMm(dir) != DepthImage.OUTDOOR_MM) return null
+        val frames = depthFrames(dir, "depth/frames.bin").filter { it.first.exists() }
+        val fine = readPoints(File(dir, "points.fused.bin"))
+        if (frames.size < 3 || fine.isEmpty()) return null
+        fun depth(f: File) = runCatching { DepthImage.fromBytes(f.readBytes()) }.getOrNull()
+        val every = maxOf(1, frames.size / 60)
+        val views = frames.filterIndexed { k, _ -> k % every == 0 }
+            .mapNotNull { f -> depth(f.first)?.let { f.second to it.also { d -> d.maxMm = DepthImage.OUTDOOR_MM } } }
+        val fuzzy = Far.fuzzy(frames.asSequence().mapNotNull { f -> depth(f.first)?.let { f.second to it } }, fine, views)
+        val painter = Far.Painter(fuzzy)
+        for (k in readKeyframes(File(dir, "keyframes.json"))) {
+            val d = depth(File(dir, k.file.removeSuffix(".jpg") + ".depth")) ?: continue
+            val img = picture(File(dir, k.file)) ?: continue
+            val s = img.width.toFloat() / k.width
+            painter.add(Far.View(k.pose, d, img, floatArrayOf(k.intrinsics[0] * s, k.intrinsics[1] * s, k.intrinsics[2] * s, k.intrinsics[3] * s)))
+        }
+        val ref = readPoints(File(dir, "points.bin"))
+        val refColors = readInts(File(dir, "colors.bin"))?.takeIf { it.size == ref.size / 3 }
+        val fallback = if (refColors != null) Tsdf.nearestColors(fuzzy, ref, refColors, 0.2f) else IntArray(fuzzy.size / 3)
+        writePoints(File(dir, "points.fuzzy.bin"), fuzzy)
+        writeInts(File(dir, "colors.fuzzy.bin"), painter.colors(fallback))
+        return fuzzy.size / 3 to painter.sky()
+    }
+
     // ----- the scan folder's files -----
 
     /** How far depth is trusted for this scan: farther for Outdoor scans ("outdoor" in scan.json). */

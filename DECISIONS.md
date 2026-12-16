@@ -746,3 +746,31 @@ gave 2.5-3x the points (emplacement 39k to 127k, boulders 32k to 99k, tree 12k t
 exterior (scan 12): more points at every distance, far wall (5-9 m) 369 vs 326 points with the same
 roughness. Outdoor keeps its 8 m depth range; that is now its only difference in fusion.
 
+
+## 2026-12-16: Fuzzy layer and sky sphere (Outdoor)
+
+User: the missing back of the emplacement "was kinda weird given how much texture was available. it
+was just farther away"; asked for those lower-confidence areas as "some kind of fuzzy surface", and
+for a sky sphere. Both are built after fusion for Outdoor scans only (`geo/Far.kt`, `ScanRefine.far`):
+
+- **Fuzzy layer**: all depth with confidence 60+ out to 8 m, fused in 8 cm cells (32 cm band), kept
+  where at least 20 frames' worth agree, more than 12 cm from any sharp fused point, and not seen
+  through (PointClean). Tried on the emplacement: needing only 4 frames gave 7k-18k points, mostly
+  clouds of far bushes and sky edges; 20 gave about 1,200 points as a coherent wall along the back
+  and a block on one side. Boulders, tree, tree 2 and the building got 140-460 each (no noise
+  clouds). Colours come from the keyframes that see each point unhidden (sure depth not nearer),
+  averaged. Stored as points.fuzzy.bin / colors.fuzzy.bin; colours carry alpha 0x80 so the viewer,
+  the HTML page and anything else can tell them apart without a second list. `loadPoints` adds them
+  after the fused points (View options "Far fill", on by default), so splat training starts from
+  them too.
+- **Sky sphere**: keyframe pixels (at 480 px) whose depth pixel has no reading of any confidence
+  within 8 m, at most 3 degrees below level, averaged into a 1024x512 equirectangular picture; empty
+  parts are filled from coarser averages (pull-push) and below level fades to a third as bright over
+  20 degrees. Counting confidence below 60 as "no depth" painted the bunker's near roof grating onto
+  the sky, so only confidence 0 counts. Under 2% of the sphere seen means no sky.jpg. Drawn behind
+  the Points view (camera colours), the Splats view (GL) and the HTML 3D view (not the top view);
+  View options "Sky". Not used in splat training yet (the trainer has no background picture or
+  masks).
+- Runs on the phone after fusion when the scan is finished (about 7-12 s on the desktop for these
+  scans), and in Memap Desktop's refine. Older scans don't get them on the phone; Memap Desktop
+  builds them for any Outdoor zip it trains.

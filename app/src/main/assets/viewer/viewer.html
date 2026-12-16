@@ -84,9 +84,9 @@
   function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
   var prog = gl.createProgram();
   gl.attachShader(prog, sh(gl.VERTEX_SHADER,
-    'uniform mat4 m; uniform float sz; uniform float ortho; attribute vec3 p; attribute vec3 c; varying vec3 v;' +
+    'uniform mat4 m; uniform float sz; uniform float ortho; uniform float cap; attribute vec3 p; attribute vec3 c; varying vec3 v;' +
     'void main(){ gl_Position = m * vec4(p, 1.0); v = c;' +
-    ' gl_PointSize = ortho > 0.0 ? sz : clamp(sz / gl_Position.w, 1.5, 14.0); }'));
+    ' gl_PointSize = ortho > 0.0 ? sz : clamp(sz / gl_Position.w, 1.5, cap); }'));
   gl.attachShader(prog, sh(gl.FRAGMENT_SHADER,
     'precision mediump float; varying vec3 v;' +
     'void main(){ vec2 d = gl_PointCoord - 0.5; if (dot(d, d) > 0.25) discard; gl_FragColor = vec4(v, 1.0); }'));
@@ -102,7 +102,50 @@
   setColors();
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(0.07, 0.07, 0.07, 1);
-  var uM = gl.getUniformLocation(prog, 'm'), uS = gl.getUniformLocation(prog, 'sz'), uO = gl.getUniformLocation(prog, 'ortho');
+  var uM = gl.getUniformLocation(prog, 'm'), uS = gl.getUniformLocation(prog, 'sz'), uO = gl.getUniformLocation(prog, 'ortho'), uCap = gl.getUniformLocation(prog, 'cap');
+  // The last D.soft points are the fuzzy layer (Outdoor): coarser, drawn 2.5 times as big.
+  var soft = Math.min(n, D.soft || 0);
+
+  // ----- sky sphere (Outdoor): equirectangular picture behind the perspective view, as the app -----
+  var SKY = null;
+  if (D.sky) {
+    var skyProg = gl.createProgram();
+    gl.attachShader(skyProg, sh(gl.VERTEX_SHADER, 'attribute vec2 q; void main(){ gl_Position = vec4(q, 0.0, 1.0); }'));
+    gl.attachShader(skyProg, sh(gl.FRAGMENT_SHADER,
+      'precision highp float; uniform sampler2D t; uniform mat3 r; uniform float f; uniform vec2 vp;' +
+      'void main(){ vec3 d = vec3((gl_FragCoord.xy - 0.5 * vp) / f, -1.0); vec3 w = normalize(d * r);' +
+      ' float lon = atan(w.x, -w.z), lat = asin(clamp(w.y, -1.0, 1.0));' +
+      ' gl_FragColor = vec4(texture2D(t, vec2(lon / 6.2831853 + 0.5, 0.5 - lat / 3.1415927)).rgb, 1.0); }'));
+    gl.bindAttribLocation(skyProg, 0, 'q'); gl.linkProgram(skyProg);
+    var skyBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    var skyImg = new Image();
+    skyImg.onload = function () {
+      var t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, skyImg);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      SKY = { prog: skyProg, buf: skyBuf, tex: t, u: { t: gl.getUniformLocation(skyProg, 't'), r: gl.getUniformLocation(skyProg, 'r'), f: gl.getUniformLocation(skyProg, 'f'), vp: gl.getUniformLocation(skyProg, 'vp') } };
+      redraw();
+    };
+    skyImg.src = D.sky;
+  }
+  function drawSky(V, f) {
+    gl.useProgram(SKY.prog);
+    gl.disable(gl.DEPTH_TEST);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, SKY.tex); gl.uniform1i(SKY.u.t, 0);
+    // The camera's turn: the top-left 3x3 of the view matrix.
+    gl.uniformMatrix3fv(SKY.u.r, false, new Float32Array([V[0], V[1], V[2], V[4], V[5], V[6], V[8], V[9], V[10]]));
+    gl.uniform1f(SKY.u.f, f * canvas.height / 2); gl.uniform2f(SKY.u.vp, canvas.width, canvas.height);
+    gl.bindBuffer(gl.ARRAY_BUFFER, SKY.buf);
+    if (aC >= 0) gl.disableVertexAttribArray(aC);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (aP !== 0 && aC !== 0) gl.disableVertexAttribArray(0);
+    // Back to the points' buffers.
+    gl.useProgram(prog); gl.enable(gl.DEPTH_TEST);
+    gl.bindBuffer(gl.ARRAY_BUFFER, pBuf); gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, cBuf); gl.enableVertexAttribArray(aC); gl.vertexAttribPointer(aC, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+  }
 
   // ----- splats (same shaders and data layout as the app: see SplatCloud.kt / SplatPack.kt) -----
   var S = null, showSplats = false, splBtn = document.getElementById('spl');
@@ -235,13 +278,18 @@
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     var M = matrix(w, h);
+    if (SKY && !top) drawSky(lastView.V, lastView.f);
     gl.uniformMatrix4fv(uM, false, M);
     // Points about 4 cm across: in perspective sized by distance, from above sized by zoom.
-    gl.uniform1f(uS, top ? Math.max(1.5, 0.045 / (2 * zoomTop) * canvas.height) : 0.045 * canvas.height / (2 * Math.tan(0.5)) * 1.0);
+    var size = top ? Math.max(1.5, 0.045 / (2 * zoomTop) * canvas.height) : 0.045 * canvas.height / (2 * Math.tan(0.5)) * 1.0;
+    gl.uniform1f(uS, size); gl.uniform1f(uCap, 14);
     gl.uniform1f(uO, top ? 1 : 0);
     // Splats need perspective; the top view always shows points.
     if (S && showSplats && !top) drawSplats(lastView.V, lastView.eye, lastView.f);
-    else gl.drawArrays(gl.POINTS, 0, n);
+    else {
+      gl.drawArrays(gl.POINTS, 0, n - soft);
+      if (soft) { gl.uniform1f(uS, size * 2.5); gl.uniform1f(uCap, 35); gl.drawArrays(gl.POINTS, n - soft, soft); }
+    }
     items.forEach(function (it) {
       var X = M[0] * it.x + M[4] * it.y + M[8] * it.z + M[12], Y = M[1] * it.x + M[5] * it.y + M[9] * it.z + M[13];
       var W = M[3] * it.x + M[7] * it.y + M[11] * it.z + M[15];

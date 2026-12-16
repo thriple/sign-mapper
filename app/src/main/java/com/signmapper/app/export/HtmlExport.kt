@@ -1,5 +1,6 @@
 package com.signmapper.app.export
 
+import com.signmapper.app.geo.Far
 import com.signmapper.app.splat.PackedSplats
 import java.util.Base64
 import kotlin.math.max
@@ -17,6 +18,8 @@ class ExportPhoto(val x: Float, val y: Float, val z: Float, val jpeg: ByteArray?
  * axis within the scan's box (about 1 mm steps in a 60 m box) plus one RGB byte triple each.
  * Trained splats, if given, come packed (see [PackedSplats]) with the app's own splat shaders
  * ([splatVert], [splatFrag] from assets/splat), so the page draws them exactly like the app.
+ * Fuzzy-layer points (Outdoor, geo/Far.kt: colour alpha Far.FUZZY_ALPHA) go last and are drawn
+ * bigger ("soft": how many); [sky] (an equirectangular JPEG) is drawn behind the 3D view.
  */
 object HtmlExport {
     const val PLACEHOLDER = "/*MEMAP_DATA*/"
@@ -35,7 +38,19 @@ object HtmlExport {
         splats: PackedSplats? = null,
         splatVert: String = "",
         splatFrag: String = "",
+        sky: ByteArray? = null,
     ): String {
+        // Sharp points first, then the fuzzy ones.
+        val order = colors?.takeIf { it.size == points.size / 3 }?.let { c ->
+            c.indices.filter { !Far.isFuzzy(c[it]) } + c.indices.filter { Far.isFuzzy(c[it]) }
+        }
+        val soft = colors?.takeIf { order != null }?.count { Far.isFuzzy(it) } ?: 0
+        @Suppress("NAME_SHADOWING")
+        val points = if (order == null || soft == 0) points else FloatArray(points.size).also { out ->
+            order.forEachIndexed { k, i -> System.arraycopy(points, i * 3, out, k * 3, 3) }
+        }
+        @Suppress("NAME_SHADOWING")
+        val colors = if (order == null || soft == 0) colors else IntArray(order.size) { colors!![order[it]] }
         val n = points.size / 3
         val lo = FloatArray(3) { Float.MAX_VALUE }
         val hi = FloatArray(3) { -Float.MAX_VALUE }
@@ -63,6 +78,8 @@ object HtmlExport {
         sb.append("window.MEMAP = {")
         sb.append("\"name\":").append(str(name))
         sb.append(",\"n\":").append(n)
+        sb.append(",\"soft\":").append(soft)
+        sb.append(",\"sky\":").append(if (sky == null) "null" else "\"data:image/jpeg;base64," + b64.encodeToString(sky) + "\"")
         sb.append(",\"angle\":").append(planAngle)
         sb.append(",\"min\":[").append(lo.joinToString(",")).append(']')
         sb.append(",\"span\":[").append(span.joinToString(",")).append(']')

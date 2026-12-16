@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import com.signmapper.app.data.PhotoStore
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.core.content.FileProvider
 import com.signmapper.app.geo.Trim
+import com.signmapper.app.geo.Far
 import java.io.File
 import android.graphics.Paint
 import android.graphics.RectF
@@ -89,7 +91,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -98,6 +103,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import com.signmapper.app.splat.OrbitCamera
 import com.signmapper.app.splat.SplatBar
 import com.signmapper.app.splat.Haze
@@ -329,6 +335,7 @@ fun ScanViewerScreen(
     var panZ by remember { mutableFloatStateOf(0f) }
     var ownPoints by remember { mutableStateOf<FloatArray?>(null) }
     var ownColors by remember { mutableStateOf<IntArray?>(null) }
+    var skyBitmap by remember { mutableStateOf<Bitmap?>(null) } // Outdoor sky sphere (geo/Far.kt), when shown
     var linked by remember { mutableStateOf<List<Linked>>(emptyList()) }
     var showLinked by rememberSaveable { mutableStateOf(false) }
     var trim by rememberSaveable { mutableStateOf(true) }
@@ -369,6 +376,13 @@ fun ScanViewerScreen(
         linked = all.filter { it.id != scanId && it.id in links }.map { Linked(it, links.getValue(it.id)) }
         scan = s
         ownPoints = pts
+    }
+
+    val skyOn = scan?.sky == true
+    LaunchedEffect(scanId, skyOn, processing) {
+        skyBitmap = if (!skyOn) null else withContext(Dispatchers.IO) {
+            scanStore.skyFile(scanId)?.let { BitmapFactory.decodeFile(it.path) }
+        }
     }
 
     // Build the plan and 3D data: this scan, plus linked scans moved into place when shown.
@@ -569,7 +583,7 @@ fun ScanViewerScreen(
                                     cropTo?.let { Trim.region(it, margin = 0)::contains },
                                 )
                             }.getOrNull()
-                            writeHtmlViewer(context, photoStore, cur.name, pr, pins, markers, photos, angle, packed)
+                            writeHtmlViewer(context, photoStore, cur.name, pr, pins, markers, photos, angle, packed, scanStore.skyFile(cur.id)?.readBytes())
                         }
                     }
                     fun zip(save: Boolean) {
@@ -635,7 +649,7 @@ fun ScanViewerScreen(
                     val cloud = splatShown
                     AndroidView(
                         factory = { SplatGlView(it) },
-                        update = { it.show(cloud, cam) },
+                        update = { it.show(cloud, cam, skyBitmap) },
                         onRelease = { it.release() },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -746,7 +760,7 @@ fun ScanViewerScreen(
                         if (splatMode) {
                             // The splats are drawn underneath by SplatGlView; only the overlays go here.
                         } else if (colorMode && p.sampleColors != null) {
-                            drawColored(nc, p.sample, p.sampleColors, o, size.width.toInt(), size.height.toInt(), splat)
+                            drawColored(nc, p.sample, p.sampleColors, o, size.width.toInt(), size.height.toInt(), splat, skyBitmap)
                         } else {
                             val bins = Array(heightColors.size) { FloatArray(p.sample.size / 3 * 2) }
                             val lens = IntArray(heightColors.size)
@@ -849,6 +863,23 @@ fun ScanViewerScreen(
                             ownPoints = pts
                         }
                     }
+                }
+                if (s.fuzzyPoints > 0 && s.useFused) {
+                    OptionRow(
+                        "Far fill",
+                        "Rougher surface from farther, less sure depth where the sharp points have nothing (${s.fuzzyPoints} points, drawn bigger). Splats made or redone use the same choice",
+                        s.farFill,
+                    ) {
+                        update(s.copy(farFill = it))
+                        scope.launch {
+                            val (pts, cols) = AppState.io.async { scanStore.loadPoints(s.id) to scanStore.loadColors(s.id) }.await()
+                            ownColors = cols
+                            ownPoints = pts
+                        }
+                    }
+                }
+                if (s.outdoor && scanStore.hasSky(s.id)) {
+                    OptionRow("Sky", "Picture of the sky and far surroundings behind the 3D view and in the shared 3D view", s.sky) { update(s.copy(sky = it)) }
                 }
                 OptionRow("Trim outliers", "Hide stray points away from the room", trim) { trim = it }
                 OptionRow(
@@ -977,6 +1008,8 @@ private class SplatBuffer {
     var pix = IntArray(0)
     var depth = FloatArray(0)
     var bmp: Bitmap? = null
+    var skyFrom: Bitmap? = null
+    var skyPx = IntArray(0)
 }
 
 private val splatPaint = Paint()
@@ -984,9 +1017,11 @@ private val planPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
 /**
  * Draws the points in their camera colours as small squares sized to the 4 cm cells they stand for,
- * nearest in front, at half the screen resolution. Uncoloured points are grey.
+ * nearest in front, at half the screen resolution. Uncoloured points are grey. Fuzzy-layer points
+ * (Far.isFuzzy) stand for 8 cm cells and are drawn at 10 cm. With a [sky] picture, it fills the
+ * background (looked up per 4×4 block of half-resolution pixels; it is blurry anyway).
  */
-private fun drawColored(nc: android.graphics.Canvas, sample: FloatArray, colors: IntArray, o: Orbit, w: Int, h: Int, buf: SplatBuffer) {
+private fun drawColored(nc: android.graphics.Canvas, sample: FloatArray, colors: IntArray, o: Orbit, w: Int, h: Int, buf: SplatBuffer, sky: Bitmap?) {
     val sw = max(1, w / 2)
     val sh = max(1, h / 2)
     if (buf.w != sw || buf.h != sh) {
@@ -999,15 +1034,17 @@ private fun drawColored(nc: android.graphics.Canvas, sample: FloatArray, colors:
     val depth = buf.depth
     pix.fill(0)
     depth.fill(Float.MAX_VALUE)
+    if (sky != null) drawSky(pix, sw, sh, o, sky, buf)
     val tmp = FloatArray(3)
     val cellPx = o.f * 0.04f / 2f // 4 cm at 1 m, in half-resolution pixels
     for (j in 0 until sample.size / 3) {
         if (!o.project(sample[j * 3], sample[j * 3 + 1], sample[j * 3 + 2], tmp)) continue
         val d = tmp[2]
-        val r = (cellPx / d / 2f).toInt().coerceIn(0, 4)
+        val soft = Far.isFuzzy(colors[j])
+        val r = if (soft) (cellPx * 2.5f / d / 2f).toInt().coerceIn(0, 10) else (cellPx / d / 2f).toInt().coerceIn(0, 4)
         val cx = (tmp[0] / 2f).toInt()
         val cy = (tmp[1] / 2f).toInt()
-        val col = colors[j].takeIf { it != 0 } ?: 0xFF808080.toInt()
+        val col = colors[j].takeIf { it != 0 }?.let { it or (0xFF shl 24) } ?: 0xFF808080.toInt()
         for (yy in max(0, cy - r)..min(sh - 1, cy + r)) {
             val row = yy * sw
             for (xx in max(0, cx - r)..min(sw - 1, cx + r)) {
@@ -1021,6 +1058,45 @@ private fun drawColored(nc: android.graphics.Canvas, sample: FloatArray, colors:
     val bmp = buf.bmp ?: return
     bmp.setPixels(pix, 0, sw, 0, 0, sw, sh)
     nc.drawBitmap(bmp, null, android.graphics.Rect(0, 0, w, h), splatPaint)
+}
+
+/**
+ * Fills [pix] (half-resolution, [sw] × [sh]) with the sky: each pixel's view ray (the inverse of
+ * [Orbit.project]) looked up in the equirectangular picture as geo/Far.kt skyBin.
+ */
+private fun drawSky(pix: IntArray, sw: Int, sh: Int, o: Orbit, sky: Bitmap, buf: SplatBuffer) {
+    if (buf.skyFrom !== sky) {
+        buf.skyPx = IntArray(sky.width * sky.height).also { sky.getPixels(it, 0, sky.width, 0, 0, sky.width, sky.height) }
+        buf.skyFrom = sky
+    }
+    val px = buf.skyPx
+    val tw = sky.width; val th = sky.height
+    val cy = cos(o.yaw); val sy = sin(o.yaw); val cp = cos(o.pitch); val sp = sin(o.pitch)
+    val f = o.f / 2f // half-resolution pixels
+    val block = 4
+    var by = 0
+    while (by < sh) {
+        var bx = 0
+        while (bx < sw) {
+            // Camera ray (x right, y up, looking down -z), turned back into the world.
+            val x1 = (bx + block / 2f - sw / 2f) / f
+            val y2 = -(by + block / 2f - sh / 2f) / f
+            val z2 = -1f
+            val dy = cp * y2 + sp * z2
+            val z1 = -sp * y2 + cp * z2
+            val dx = cy * x1 - sy * z1
+            val dz = sy * x1 + cy * z1
+            val len = sqrt(dx * dx + dy * dy + dz * dz)
+            val lon = atan2(dx, -dz)
+            val lat = asin((dy / len).coerceIn(-1f, 1f))
+            val u = ((lon / (2 * PI.toFloat()) + 0.5f) * tw).toInt().coerceIn(0, tw - 1)
+            val v = ((0.5f - lat / PI.toFloat()) * th).toInt().coerceIn(0, th - 1)
+            val c = px[v * tw + u]
+            for (yy in by until min(sh, by + block)) for (xx in bx until min(sw, bx + block)) pix[yy * sw + xx] = c
+            bx += block
+        }
+        by += block
+    }
 }
 
 private fun sharedDir(context: Context): File =
@@ -1084,6 +1160,7 @@ private fun writeHtmlViewer(
     photos: List<PhotoSpot>,
     planAngle: Float,
     splats: PackedSplats?,
+    sky: ByteArray?,
 ): File {
     val template = context.assets.open("viewer/viewer.html").bufferedReader().use { it.readText() }
     fun asset(path: String) = context.assets.open(path).bufferedReader().use { it.readText() }
@@ -1097,6 +1174,7 @@ private fun writeHtmlViewer(
         splats,
         if (splats != null) asset("splat/splat.vert") else "",
         if (splats != null) asset("splat/splat.frag") else "",
+        sky,
     )
     val out = File(sharedDir(context), "Memap_${safeName(name)}_3D.html")
     out.writeText(html)

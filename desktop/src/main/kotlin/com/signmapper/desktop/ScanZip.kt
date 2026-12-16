@@ -29,6 +29,9 @@ class ScanInfo(
     /** Every marker sighting as recorded, and the scan's clock start (for refining). */
     val sightings: List<Sighting> = emptyList(),
     val clockStartNs: Long = 0L,
+    /** Outdoor fuzzy layer and sky sphere switches (View options "Far fill" and "Sky" on the phone). */
+    val farFill: Boolean = true,
+    val sky: Boolean = true,
 )
 
 /** Reads an unzipped scan export ("Save raw scan data" on the phone). */
@@ -39,11 +42,21 @@ class ScanFolder(val dir: File) {
     /** Whether to use the depth-fusion points, as the phone does. */
     private val fused get() = info.useFused && info.fusedPoints > 0 && File(dir, "points.fused.bin").exists()
 
-    fun points(): FloatArray = readFloats(File(dir, if (fused) "points.fused.bin" else "points.bin"))
+    /** Whether the Outdoor fuzzy layer goes after the fused points (geo/Far.kt), as the phone does. */
+    private val fuzzy get() = fused && info.farFill && File(dir, "points.fuzzy.bin").exists() && File(dir, "colors.fuzzy.bin").exists()
 
-    fun colors(): IntArray? = File(dir, if (fused) "colors.fused.bin" else "colors.bin").takeIf { it.exists() }?.let { f ->
-        DataInputStream(f.inputStream().buffered()).use { inp -> IntArray(inp.readInt()) { inp.readInt() } }
+    fun points(): FloatArray {
+        val pts = readFloats(File(dir, if (fused) "points.fused.bin" else "points.bin"))
+        return if (fuzzy) pts + readFloats(File(dir, "points.fuzzy.bin")) else pts
     }
+
+    fun colors(): IntArray? {
+        val c = readInts(File(dir, if (fused) "colors.fused.bin" else "colors.bin")) ?: return null
+        return if (fuzzy) c + (readInts(File(dir, "colors.fuzzy.bin")) ?: IntArray(0)) else c
+    }
+
+    /** The sky sphere picture (JPEG), when the scan has one and shows it. */
+    fun sky(): ByteArray? = File(dir, "sky.jpg").takeIf { info.sky && it.exists() }?.readBytes()
 
     /** Keyframes whose pictures are in the zip. */
     fun keyframes(): List<KeyframeInfo> {
@@ -87,6 +100,10 @@ class ScanFolder(val dir: File) {
             return DataInputStream(f.inputStream().buffered()).use { inp -> FloatArray(inp.readInt() * 3) { inp.readFloat() } }
         }
 
+        private fun readInts(f: File): IntArray? = f.takeIf { it.exists() }?.let {
+            DataInputStream(it.inputStream().buffered()).use { inp -> IntArray(inp.readInt()) { inp.readInt() } }
+        }
+
         private fun JSONArray.toFloats() = FloatArray(length()) { getDouble(it).toFloat() }
 
         internal fun parseScan(o: JSONObject): ScanInfo {
@@ -117,6 +134,8 @@ class ScanFolder(val dir: File) {
                     Sighting(it.getInt("number"), it.optDouble("t", -1.0).toFloat(), it.getJSONArray("pose").toFloats())
                 },
                 clockStartNs = o.optLong("clockStartNs", 0L),
+                farFill = o.optBoolean("farFill", true),
+                sky = o.optBoolean("sky", true),
             )
         }
     }

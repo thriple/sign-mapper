@@ -1,8 +1,10 @@
 package com.signmapper.app.splat
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.opengl.GLUtils
 import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -36,9 +38,11 @@ class SplatGlView(context: Context) : GLSurfaceView(context) {
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
-    fun show(cloud: SplatCloud?, camera: OrbitCamera) {
+    /** [sky]: the scan's sky sphere (equirectangular, geo/Far.kt) drawn behind the splats, or none. */
+    fun show(cloud: SplatCloud?, camera: OrbitCamera, sky: Bitmap? = null) {
         renderer.cloud = cloud
         renderer.camera = camera
+        renderer.sky = sky
         requestRender()
     }
 
@@ -49,6 +53,7 @@ class SplatGlView(context: Context) : GLSurfaceView(context) {
 private class SplatRenderer(private val context: Context, private val redraw: () -> Unit) : GLSurfaceView.Renderer {
     @Volatile var cloud: SplatCloud? = null
     @Volatile var camera: OrbitCamera? = null
+    @Volatile var sky: Bitmap? = null
 
     private val sorter = Executors.newSingleThreadExecutor { r -> Thread(r, "splat-sort").apply { isDaemon = true } }
     private val sorting = AtomicBoolean(false)
@@ -69,6 +74,10 @@ private class SplatRenderer(private val context: Context, private val redraw: ()
     private val eye = FloatArray(3)
 
     private var uView = 0; private var uFocal = 0; private var uViewport = 0; private var uEye = 0; private var uData = 0
+    private var skyProgram = 0
+    private var skyTexture = 0
+    private var skyUploaded: Bitmap? = null
+    private var uSkyRot = 0; private var uSkyFocal = 0; private var uSkyViewport = 0; private var uSky = 0
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // A new GL context: everything has to be made again.
@@ -80,6 +89,13 @@ private class SplatRenderer(private val context: Context, private val redraw: ()
         uViewport = GLES30.glGetUniformLocation(program, "u_viewport")
         uEye = GLES30.glGetUniformLocation(program, "u_eye")
         uData = GLES30.glGetUniformLocation(program, "u_data")
+        skyProgram = buildProgram(SKY_VS, SKY_FS)
+        uSkyRot = GLES30.glGetUniformLocation(skyProgram, "u_rot")
+        uSkyFocal = GLES30.glGetUniformLocation(skyProgram, "u_focal")
+        uSkyViewport = GLES30.glGetUniformLocation(skyProgram, "u_viewport")
+        uSky = GLES30.glGetUniformLocation(skyProgram, "u_sky")
+        skyTexture = 0
+        skyUploaded = null
         val ids = IntArray(3)
         GLES30.glGenVertexArrays(1, ids, 0)
         vao = ids[0]
@@ -118,6 +134,7 @@ private class SplatRenderer(private val context: Context, private val redraw: ()
         if (c !== uploaded && !upload(c)) return
 
         orbit(cam)
+        drawSky()
         sorted.getAndSet(null)?.let { (forCloud, order) ->
             if (forCloud === c) {
                 val buf = indices!!
@@ -158,6 +175,39 @@ private class SplatRenderer(private val context: Context, private val redraw: ()
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glBindVertexArray(vao)
         GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_STRIP, 0, 4, c.count)
+        GLES30.glBindVertexArray(0)
+    }
+
+    /** The sky sphere behind everything: per pixel, the view ray's direction looked up in the picture. */
+    private fun drawSky() {
+        val bmp = sky ?: return
+        if (skyProgram == 0 || bmp.isRecycled) return
+        if (bmp !== skyUploaded) {
+            if (skyTexture == 0) {
+                val t = IntArray(1)
+                GLES30.glGenTextures(1, t, 0)
+                skyTexture = t[0]
+            }
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, skyTexture)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
+            skyUploaded = bmp
+        }
+        GLES30.glUseProgram(skyProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, skyTexture)
+        GLES30.glUniform1i(uSky, 0)
+        // The camera's turn: the top-left 3×3 of [view] (rows are the camera's axes in the world).
+        val rot = floatArrayOf(view[0], view[1], view[2], view[4], view[5], view[6], view[8], view[9], view[10])
+        GLES30.glUniformMatrix3fv(uSkyRot, 1, false, rot, 0)
+        GLES30.glUniform1f(uSkyFocal, min(width, height) * 0.9f)
+        GLES30.glUniform2f(uSkyViewport, width.toFloat(), height.toFloat())
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glBindVertexArray(vao) // attribute 0 holds a quad's corners at ±2: covers the screen
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
         GLES30.glBindVertexArray(0)
     }
 
@@ -243,5 +293,26 @@ private class SplatRenderer(private val context: Context, private val redraw: ()
         private const val TAG = "SplatView"
         const val SPLATS_PER_ROW = 512
         const val TEXTURE_WIDTH = SPLATS_PER_ROW * SplatCloud.TEXELS // 3584, matches splat.vert
+
+        // Same lookup as geo/Far.kt skyBin: longitude 0 looks down -Z, row 0 is straight up.
+        private const val SKY_VS = """#version 300 es
+in vec2 a_corner;
+void main() { gl_Position = vec4(a_corner * 0.5, 0.0, 1.0); }
+"""
+        private const val SKY_FS = """#version 300 es
+precision highp float;
+uniform sampler2D u_sky;
+uniform mat3 u_rot;
+uniform float u_focal;
+uniform vec2 u_viewport;
+out vec4 color;
+void main() {
+    vec3 d = vec3((gl_FragCoord.xy - 0.5 * u_viewport) / u_focal, -1.0);
+    vec3 w = normalize(d * u_rot);
+    float lon = atan(w.x, -w.z);
+    float lat = asin(clamp(w.y, -1.0, 1.0));
+    color = vec4(texture(u_sky, vec2(lon / 6.2831853 + 0.5, 0.5 - lat / 3.1415927)).rgb, 1.0);
+}
+"""
     }
 }
