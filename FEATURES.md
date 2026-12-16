@@ -117,6 +117,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] Splat training shows time left (viewer and notification); spinners while splats load and while an AR scan starts.
 
 - Scan speed log (built 2026-12-15): every 5 s of recording, `perf.csv` in the scan zip records frame times (ARCore's and the app's), hitches, memory, Android's heat status and markers being tracked. For the lag the user saw after about 100 frames. Since build 125: drops to 30 fps when the phone gets warm (since build 140: at a forecast of 0.85, or when the camera falls under 70% of its frames for 10 s), and times depth, keyframe and cloud work separately.
+- Scan screen temperature and screen on (built 2026-12-16): the battery temperature (°C, every 5 s, orange from 40 °C) in small text at the top right while scanning; the screen stays on during a scan.
 
 ## Ideas, not agreed
 - Label size control per photo.

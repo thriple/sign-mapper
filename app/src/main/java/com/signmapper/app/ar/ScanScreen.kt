@@ -5,6 +5,9 @@ import androidx.compose.runtime.LaunchedEffect
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.opengl.GLSurfaceView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -65,6 +68,7 @@ import com.signmapper.app.ui.PinPanel
 import com.signmapper.app.ui.palette
 import com.signmapper.app.ui.pinLabel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -128,6 +132,8 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
                 )
             )
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            // Long stretches without touching the screen are normal while scanning.
+            keepScreenOn = true
         }
     }
 
@@ -244,6 +250,16 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
 
         // Top: close, name, status
         var details by remember { mutableStateOf(false) }
+        // Battery temperature, in °C; needs no permission. Checked every 5 s.
+        var tempC by remember { mutableStateOf<Float?>(null) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                val t = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                tempC = t?.takeIf { it != Int.MIN_VALUE }?.let { it / 10f }
+                delay(5000)
+            }
+        }
         Row(
             Modifier.fillMaxWidth().background(Color(0x88000000)).padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -272,6 +288,14 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+            }
+            tempC?.let {
+                Text(
+                    "%.0f°C".format(it),
+                    Modifier.padding(horizontal = 8.dp),
+                    color = if (it >= 40f) Ui.Warn else Ui.Soft,
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
         }
 

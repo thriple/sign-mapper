@@ -574,3 +574,11 @@ the same processing.
   for two 5 s windows in a row (catches a phone already slowing down, whatever the forecast says).
 - Heatmap and triangles: the app's own work before the slowdown (2-4 ms a frame) is the same as in
   scan 15, so they aren't what slowed it.
+
+## 2026-12-16: Temperature on the scan screen, screen kept on
+
+- The user wanted to see the phone's temperature while scanning. Android gives the battery
+  temperature without any permission (the sticky battery broadcast); it's what the phone's heat
+  status mostly follows, so it's shown, rounded to 1 °C, top right, orange from 40 °C.
+- The screen dimmed after the system idle time while the user walked around without tapping.
+  The GL view sets `keepScreenOn` while the scan screen is open; Android drops it when the view goes.
