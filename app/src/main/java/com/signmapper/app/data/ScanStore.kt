@@ -93,7 +93,7 @@ data class Scan(
     val haze: Int = 0,
     /** Flat Surface mode: show and train from walls, floor and ceiling only, snapped flat (FlatFaces). */
     val flat: Boolean = false,
-    /** Outdoor mode (chosen at New AR scan): depth trusted out to 8 m instead of 5, coarser fusion. */
+    /** Outdoor mode (chosen at New AR scan): depth trusted out to 8 m instead of 5. */
     val outdoor: Boolean = false,
     /** Points removed by [ScanStore.cleanPoints] when the scan was finished; -1 if not cleaned. */
     val cleaned: Int = -1,

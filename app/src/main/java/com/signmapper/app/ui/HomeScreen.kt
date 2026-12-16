@@ -254,7 +254,7 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: B
         }
         Text(
             when (kind) {
-                1 -> "Building outsides: depth out to 8 m (indoor stops at 5 m), coarser surfaces"
+                1 -> "Outside: rocks, trees, ruins, building walls; depth out to 8 m (indoor stops at 5 m)"
                 2 -> "Rooms, shown as walls, floor and ceiling only, snapped flat (can be changed later)"
                 else -> "Rooms and close-up work: depth out to 5 m"
             },

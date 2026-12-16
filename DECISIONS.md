@@ -735,3 +735,14 @@ the cap was what stopped growth (about 35 s per 1,000 steps). Added a "Splat lim
 Spikes are also from few views (42 keyframes for an outdoor scene); more splats help detail, more
 keyframes or 12 MP stills help spikes. Cancel now also resets the progress bar.
 
+## 2026-12-16: Outdoor fuses like Indoor (3 cm cells, nearby unsure depth)
+
+Reverses "Outdoor: coarser fusion" (5 cm cells, 15 cm band, sure depth only). User: "optimize
+Outdoor mode for the kinds of captures i just did" (bunker/emplacement, boulders, two trees: close
+work within 1-3 m). Replayed on all four: 3 cm cells plus unsure depth within 2 m at a third weight
+gave 2.5-3x the points (emplacement 39k to 127k, boulders 32k to 99k, tree 12k to 33k, tree 2 15k to
+39k), crisp wall-top edges where 5 cm cells smeared them past the edge (the user's "smear" by marker
+12), continuous branches, and the same share of stray points (0.2-0.7%). Check on the building
+exterior (scan 12): more points at every distance, far wall (5-9 m) 369 vs 326 points with the same
+roughness. Outdoor keeps its 8 m depth range; that is now its only difference in fusion.
+
