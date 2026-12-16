@@ -156,6 +156,7 @@ class ArRenderer(
     private val keyframes = KeyframeRecorder { k -> main.post { live.addKeyframe(k) } }
     private var turningTooFast = false
     private var coolRequested = false
+    private var slowWindows = 0
 
     private val ndc: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
     private val uv: FloatBuffer = floatBuffer(FloatArray(8))
@@ -286,8 +287,12 @@ class ArRenderer(
                 .count { it.trackingState == TrackingState.TRACKING && it.trackingMethod == AugmentedImage.TrackingMethod.FULL_TRACKING }
             live.perf.flush(live.now(), power, markers, cloudCount, live.keyframeCount, live.fps)
             // Getting hot: drop to 30 fps for the rest of the scan (each frame then costs the camera,
-            // ARCore and the app about half as much). 0.9 leaves time before Android slows the phone.
-            val hot = live.perf.headroom >= HOT_HEADROOM || live.perf.thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE
+            // ARCore and the app about half as much). 0.85: scan 16 already slowed down at 0.87.
+            // Also when the camera has been getting under 70% of its frames for 10 s: the phone is
+            // already slowing down (scan 16 dropped to ~32 of 60 at a forecast of only 0.87).
+            slowWindows = if (live.perf.cameraFps < 0.7f * live.fps) slowWindows + 1 else 0
+            val hot = live.perf.headroom >= HOT_HEADROOM || live.perf.thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE ||
+                slowWindows >= 2
             if (hot && live.fps >= 60 && !coolRequested) {
                 coolRequested = true
                 main.post { live.coolDown()?.let(onMessage) }
@@ -814,7 +819,7 @@ class ArRenderer(
         }
 
         /** Android's 10 s heat forecast at which recording drops to 30 fps (1.0 = the phone slows itself). */
-        private const val HOT_HEADROOM = 0.9f
+        private const val HOT_HEADROOM = 0.85f
 
         /** Shared by every scan screen, so no thread is left behind when one closes. */
         private val depthWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "depth-points").apply { isDaemon = true } }

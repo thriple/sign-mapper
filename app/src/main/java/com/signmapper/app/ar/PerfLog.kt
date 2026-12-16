@@ -32,6 +32,10 @@ class PerfLog {
     var headroom = Float.NaN
         private set
 
+    /** Camera frames a second over the last 5 s ([flush]). */
+    var cameraFps = 0f
+        private set
+
     /** One recorded frame: how long session.update() and the app's own work took, in ns. Returns true when 5 s are up. */
     fun frame(updateNs: Long, workNs: Long, cameraNs: Long): Boolean {
         val now = System.nanoTime()
@@ -56,6 +60,7 @@ class PerfLog {
         val rt = Runtime.getRuntime()
         thermal = power?.currentThermalStatus ?: -1
         headroom = if (power != null && Build.VERSION.SDK_INT >= 30) power.getThermalHeadroom(10) else Float.NaN
+        cameraFps = (cameraFrames / secs).toFloat()
         fun ms(ns: Long) = String.format(java.util.Locale.US, "%.1f", ns / 1e6)
         csv.append(String.format(java.util.Locale.US, "%.0f,%d,%.1f,%.1f,", t, fps, frames / secs, cameraFrames / secs))
             .append(ms(updateSum / maxOf(1, frames))).append(',').append(ms(updateMax)).append(',')

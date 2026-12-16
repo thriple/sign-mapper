@@ -561,3 +561,16 @@ the same processing.
   pops: a green outline grows and fades over 0.6 s where it was, as reward for rescanning.
 - No swarms (user's note): one triangle per 20 cm cell already; on screen, a triangle within ~60 dp
   of a nearer one is left out, and at most 10 show.
+
+## 2026-12-16: Cool down sooner (scan 16)
+
+- The user felt the lag start sooner. perf.csv: the phone started warm (forecast 0.80, status
+  "light" from the first 5 s; earlier scans started at 0.61-0.69). From 90 s the camera fell from
+  ~53 to ~32 frames a second while still asking for 60, and ARCore's own update rose from 3.5 to
+  ~10 ms with the app's work 3 -> ~10 ms and 12-25 hitches per 5 s: the whole phone slowing down for
+  heat, at a forecast of only 0.87-0.89. The 30 fps switch came at 194 s (0.90); after it the camera
+  held 28-30 fps steadily, ARCore's update fell back to ~3 ms and hitches roughly halved.
+- So: switch at a forecast of 0.85, or as soon as the camera has delivered under 70% of its frames
+  for two 5 s windows in a row (catches a phone already slowing down, whatever the forecast says).
+- Heatmap and triangles: the app's own work before the slowdown (2-4 ms a frame) is the same as in
+  scan 15, so they aren't what slowed it.
