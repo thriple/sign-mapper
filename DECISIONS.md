@@ -582,3 +582,42 @@ the same processing.
   status mostly follows, so it's shown, rounded to 1 °C, top right, orange from 40 °C.
 - The screen dimmed after the system idle time while the user walked around without tapping.
   The GL view sets `keepScreenOn` while the scan screen is open; Android drops it when the view goes.
+
+## 2026-12-16: Unsure depth in fusion; edges in refine tried and left out; pose refinement in training researched (desk scan 17)
+
+User (desk scan on build 143, monitor switched off): the black, nearly matte monitor read poorly.
+Asked for 1 (weight depth by confidence), 3 (edges in refine) and research on 4 (camera pose
+refinement during splat training).
+
+- **Why the monitor was missing**: its pixels got no depth or only unsure depth (confidence < 200),
+  which fusion left out. Unsure depth near sure surfaces (where it can be checked) was mostly right
+  indoors: on scan 17, 82-90% within 2 cm of the sure surface (median 0.6 cm); by distance 89% at
+  0-1 m, 71% at 1-2 m, 38% at 2-3 m. Corner scan (15): 76% / 54% / 42%. Outdoor scan 12: about 22%
+  at any distance.
+- **Done (1)**: `Tsdf(unsureWeight)`: unsure depth within 2 m (`UNSURE_MM`) counts 0.35 of a sure
+  reading, indoors only. A surface then needs about 9 agreeing unsure frames to pass the extraction
+  cut (weight 3); one-off readings stay out. Replayed (refined, then fused): scan 17 15.8k -> 18.8k
+  points, corner scan 34.6k -> 48.7k; the new points sit 4.5 mm (scan 17) / 4.2 mm (corner) from a
+  local plane against 2.6 / 3.1 mm for the rest, none isolated, and on scan 17 they are mostly the
+  monitor. Weights 0.2 and 0.5 gave the same roughness with fewer / more points; 0.35 is the middle.
+  Fusion takes about twice as long (1 s -> 2 s on the JVM). Refine, cleaning and the live heatmap
+  still use sure depth only.
+- **Tried, not kept (3)**: edge points in ICP (sure-depth pixels with something 8% farther two
+  pixels away, matched point-to-point to the nearest edge point in the other frame). Links got 2-4x
+  more certain on paper, but results on scans 17, 16 and the corner scan moved both ways within
+  noise: marker spreads 1.8/1.2 -> 1.8/2.0 cm, 2.7/1.1 -> 2.4/0.9 cm, corner mixed; surface agreement
+  86.8 -> 86.6%, 78.0 -> 76.1%, 74.5 -> 75.1%; with 8° of injected drift the result landed as close
+  or no closer to the drift-free result. One corner link jumped 34 cm (it would have been rejected
+  later). These rooms have enough shape (desk, wall, objects) that surfaces can't slide, so edges add
+  confidence without adding accuracy. Image edges (the keyframe photos) were not tried: bigger job,
+  and the same reason suggests little gain here.
+- **Researched (4)**: the trainer copy in `native/crates` (Brush at d43bd1e) computes gradients for
+  the splats only; its backward pass has no camera gradients, so pose refinement means adding them
+  (view-matrix gradient from the projection backward kernel), a small pose correction per keyframe
+  with its own learning rate, and writing corrected poses back. gsplat (Nerfstudio) has this
+  (`pose_opt`); Spectacular AI's "Gaussian Splatting on the Move" (arXiv 2403.13327) adds it with
+  motion-blur and rolling-shutter handling for phone-style capture and reports consistent gains.
+  Brush's author has said training can help align roughly-right cameras, but no option for it was
+  found in the code we use. Not started: GPU shader work, can only be checked on CI and the desktop
+  app, and after refine the poses are already about 1-2 cm apart at markers.
+
