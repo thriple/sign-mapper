@@ -24,6 +24,7 @@ import com.google.ar.core.Frame
 import com.google.ar.core.ImageMetadata
 import com.google.ar.core.Plane
 import com.google.ar.core.Point
+import com.google.ar.core.Pose
 import com.google.ar.core.Session
 import com.signmapper.app.geo.DepthImage
 import com.signmapper.app.geo.FlatPlane
@@ -83,6 +84,20 @@ private class ColorSampler(val image: Image, camera: Camera) : AutoCloseable {
         return Color.rgb(r, g, b)
     }
 
+    /** Colour where the camera ray (x, y, -1) lands in this image (camera space), or 0 if outside. */
+    fun colorAtRay(x: Float, y: Float): Int {
+        val px = (fx * x + cx).toInt()
+        val py = (cy - fy * y).toInt()
+        if (px < 0 || py < 0 || px >= w || py >= h) return 0
+        val yy = (yP.buffer.get(py * yP.rowStride + px * yP.pixelStride).toInt() and 0xFF).toFloat()
+        val u = (uP.buffer.get((py / 2) * uP.rowStride + (px / 2) * uP.pixelStride).toInt() and 0xFF) - 128f
+        val v = (vP.buffer.get((py / 2) * vP.rowStride + (px / 2) * vP.pixelStride).toInt() and 0xFF) - 128f
+        val r = (yy + 1.402f * v).toInt().coerceIn(0, 255)
+        val g = (yy - 0.344f * u - 0.714f * v).toInt().coerceIn(0, 255)
+        val b = (yy + 1.772f * u).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
     override fun close() = image.close()
 }
 
@@ -124,6 +139,7 @@ class ArRenderer(
     private val cloudReady = java.util.concurrent.atomic.AtomicReference<CloudCopy?>(null)
     @Volatile private var cloudBusy = false
     private var cloudSpare: FloatBuffer? = null
+    private val depthPending = java.util.concurrent.atomic.AtomicInteger(0)
     private class CloudCopy(val buf: FloatBuffer, val floats: Int, val version: Int)
     private var viewW = 1
     private var viewH = 1
@@ -132,6 +148,7 @@ class ArRenderer(
     private var frameNo = 0L
     private var lastStatus = ""
     private val markerReported = HashMap<Int, Long>()
+    private val markerHinted = HashMap<Int, Long>()
     private val keyframes = KeyframeRecorder { k -> main.post { live.addKeyframe(k) } }
     private var turningTooFast = false
     private var coolRequested = false
@@ -445,7 +462,16 @@ class ArRenderer(
             val normal = p.yAxis // out of the printed image
             val facing = kotlin.math.abs(normal[0] * dx + normal[1] * dy + normal[2] * dz) / dist
             val width = markerWidth(n)
-            if (dist > 10f * width || facing < 0.64f) continue // cos 50°
+            if (dist > 10f * width || facing < 0.64f) { // cos 50°
+                // Seen, but not well enough to trust: say why (every 3 s at most), so holding still
+                // at a bad spot doesn't look like the app ignoring the marker.
+                if (now - (markerHinted[n] ?: 0L) > 3000) {
+                    markerHinted[n] = now
+                    val hint = if (dist > 10f * width) "Marker $n: move closer (within ${"%.1f".format(10f * width)} m)" else "Marker $n: face it more squarely"
+                    main.post { onMessage(hint) }
+                }
+                continue
+            }
             markerReported[n] = now
             val q = p.rotationQuaternion
             val pose = floatArrayOf(p.tx(), p.ty(), p.tz(), q[0], q[1], q[2], q[3])
@@ -520,79 +546,90 @@ class ArRenderer(
         }
         try {
             // Every depth frame is also kept for depth fusion (TSDF) when the scan is finished.
-            val p = camera.pose
-            val q = p.rotationQuaternion
-            live.addDepthFrame(floatArrayOf(p.tx(), p.ty(), p.tz(), q[0], q[1], q[2], q[3]), now, KeyframeRecorder.copyDepth(depth, conf, camera))
-            val intr = camera.textureIntrinsics
-            val f = intr.focalLength
-            val c = intr.principalPoint
-            val dims = intr.imageDimensions
-            val dw = depth.width
-            val dh = depth.height
-            val fx = f[0] * dw / dims[0]
-            val fy = f[1] * dh / dims[1]
-            val cx = c[0] * dw / dims[0]
-            val cy = c[1] * dh / dims[1]
-            val dPlane = depth.planes[0]
-            val dBuf = dPlane.buffer.order(ByteOrder.LITTLE_ENDIAN)
-            val cPlane = conf.planes[0]
-            val cBuf = cPlane.buffer
             val pose = camera.pose
-            val local = FloatArray(3)
-            val world = FloatArray(3)
-            val eye = pose.translation
-            val ray = FloatArray(3)
-            fun mmAt(uu: Int, vv: Int): Int =
-                if (uu < 0 || vv < 0 || uu >= dw || vv >= dh) 0
-                else dBuf.getShort(vv * dPlane.rowStride + uu * dPlane.pixelStride).toInt() and 0xFFFF
-            // Samples on an edge between near and far are smeared between the two ("flying pixels"),
-            // which shows as streaks along the line of sight. Skip any that jump > 8% from a neighbour.
-            fun onEdge(u: Int, v: Int, mm: Int): Boolean {
-                val limit = mm * 8 / 100
-                for ((nu, nv) in arrayOf(u - 2 to v, u + 2 to v, u to v - 2, u to v + 2)) {
-                    val n = mmAt(nu, nv)
-                    if (n != 0 && kotlin.math.abs(n - mm) > limit) return true
+            val q = pose.rotationQuaternion
+            val img = KeyframeRecorder.copyDepth(depth, conf, camera)
+            live.addDepthFrame(floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]), now, img)
+            // Turning it into points took 30-120 ms on the render thread (perf.csv, scan 15), so that
+            // runs on a worker. Only the colours are read here, while the camera image is open: the
+            // image pixel a depth pixel lands on doesn't depend on how far away it is.
+            if (depthPending.get() >= 2) return // the worker is behind: skip (the frame is still kept for fusion)
+            val colors = sampler?.let { sm ->
+                IntArray(((img.height + 1) / 2) * ((img.width + 1) / 2)) { i ->
+                    val u = (i % ((img.width + 1) / 2)) * 2
+                    val v = (i / ((img.width + 1) / 2)) * 2
+                    sm.colorAtRay((u - img.cx) / img.fx, (img.cy - v) / img.fy)
                 }
-                return false
             }
-            var v = 0
-            while (v < dh) {
-                var u = 0
-                while (u < dw) {
-                    val mm = mmAt(u, v)
-                    val cf = cBuf.get(v * cPlane.rowStride + u * cPlane.pixelStride).toInt() and 0xFF
-                    if (mm >= 200 && mm <= maxMm && cf >= 200 && !onEdge(u, v, mm)) {
-                        val d = mm / 1000f
-                        // Image pixel to camera space (OpenGL camera: +Y up, looking along -Z).
-                        local[0] = d * (u - cx) / fx
-                        local[1] = d * (cy - v) / fy
-                        local[2] = -d
-                        pose.transformPoint(local, 0, world, 0)
-                        live.points.add(world[0], world[1], world[2], sampler?.colorAt(world[0], world[1], world[2]) ?: 0, now)
-                    } else if (planes.isNotEmpty() && sampler != null && (mm == 0 || cf < 200)) {
-                        // No sure depth here (blank wall, ceiling, floor): if the pixel looks onto one of
-                        // ARCore's planes, put a point where it lands. Skipped when even the unsure depth
-                        // disagrees with the plane by more than 15 cm either way: something stands in
-                        // front of it (furniture, a person), or the plane runs on past its real edge.
-                        local[0] = (u - cx) / fx; local[1] = (cy - v) / fy; local[2] = -1f
-                        val len = kotlin.math.sqrt(local[0] * local[0] + local[1] * local[1] + 1f)
-                        local[0] /= len; local[1] /= len; local[2] /= len
-                        pose.rotateVector(local, 0, ray, 0)
-                        val t = PlaneFill.hit(eye, ray, planes)
-                        val depthAlongRay = mm / 1000f * len
-                        if (t > 0f && (mm == 0 || kotlin.math.abs(depthAlongRay - t) < 0.15f)) {
-                            world[0] = eye[0] + ray[0] * t; world[1] = eye[1] + ray[1] * t; world[2] = eye[2] + ray[2] * t
-                            val color = sampler.colorAt(world[0], world[1], world[2])
-                            if (color != 0) live.points.add(world[0], world[1], world[2], color, now)
-                        }
-                    }
-                    u += 2
+            depthPending.incrementAndGet()
+            depthWorker.execute {
+                try {
+                    depthToPoints(img, pose, colors, planes, maxMm, now)
+                } catch (e: Exception) {
+                    // a bad frame only loses its points
+                } finally {
+                    depthPending.decrementAndGet()
                 }
-                v += 2
             }
         } finally {
             depth.close()
             conf.close()
+        }
+    }
+
+    /** Back-projects confident depth samples (every 2nd pixel) into world points; worker thread. */
+    private fun depthToPoints(img: DepthImage, pose: Pose, colors: IntArray?, planes: List<FlatPlane>, maxMm: Int, now: Float) {
+        val dw = img.width
+        val dh = img.height
+        val cw = (dw + 1) / 2
+        val local = FloatArray(3)
+        val world = FloatArray(3)
+        val eye = pose.translation
+        val ray = FloatArray(3)
+        fun mmAt(uu: Int, vv: Int): Int =
+            if (uu < 0 || vv < 0 || uu >= dw || vv >= dh) 0 else img.mm[vv * dw + uu].toInt() and 0xFFFF
+        // Samples on an edge between near and far are smeared between the two ("flying pixels"),
+        // which shows as streaks along the line of sight. Skip any that jump > 8% from a neighbour.
+        fun onEdge(u: Int, v: Int, mm: Int): Boolean {
+            val limit = mm * 8 / 100
+            val a = mmAt(u - 2, v); val b = mmAt(u + 2, v); val c = mmAt(u, v - 2); val d = mmAt(u, v + 2)
+            return (a != 0 && kotlin.math.abs(a - mm) > limit) || (b != 0 && kotlin.math.abs(b - mm) > limit) ||
+                (c != 0 && kotlin.math.abs(c - mm) > limit) || (d != 0 && kotlin.math.abs(d - mm) > limit)
+        }
+        var v = 0
+        while (v < dh) {
+            var u = 0
+            while (u < dw) {
+                val mm = mmAt(u, v)
+                val cf = img.conf[v * dw + u].toInt() and 0xFF
+                val color = colors?.get((v / 2) * cw + u / 2) ?: 0
+                if (mm in 200..maxMm && cf >= 200 && !onEdge(u, v, mm)) {
+                    val d = mm / 1000f
+                    // Image pixel to camera space (OpenGL camera: +Y up, looking along -Z).
+                    local[0] = d * (u - img.cx) / img.fx
+                    local[1] = d * (img.cy - v) / img.fy
+                    local[2] = -d
+                    pose.transformPoint(local, 0, world, 0)
+                    live.points.add(world[0], world[1], world[2], color, now)
+                } else if (planes.isNotEmpty() && colors != null && (mm == 0 || cf < 200)) {
+                    // No sure depth here (blank wall, ceiling, floor): if the pixel looks onto one of
+                    // ARCore's planes, put a point where it lands. Skipped when even the unsure depth
+                    // disagrees with the plane by more than 15 cm either way: something stands in
+                    // front of it (furniture, a person), or the plane runs on past its real edge.
+                    local[0] = (u - img.cx) / img.fx; local[1] = (img.cy - v) / img.fy; local[2] = -1f
+                    val len = kotlin.math.sqrt(local[0] * local[0] + local[1] * local[1] + 1f)
+                    local[0] /= len; local[1] /= len; local[2] /= len
+                    pose.rotateVector(local, 0, ray, 0)
+                    val t = PlaneFill.hit(eye, ray, planes)
+                    val depthAlongRay = mm / 1000f * len
+                    if (t > 0f && (mm == 0 || kotlin.math.abs(depthAlongRay - t) < 0.15f)) {
+                        world[0] = eye[0] + ray[0] * t; world[1] = eye[1] + ray[1] * t; world[2] = eye[2] + ray[2] * t
+                        if (color != 0) live.points.add(world[0], world[1], world[2], color, now)
+                    }
+                }
+                u += 2
+            }
+            v += 2
         }
     }
 
@@ -702,6 +739,7 @@ class ArRenderer(
         private const val HOT_HEADROOM = 0.9f
 
         /** Shared by every scan screen, so no thread is left behind when one closes. */
+        private val depthWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "depth-points").apply { isDaemon = true } }
         private val cloudWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "cloud-copy").apply { isDaemon = true } }
 
         private fun floatBuffer(a: FloatArray): FloatBuffer =

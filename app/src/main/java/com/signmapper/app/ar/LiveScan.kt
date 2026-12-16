@@ -133,6 +133,9 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     @Volatile var photosForGl: List<PhotoPin> = initial.photos
         private set
     @Volatile var markersForGl: List<MarkerSighting> = initial.markers
+
+    /** When each marker was last read well (ms clock), for the ✓ on its label. */
+    val markerReadAt = androidx.compose.runtime.mutableStateMapOf<Int, Long>()
         private set
     @Volatile var wantPin = false
     @Volatile var wantPhoto = false
@@ -300,13 +303,14 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
 
     /**
      * A printed marker was seen at [pose] (a good view, see ArRenderer.trackMarkers). Keeps one pose
-     * per marker: the average of its sightings in the last 1.5 s (saved when it moves more than 2 cm).
+     * per marker: the average of its sightings in the last 1.5 s (saved when it moves more than 1 cm).
      * [scale] is ARCore's estimate of the printed width over the expected width. Returns a message
      * to show: "Marker N found" the first time, or a warning when it looks printed at the wrong size.
      */
     fun markerSeen(number: Int, pose: FloatArray, scale: Float): String? {
         // Log every sighting (about twice a second), for drift correction when the scan returns to it.
         val t = now()
+        markerReadAt[number] = System.currentTimeMillis()
         if (t >= 0f && scan.sightings.size < MAX_SIGHTINGS) {
             scan = scan.copy(sightings = scan.sightings + MarkerSighting(number, pose, t))
         }
@@ -316,7 +320,8 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         val old = scan.markers.firstOrNull { it.number == number }
         if (old != null) {
             val dx = old.pose[0] - avg[0]; val dy = old.pose[1] - avg[1]; val dz = old.pose[2] - avg[2]
-            if (dx * dx + dy * dy + dz * dz < 0.02f * 0.02f) return message
+            // Re-centre once the reading moves 1 cm (2 cm left visible offsets on small markers).
+            if (dx * dx + dy * dy + dz * dz < 0.01f * 0.01f) return message
         }
         commitScan(scan.copy(markers = scan.markers.filter { it.number != number } + MarkerSighting(number, avg, t)))
         return if (old == null) "Marker $number found" else message

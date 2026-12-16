@@ -198,8 +198,9 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
         // Printed markers seen in this scan.
         scan.markers.forEach { m ->
             val pos: Offset = live.pinScreen["marker:${m.number}"] ?: return@forEach
+            val readNow = System.currentTimeMillis() - (live.markerReadAt[m.number] ?: 0L) < 1500
             Text(
-                "Marker ${m.number}",
+                if (readNow) "Marker ${m.number} ✓" else "Marker ${m.number}",
                 color = Color.Black,
                 fontSize = 14.sp,
                 modifier = Modifier
