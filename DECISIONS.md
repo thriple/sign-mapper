@@ -679,4 +679,14 @@ first".
     a still every 2 s for 3 minutes is about 90 stills, 0.2-0.35 GB. WebP or HEIC would be 30-50%
     smaller but the desktop app's Java and the trainer don't read HEIC; JPEG at quality ~88 with an
     "include full-size stills" choice when sharing is the likely answer.
+- **Camera test result** (user's Pixel 6 Pro, build 153): ARCore offers CPU images up to 1920×1080
+  (30 or 60 fps); camera 0 (hardware level FULL) JPEG sizes up to 4080×3072. Shared-camera mode
+  accepted a 4080×3072 JPEG output first try. Depth kept working (about 6 depth images a second,
+  78-85% filled, with and without stills), tracking 100%, longest gap 33 ms. But ARCore adds the
+  app's output to its own repeating request, so a full-size JPEG (about 2.5 MB) arrived with every
+  frame, about 30 a second, not only when asked. In shared mode ARCore picked a 640×480 CPU image.
+  The test's "ready after" times are meaningless (stills streamed); its 60 fps reading is doubtful
+  (the shared config said 30). Open: heat over a full scan with that stream, and whether 1080p CPU
+  images and the JPEG stream run together. Proposed next: a 12 MP toggle that keeps the sharpest
+  still every ~2 s from the stream, judged by perf.csv on a real scan.
 
