@@ -774,3 +774,35 @@ for a sky sphere. Both are built after fusion for Outdoor scans only (`geo/Far.k
 - Runs on the phone after fusion when the scan is finished (about 7-12 s on the desktop for these
   scans), and in Memap Desktop's refine. Older scans don't get them on the phone; Memap Desktop
   builds them for any Outdoor zip it trains.
+
+
+## 2026-12-16: Photo alignment of keyframes (Memap Desktop)
+
+User: the tree splat "shows misaligned images from certain angles. It all looks like a 3d movie
+before you put on the 3d glasses"; then "What would it take to get the matching down to 2px?"
+
+- **Measured** (SIFT matches between keyframes, distance from the line the poses predict, at 1920
+  px): tree scan raw ARCore poses 4.9 px median (p90 18.8); after the phone's refine 6.0 px; after
+  Memap Desktop's refine and edge alignment 6.2 px (p90 21.4). The SLAM refine and edge alignment
+  improve the points, not the photos' agreement with each other, which is what ghosts in splats.
+- **Fix** (`geo/PhotoAlign.kt`, `ScanRefine.photoAlign`): ORB features (2,000 per keyframe at 960
+  px) matched between keyframes looking within 50 degrees of the same way (30 partners each),
+  only among features near the line the current poses predict, each refined to a fraction of a
+  pixel by patch tracking (dropped if it doesn't settle or look alike). Then every keyframe's
+  6-DoF pose, one shared focal scale and one image-centre shift are solved (Levenberg-Marquardt,
+  Huber at 1 px, priors 4 degrees and 4 cm per keyframe, 1% focal, 20 px centre) to minimise the
+  Sampson epipolar error; matches over 3 px off are dropped and it is solved again. Kept only if
+  the mismatch drops by 5% or more.
+- **Result** (independent SIFT check, 1920 px): tree after Memap Desktop's steps 6.2 -> 0.81 px
+  median, p90 21.4 -> 3.3; building (b12) 8.2 -> 0.8 px, p90 28.7 -> 2.2. A Python prototype with
+  SIFT got 1.2 px; plain ORB positions without the patch tracking got 1.2 px, tracked-only 0.8 px.
+  Runs in 12-50 s for 90-190 keyframes on 4 cores.
+- **Focal length**: every scan (tree, emplacement, building, desk) solves to about 0.962-0.97 of
+  ARCore's focal length; fixing it at ARCore's value leaves more mismatch (tree 1.07 px median, p90
+  3.3 vs 2.9). Likely uncorrected barrel distortion in the CPU images, which a pinhole camera
+  absorbs as a shorter focal length. Kept free (it is what the trainer's pinhole camera needs);
+  modelling distortion is an open option.
+- **Where**: Memap Desktop's refine, after edge alignment (edge alignment kept; photo alignment
+  then mostly overrides it for the photos). Moves keyframes about 0.5-1.5 degrees and 1-7 cm
+  median; the points are not moved. 12 MP stills follow their nearest keyframe's change as before
+  (their own intrinsics are left alone). Not on the phone yet: untested there for time and memory.

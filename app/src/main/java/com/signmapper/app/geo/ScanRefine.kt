@@ -104,6 +104,18 @@ object ScanRefine {
     }
 
     /**
+     * Adjusts the keyframes' poses and intrinsics so their photos agree with each other
+     * (geo/PhotoAlign.kt) and saves them in keyframes.json. [gray] loads a keyframe picture at about
+     * [PhotoAlign.WIDTH] px wide. Null when nothing changed.
+     */
+    fun photoAlign(dir: File, gray: (File) -> Gray?, log: (String) -> Unit = {}): PhotoAlign.Result? {
+        val keyframes = readKeyframes(File(dir, "keyframes.json")).filter { File(dir, it.file).exists() }
+        val r = PhotoAlign.run(keyframes, { gray(File(dir, it.file)) }, log) ?: return null
+        writeKeyframes(dir, keyframes.mapIndexed { i, k -> KeyframeInfo(k.file, r.poses[i], r.intrinsics[i], k.width, k.height, k.timestampNs, k.sharpness) })
+        return r
+    }
+
+    /**
      * Drops noise from the points (PointClean): seen through by the keyframes' depth, or measured
      * in only one frame and never confirmed. The full set stays as points.full.bin, colors.full.bin,
      * times.full.bin, hits.full.bin. Returns how many were removed, or -1 when the scan has neither

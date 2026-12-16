@@ -11,6 +11,7 @@ import com.signmapper.app.geo.Gray
 import com.signmapper.app.geo.Rgb
 import com.signmapper.app.geo.ScanRefine
 import com.signmapper.app.geo.Stills
+import com.signmapper.app.geo.PhotoAlign
 import com.signmapper.app.geo.PlanAngle
 import com.signmapper.app.geo.Trim
 import com.signmapper.app.measure.Measure
@@ -178,6 +179,11 @@ class Pipeline(
         // Keyframes nudged so their photos' edges agree, for sharper splats.
         val aligned = ScanRefine.alignKeyframes(dir, { grayPicture(it, 960) })
         if (aligned >= 0) log("Keyframes aligned by their edges: $aligned moved")
+        // Then so their photos agree with each other (no double images in the splats).
+        log("Aligning the keyframes' photos")
+        ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log)?.let { p ->
+            log("Photos aligned: mismatch %.1f px to %.1f px over %d keyframe pairs (focal length x%.3f)".format(p.beforePx, p.afterPx, p.pairs, p.focalScale))
+        }
         val out = FloatArray(3)
         fun moved(x: Float, y: Float, z: Float, t: Float): FloatArray {
             if (t < 0f) return floatArrayOf(x, y, z)
