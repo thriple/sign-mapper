@@ -111,6 +111,12 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     /** Frame times, memory and heat every 5 s while recording (perf.csv), to find what slows long scans. */
     val perf = PerfLog()
 
+    /** How sure the depth is, area by area: colours the points and places the warning triangles. */
+    val confidence = com.signmapper.app.geo.ConfidenceGrid()
+
+    /** Screen positions of the warning triangles in view (render thread → UI). */
+    var warnScreen by mutableStateOf<List<Offset>>(emptyList())
+
     // ----- clock (set by the render thread, read anywhere) -----
     /** ARCore timestamp of the latest frame, and of the scan's first. */
     @Volatile var frameNs = 0L

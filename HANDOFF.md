@@ -12,6 +12,8 @@ _Last updated: 2026-12-14_
 
 ## Start here next session
 
+**Confidence heatmap + triangles** (build NEXT3+, DECISIONS.md 2026-12-16): geo/ConfidenceGrid.kt. Thresholds from replays (scratchpad tool replay.py, not in the repo). Untested on the phone: check triangle count and that points colour sensibly.
+
 **Markers and hitches** (build 129+, DECISIONS.md 2026-12-16): markers re-centre from 1 cm, ✓ while read, hints when ignored; depth points on a worker thread. Plan "skew" on desk scans was stripes from 3 cm points on 3 cm cells; plan now spreads each point over 4 cells (build 132+).
 
 **Scan kind** (build 122+, DECISIONS.md 2026-12-15): Indoor / Outdoor / Flat under New AR scan; Outdoor trusts depth to 8 m. Tested by reprocessing the user's scan 12 (building exterior), not yet on the phone.

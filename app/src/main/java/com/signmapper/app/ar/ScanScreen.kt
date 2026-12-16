@@ -195,6 +195,21 @@ fun ScanScreen(live: LiveScan, photoStore: PhotoStore, onPhotoTaken: (String) ->
             ) { Icon(Icons.Filled.PhotoCamera, "Open photo", tint = Color.Black, modifier = Modifier.size(22.dp)) }
         }
 
+        // Spots where the depth stays unsure (ConfidenceGrid): hollow white triangles, point up.
+        // Aim at them from closer or another angle until they clear.
+        if (live.warnScreen.isNotEmpty()) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val r = 14.dp.toPx()
+                for (p in live.warnScreen) {
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(p.x, p.y - r); lineTo(p.x + r * 0.87f, p.y + r * 0.5f); lineTo(p.x - r * 0.87f, p.y + r * 0.5f); close()
+                    }
+                    drawPath(path, Color.Black.copy(alpha = 0.5f), style = Stroke(4.5.dp.toPx()))
+                    drawPath(path, Color.White, style = Stroke(2.dp.toPx()))
+                }
+            }
+        }
+
         // Printed markers seen in this scan.
         scan.markers.forEach { m ->
             val pos: Offset = live.pinScreen["marker:${m.number}"] ?: return@forEach

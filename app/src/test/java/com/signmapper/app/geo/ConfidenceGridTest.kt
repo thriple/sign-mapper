@@ -1,0 +1,50 @@
+package com.signmapper.app.geo
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ConfidenceGridTest {
+    /** A flat 1 m x 1 m wall at z = -1 of 20 cm cells, one slab thick; [gap] cells get only unsure depth. */
+    private fun frame(g: ConfidenceGrid, t: Float, gap: Set<Pair<Int, Int>>, sureInGap: Boolean = false) {
+        for (cx in 0 until 5) for (cy in 0 until 5) for (s in 0 until 4) {
+            val x = cx * 0.2f + 0.05f + s * 0.03f
+            val y = cy * 0.2f + 0.05f + s * 0.03f
+            for (cz in 0..1) { // two slabs deep, so inner cells have 12+ solid neighbours
+                val z = -1f + cz * 0.2f + 0.1f
+                val inGap = (cx to cy) in gap
+                g.add(x, y, z, sure = !inGap || sureInGap, d = 1f, t = t)
+            }
+        }
+        g.endFrame(t, 0.25f)
+    }
+
+    @Test
+    fun gapInSurfaceGetsTriangleAndClearsWhenRescanned() {
+        val g = ConfidenceGrid()
+        val gap = setOf(2 to 2)
+        for (i in 0 until 30) frame(g, i * 0.25f + 2f, gap) // seen from 2 m: not "up close"
+        val w = g.warnings()
+        assertTrue("a triangle on the gap", w.isNotEmpty())
+        assertEquals(0.5f, w[0], 1e-4f) // centre of cell (2, 2)
+        assertEquals(0.5f, w[1], 1e-4f)
+        for (i in 0 until 10) frame(g, 10f + i * 0.25f, gap, sureInGap = true)
+        assertEquals(0, g.warnings().size)
+    }
+
+    @Test
+    fun edgeOfSurfaceGetsNoTriangle() {
+        val g = ConfidenceGrid()
+        for (i in 0 until 30) frame(g, i * 0.25f, setOf(0 to 0)) // corner cell: few solid neighbours
+        assertEquals(0, g.warnings().size)
+    }
+
+    @Test
+    fun heatmapColours() {
+        assertEquals(0xFF00E5FF.toInt(), ConfidenceGrid.color(-1f))
+        val red = ConfidenceGrid.color(0f)
+        val green = ConfidenceGrid.color(0.9f)
+        assertTrue((red shr 16 and 255) > 200 && (red shr 8 and 255) < 30)
+        assertTrue((green shr 8 and 255) > 200 && (green shr 16 and 255) < 30)
+    }
+}

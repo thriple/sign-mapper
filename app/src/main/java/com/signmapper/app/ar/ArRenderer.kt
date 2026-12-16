@@ -139,8 +139,12 @@ class ArRenderer(
     private val cloudReady = java.util.concurrent.atomic.AtomicReference<CloudCopy?>(null)
     @Volatile private var cloudBusy = false
     private var cloudSpare: FloatBuffer? = null
+    private var cloudColorSpare: ByteBuffer? = null
     private val depthPending = java.util.concurrent.atomic.AtomicInteger(0)
-    private class CloudCopy(val buf: FloatBuffer, val floats: Int, val version: Int)
+    private var lastDepthT = -1f // depth worker only
+    private var cloudColorVbo = 0
+    private var cloudProgram = 0
+    private class CloudCopy(val buf: FloatBuffer, val floats: Int, val version: Int, val colors: ByteBuffer)
     private var viewW = 1
     private var viewH = 1
     private var geometryDirty = true
@@ -172,9 +176,11 @@ class ArRenderer(
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         bgProgram = program(BG_VS, BG_FS)
         ptProgram = program(PT_VS, PT_FS)
-        val b = IntArray(1)
-        GLES20.glGenBuffers(1, b, 0)
+        cloudProgram = program(CLOUD_VS, CLOUD_FS)
+        val b = IntArray(2)
+        GLES20.glGenBuffers(2, b, 0)
         cloudVbo = b[0]
+        cloudColorVbo = b[1]
         cloudUploaded = -1
         textureSession = null
         uvReady = false
@@ -317,6 +323,8 @@ class ArRenderer(
             cloudBusy = true
             val spare = cloudSpare
             cloudSpare = null
+            val spareColors = cloudColorSpare
+            cloudColorSpare = null
             cloudWorker.execute {
                 try {
                     val version = acc.version
@@ -325,7 +333,13 @@ class ArRenderer(
                     val buf = spare?.takeIf { it.capacity() >= snap.size }
                         ?: ByteBuffer.allocateDirect(snap.size * 5 + 4096).order(ByteOrder.nativeOrder()).asFloatBuffer()
                     buf.clear(); buf.put(snap); buf.position(0)
-                    cloudReady.set(CloudCopy(buf, snap.size, version))
+                    // Heatmap: each point coloured by how sure the depth around it is (RGBA bytes).
+                    val argb = live.confidence.colors(snap, snap.size / 3)
+                    val col = spareColors?.takeIf { it.capacity() >= argb.size * 4 }?.also { it.clear() }
+                        ?: ByteBuffer.allocateDirect(argb.size * 5 + 4096).order(ByteOrder.nativeOrder())
+                    for (c in argb) { col.put((c shr 16).toByte()); col.put((c shr 8).toByte()); col.put(c.toByte()); col.put((c ushr 24).toByte()) }
+                    col.position(0)
+                    cloudReady.set(CloudCopy(buf, snap.size, version, col))
                 } finally {
                     cloudBusy = false
                 }
@@ -337,8 +351,11 @@ class ArRenderer(
             cloudUploaded = c.version
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, cloudVbo)
             GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, c.floats * 4, c.buf, GLES20.GL_DYNAMIC_DRAW)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, cloudColorVbo)
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, c.floats / 3 * 4, c.colors, GLES20.GL_DYNAMIC_DRAW)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
             cloudSpare = c.buf
+            cloudColorSpare = c.colors
             live.perf.part(PerfLog.CLOUD, System.nanoTime() - t0)
             val n = cloudCount
             main.post { live.pointCount = n }
@@ -346,14 +363,20 @@ class ArRenderer(
         if (cloudCount == 0) return
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-        GLES20.glUseProgram(ptProgram)
-        setPointUniforms(0x9900E5FF.toInt(), 6f)
-        val aPos = GLES20.glGetAttribLocation(ptProgram, "a_Position")
+        GLES20.glUseProgram(cloudProgram)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(cloudProgram, "u_MVP"), 1, false, vp, 0)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(cloudProgram, "u_Size"), 6f)
+        val aPos = GLES20.glGetAttribLocation(cloudProgram, "a_Position")
+        val aCol = GLES20.glGetAttribLocation(cloudProgram, "a_Color")
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, cloudVbo)
         GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 0, 0)
         GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, cloudColorVbo)
+        GLES20.glVertexAttribPointer(aCol, 4, GLES20.GL_UNSIGNED_BYTE, true, 0, 0)
+        GLES20.glEnableVertexAttribArray(aCol)
         GLES20.glDrawArrays(GLES20.GL_POINTS, 0, cloudCount)
         GLES20.glDisableVertexAttribArray(aPos)
+        GLES20.glDisableVertexAttribArray(aCol)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glDisable(GLES20.GL_BLEND)
     }
@@ -415,7 +438,19 @@ class ArRenderer(
         for (p in live.pinsForGl) put(p.id, p.x, p.y, p.z)
         for (m in live.markersForGl) put("marker:${m.number}", m.pose[0], m.pose[1], m.pose[2])
         for (ph in live.photosForGl) put("photo:${ph.photoId}", ph.pose[0], ph.pose[1], ph.pose[2])
-        main.post { live.pinScreen = out }
+        // Warning triangles: the 10 nearest in view.
+        val warn = live.confidence.warnings()
+        val inView = ArrayList<Pair<Float, Offset>>()
+        for (i in 0 until warn.size / 3) {
+            v[0] = warn[i * 3]; v[1] = warn[i * 3 + 1]; v[2] = warn[i * 3 + 2]; v[3] = 1f
+            android.opengl.Matrix.multiplyMV(r, 0, vp, 0, v, 0)
+            if (r[3] <= 0.1f) continue
+            val sx = r[0] / r[3]; val sy = r[1] / r[3]
+            if (sx < -1f || sx > 1f || sy < -1f || sy > 1f) continue
+            inView += r[3] to Offset((sx + 1f) / 2f * viewW, (1f - sy) / 2f * viewH)
+        }
+        val tri = inView.sortedBy { it.first }.take(10).map { it.second }
+        main.post { live.pinScreen = out; live.warnScreen = tri }
     }
 
     // ----- tracking, points, pins, photos -----
@@ -603,15 +638,19 @@ class ArRenderer(
                 val mm = mmAt(u, v)
                 val cf = img.conf[v * dw + u].toInt() and 0xFF
                 val color = colors?.get((v / 2) * cw + u / 2) ?: 0
-                if (mm in 200..maxMm && cf >= 200 && !onEdge(u, v, mm)) {
+                val inRange = mm in 200..maxMm && !onEdge(u, v, mm)
+                if (inRange) {
                     val d = mm / 1000f
                     // Image pixel to camera space (OpenGL camera: +Y up, looking along -Z).
                     local[0] = d * (u - img.cx) / img.fx
                     local[1] = d * (img.cy - v) / img.fy
                     local[2] = -d
                     pose.transformPoint(local, 0, world, 0)
-                    live.points.add(world[0], world[1], world[2], color, now)
-                } else if (planes.isNotEmpty() && colors != null && (mm == 0 || cf < 200)) {
+                    // Every sample counts towards how sure its area is; only sure ones become points.
+                    live.confidence.add(world[0], world[1], world[2], cf >= 200, d, now)
+                    if (cf >= 200) live.points.add(world[0], world[1], world[2], color, now)
+                }
+                if (planes.isNotEmpty() && colors != null && (mm == 0 || cf < 200)) {
                     // No sure depth here (blank wall, ceiling, floor): if the pixel looks onto one of
                     // ARCore's planes, put a point where it lands. Skipped when even the unsure depth
                     // disagrees with the plane by more than 15 cm either way: something stands in
@@ -631,6 +670,8 @@ class ArRenderer(
             }
             v += 2
         }
+        live.confidence.endFrame(now, if (lastDepthT < 0f) 0f else (now - lastDepthT).coerceIn(0f, 1f))
+        lastDepthT = now
     }
 
     private fun dropPin(frame: Frame) {
@@ -706,6 +747,24 @@ class ArRenderer(
             uniform float u_Size;
             attribute vec4 a_Position;
             void main() { gl_Position = u_MVP * vec4(a_Position.xyz, 1.0); gl_PointSize = u_Size; }
+        """
+        /** The scan's points, each with its own colour (confidence heatmap), slightly see-through. */
+        private const val CLOUD_VS = """
+            uniform mat4 u_MVP;
+            uniform float u_Size;
+            attribute vec4 a_Position;
+            attribute vec4 a_Color;
+            varying vec4 v_Color;
+            void main() { gl_Position = u_MVP * vec4(a_Position.xyz, 1.0); gl_PointSize = u_Size; v_Color = a_Color; }
+        """
+        private const val CLOUD_FS = """
+            precision mediump float;
+            varying vec4 v_Color;
+            void main() {
+                vec2 c = gl_PointCoord - vec2(0.5);
+                if (dot(c, c) > 0.25) discard;
+                gl_FragColor = vec4(v_Color.rgb, 0.6);
+            }
         """
         private const val PT_FS = """
             precision mediump float;

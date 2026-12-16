@@ -539,3 +539,17 @@ the same processing.
   fell on cell edges and alternated between neighbours. Each point is now shared between its four
   nearest cells (bilinear), which removes the stripes; the wall, desk and chair are where a top-down
   view puts them (checked against the pins' 3D positions).
+
+## 2026-12-16: Confidence heatmap on the points and triangles on unsure spots
+
+- User idea: while scanning, show where the depth is unsure so they can give those spots more
+  angles or close-ups. They asked for the points to carry the heatmap (no whole-screen overlay) and
+  for triangles only on particularly bad areas, drawn as hollow white outlines, point up.
+- Replayed the desk, corner and outdoor scans (ARCore's own poses, 20 cm cells). "Under 30% sure"
+  put triangles nearly everywhere (most depth there is unsure: 391 / 1039 / 9163 at once). Rule
+  kept: fewer than 10 sure samples, unsure in 25+ frames over 1+ s, and 12+ of 26 neighbouring
+  cells solid (20+ sure), i.e. a gap inside the surface rather than its edge. That gave 5-8
+  triangles at once on the desk, up to 16 in the corner, 13 outdoors, on the dark kneehole, window
+  glass, behind shelving and a clear acrylic sign. Clears at 20 sure samples; fades for good after
+  3 s seen from within 1.5 m without improving (such spots can't be helped).
+- Unsure samples are placed with their own (noisy) depth; good enough for 20 cm cells.

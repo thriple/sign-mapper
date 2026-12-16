@@ -23,7 +23,7 @@ When it's ready, the viewer's 3D view gets a **Splats** chip, with pins, photos 
 
 When you press Done, the phone refines the scan before you see it: it re-solves where the camera was from ARCore's motion, how the depth frames line up (ICP), places you saw again (recognised from the keyframe pictures or from being close by) and markers you saw again. Walls seen twice then land on top of each other instead of side by side. This takes a few seconds to about a minute for long scans; splat training pauses meanwhile. Markers are still worth placing at doorways: they help, but scans no longer need them to be corrected.
 
-For good splats: move at an easy pace and slow down when the app says "Turn slower" (it only does when every frame for a second came out smeared; the status line says "60 fps" when the phone records at 60 frames a second, which allows about twice the turning speed), and look at things from several places, not only from the middle of the room. Views from where you never stood stay soft.
+For good splats: move at an easy pace and slow down when the app says "Turn slower" (it only does when every frame for a second came out smeared; the status line says "60 fps" when the phone records at 60 frames a second, which allows about twice the turning speed), and look at things from several places, not only from the middle of the room. Views from where you never stood stay soft. While scanning, points turn from red to green as the phone gets surer of the depth there; a hollow white triangle marks a gap it stays unsure about: aim at it from closer or from another angle until it goes (it gives up on its own after a few seconds up close, for glass, black or shiny things).
 
 ## Memap Desktop (Windows and Mac)
 
