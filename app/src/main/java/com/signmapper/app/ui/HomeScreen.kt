@@ -77,6 +77,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.TabRow
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -95,8 +96,7 @@ fun HomeScreen(
     onOpen: (String) -> Unit,
     onTakePhoto: () -> Unit,
     onPickPhoto: () -> Unit,
-    onNewScan: (outdoor: Boolean, flat: Boolean) -> Unit,
-    onCameraTest: () -> Unit,
+    onNewScan: (outdoor: Boolean, flat: Boolean, stills: Boolean) -> Unit,
     onOpenScan: (String) -> Unit,
     tab: Int,
     onTab: (Int) -> Unit,
@@ -129,7 +129,7 @@ fun HomeScreen(
         }
         Spacer(Modifier.height(16.dp))
         if (tab == 1) {
-            ScansTab(scanStore, onNewScan, onOpenScan, onCameraTest)
+            ScansTab(scanStore, onNewScan, onOpenScan)
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -208,7 +208,7 @@ private sealed class GroupEdit {
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: Boolean) -> Unit, onOpenScan: (String) -> Unit, onCameraTest: () -> Unit) {
+private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: Boolean, stills: Boolean) -> Unit, onOpenScan: (String) -> Unit) {
     var scans by remember { mutableStateOf<List<Scan>>(emptyList()) }
     var groups by remember { mutableStateOf<List<ScanGroup>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
@@ -235,8 +235,9 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: B
     // Kind of scan for the next New AR scan, remembered: 0 Indoor, 1 Outdoor, 2 Flat.
     val prefs = remember { appContext.getSharedPreferences("scan", android.content.Context.MODE_PRIVATE) }
     var kind by remember { mutableIntStateOf(prefs.getInt("kind", 0)) }
+    var stills by remember { mutableStateOf(prefs.getBoolean("stills", false)) }
     if (selected.isEmpty()) {
-        Button(onClick = { onNewScan(kind == 1, kind == 2) }, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+        Button(onClick = { onNewScan(kind == 1, kind == 2, stills) }, modifier = Modifier.fillMaxWidth().height(64.dp)) {
             Icon(Icons.Filled.ViewInAr, null)
             Spacer(Modifier.width(8.dp))
             Text("New AR scan")
@@ -259,8 +260,17 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: B
             },
             color = Ui.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
         )
-        // Test for full-size stills during a scan (ar/CameraTest.kt); remove once decided.
-        TextButton(onClick = onCameraTest) { Text("Camera test (12 MP stills)") }
+        // Full-size stills alongside the keyframes, for sharper splats from Memap Desktop (ar/StillCamera.kt).
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("12 MP stills")
+                Text(
+                    "For sharper splats from Memap Desktop: a full-size photo every 2 s (~75 MB a minute)",
+                    color = Ui.Muted, style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(checked = stills, onCheckedChange = { stills = it; prefs.edit().putBoolean("stills", it).apply() })
+        }
     } else {
         // Selection bar, in place of the New scan button.
         Row(

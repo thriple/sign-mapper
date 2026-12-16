@@ -13,6 +13,7 @@ import com.signmapper.app.export.Transforms
 import com.signmapper.app.geo.Drift
 import com.signmapper.app.geo.Gray
 import com.signmapper.app.geo.ScanRefine
+import com.signmapper.app.geo.Stills
 import com.signmapper.app.geo.Sighting
 import com.signmapper.app.geo.Trim
 import com.signmapper.app.geo.Upright
@@ -100,6 +101,8 @@ data class Scan(
     val fusedPoints: Int = -1,
     /** Use the fused points instead of the raw ones everywhere (viewer, splats, export), if built. */
     val useFused: Boolean = true,
+    /** "12 MP stills" toggle (chosen at New AR scan): full-size stills for desktop splats (geo/Stills.kt). */
+    val stills: Boolean = false,
 )
 
 /** A named, colour-coded set of scans (a job or a site), chosen in the scan list. */
@@ -144,6 +147,7 @@ private fun Scan.toJson() = JSONObject().apply {
     put("cleaned", cleaned)
     put("fusedPoints", fusedPoints)
     put("useFused", useFused)
+    put("stills", stills)
 }
 
 private fun MarkerSighting.toJson() = JSONObject().apply { put("number", number); put("pose", pose.toJson()); put("t", t.toDouble()) }
@@ -180,6 +184,7 @@ private fun scanFromJson(o: JSONObject): Scan {
         cleaned = o.optInt("cleaned", -1),
         fusedPoints = o.optInt("fusedPoints", -1),
         useFused = o.optBoolean("useFused", true),
+        stills = o.optBoolean("stills", false),
     )
 }
 
@@ -350,10 +355,10 @@ class ScanStore(context: Context) {
         runCatching { scanFromJson(JSONObject(File(dir(id), "scan.json").readText())) }.getOrNull()
 
     /** A new, empty scan named like "Scan 3 · Dec 10, 2:14 PM"; rename it later. */
-    fun create(outdoor: Boolean = false, flat: Boolean = false): Scan {
+    fun create(outdoor: Boolean = false, flat: Boolean = false, stills: Boolean = false): Scan {
         val n = (root.listFiles()?.size ?: 0) + 1
         val stamp = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date())
-        val scan = Scan(UUID.randomUUID().toString(), "Scan $n · $stamp", System.currentTimeMillis(), outdoor = outdoor, flat = flat)
+        val scan = Scan(UUID.randomUUID().toString(), "Scan $n · $stamp", System.currentTimeMillis(), outdoor = outdoor, flat = flat, stills = stills)
         save(scan)
         return scan
     }
@@ -620,6 +625,23 @@ class ScanStore(context: Context) {
         writeKeyframes(id, keyframes(id) + k)
     }
 
+    /** Saves one full-size still (stills/st_NNNN.jpg, raw pose) and adds it to stills.json (geo/Stills.kt). */
+    fun addStill(id: String, k: KeyframeInfo, jpeg: ByteArray, length: Int) {
+        val img = File(dir(id), k.file)
+        img.parentFile?.mkdirs()
+        img.outputStream().use { it.write(jpeg, 0, length) }
+        val list = ScanRefine.readKeyframes(File(dir(id), "stills.json")) + k
+        val a = JSONArray()
+        list.forEach { f ->
+            a.put(JSONObject().apply {
+                put("file", f.file); put("pose", f.pose.toJson()); put("intrinsics", f.intrinsics.toJson())
+                put("width", f.width); put("height", f.height); put("timestampNs", f.timestampNs)
+                put("sharpness", f.sharpness.toDouble())
+            })
+        }
+        writeAtomically(File(dir(id), "stills.json"), a.toString().toByteArray())
+    }
+
     private fun writeKeyframes(id: String, list: List<KeyframeInfo>) {
         val a = JSONArray()
         list.forEach { f ->
@@ -713,8 +735,21 @@ class ScanStore(context: Context) {
                 zip.putNextEntry(ZipEntry("keyframes.json"))
                 File(dir(id), "keyframes.json").inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
+                // Full-size stills too (12 MP toggle), posed to follow the refined keyframes: the
+                // transforms.json then trains on both sizes (Brush reads per-frame sizes).
+                val stills = Stills.read(dir(id))
+                for (st in stills) {
+                    zip.putNextEntry(ZipEntry(st.file))
+                    File(dir(id), st.file).inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+                File(dir(id), "stills.json").takeIf { it.exists() }?.let { f ->
+                    zip.putNextEntry(ZipEntry("stills.json"))
+                    f.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
                 zip.putNextEntry(ZipEntry("transforms.json"))
-                zip.write(Transforms.nerfstudio(frames, "points.ply").toByteArray())
+                zip.write(Transforms.nerfstudio(frames + stills, "points.ply").toByteArray())
                 zip.closeEntry()
             }
             // The scan's photos with their marks drawn on (photos/<photoId>.jpg), for Memap Desktop.

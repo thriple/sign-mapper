@@ -194,6 +194,26 @@ class ArRenderer(
         geometryDirty = true
     }
 
+    /**
+     * 12 MP stills: tells [StillCamera] this frame's camera timestamp, pose and predicted smear
+     * (turn rate x exposure x focal length, in px of a 1920-wide picture as for keyframes).
+     */
+    private fun offerStill(frame: Frame, camera: Camera, stills: StillCamera) {
+        val intr = camera.imageIntrinsics
+        val dims = intr.imageDimensions
+        val k = stills.intrinsics ?: com.signmapper.app.geo.Stills.scaleIntrinsics(
+            floatArrayOf(intr.focalLength[0], intr.focalLength[1], intr.principalPoint[0], intr.principalPoint[1]),
+            dims[0], dims[1], stills.size.width, stills.size.height,
+        ).also { stills.intrinsics = it }
+        val exposure = try {
+            frame.imageMetadata.getLong(ImageMetadata.SENSOR_EXPOSURE_TIME)
+        } catch (e: Exception) { KeyframeRecorder.DEFAULT_EXPOSURE_NS }
+        val blurPx = keyframes.turnRate * (exposure / 1e9f) * k[0] * 1920f / stills.size.width
+        val pose = camera.pose
+        val q = pose.rotationQuaternion
+        stills.frame(frame.androidCameraTimestamp, floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]), blurPx)
+    }
+
     private fun displayRotation(): Int = ContextCompat.getDisplayOrDefault(context).rotation
 
     override fun onDrawFrame(gl: GL10?) {
@@ -230,6 +250,7 @@ class ArRenderer(
         if (!live.recording) return // camera only until the user taps Start
         frameNo++
         keyframes.track(camera, frame.timestamp)
+        live.stillCamera?.let { stills -> offerStill(frame, camera, stills) }
         // Work below is counted in frames at 30 fps; at 60 fps every other frame is enough.
         val k = if (live.fps >= 60) 2L else 1L
 
@@ -285,7 +306,8 @@ class ArRenderer(
         if (live.perf.frame(workStart - updateStart, end - workStart, frame.timestamp)) {
             val markers = session.getAllTrackables(AugmentedImage::class.java)
                 .count { it.trackingState == TrackingState.TRACKING && it.trackingMethod == AugmentedImage.TrackingMethod.FULL_TRACKING }
-            live.perf.flush(live.now(), power, markers, cloudCount, live.keyframeCount, live.fps)
+            live.perf.flush(live.now(), power, markers, cloudCount, live.keyframeCount, live.fps,
+                live.stillCamera?.saved ?: -1, live.stillCamera?.unmatched ?: -1)
             // Getting hot: drop to 30 fps for the rest of the scan (each frame then costs the camera,
             // ARCore and the app about half as much). 0.85: scan 16 already slowed down at 0.87.
             // Also when the camera has been getting under 70% of its frames for 10 s: the phone is

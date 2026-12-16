@@ -65,7 +65,8 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
      */
     fun coolDown(): String? {
         val s = session ?: return null
-        if (fps < 60 || cooled) return null
+        // With 12 MP stills the app runs the camera itself; changing its mode would mean reopening it.
+        if (fps < 60 || cooled || stillCamera != null) return null
         return try {
             val now = s.cameraConfig
             val filter = CameraConfigFilter(s).setFacingDirection(CameraConfig.FacingDirection.BACK)
@@ -137,6 +138,9 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     // ----- render thread -----
     @Volatile var session: Session? = null
         private set
+    /** Set with the "12 MP stills" toggle: runs the camera for ARCore and keeps full-size stills. */
+    @Volatile var stillCamera: StillCamera? = null
+        private set
     @Volatile var pinsForGl: List<Pin> = initial.pins
         private set
     @Volatile var photosForGl: List<PhotoPin> = initial.photos
@@ -168,7 +172,8 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
                     installRequested = true
                     return null
                 }
-                val ns = Session(activity)
+                // 12 MP stills: ARCore shares the camera so a full-size JPEG output can be added (StillCamera).
+                val ns = if (scan.stills) Session(activity, java.util.EnumSet.of(Session.Feature.SHARED_CAMERA)) else Session(activity)
                 created = ns
                 // Largest CPU image, so photos from the AR feed are as sharp as possible (~1080p), at
                 // 60 fps where the phone offers it at that size: each frame is then exposed for at most
@@ -200,6 +205,10 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
                 } catch (e: Exception) {
                     90
                 }
+                if (scan.stills) stillCamera = StillCamera(activity, ns) { k, jpeg, length ->
+                    val id = scan.id
+                    AppState.io.launch { store.addStill(id, k, jpeg, length) }
+                }
                 session = ns
             } catch (e: Exception) {
                 created?.close()
@@ -207,6 +216,12 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
             }
         }
         val active = session ?: return null
+        stillCamera?.let { cam ->
+            // The camera opens in the background; ARCore resumes once it has.
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            cam.open { message -> if (message != null) main.post { status = message } }
+            return null
+        }
         return try {
             active.resume()
             null
@@ -217,6 +232,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
 
     fun pause() {
         session?.pause()
+        stillCamera?.closeCamera()
         perf.pause()
         // A finished scan was saved (and cleaned) already; saving again would undo the cleaning.
         if (!finished) savePoints()
@@ -265,6 +281,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         val s = session
         session = null
         s?.close()
+        stillCamera?.release()
     }
 
     // ----- pins and photos (UI thread) -----

@@ -159,11 +159,10 @@ private fun App() {
     val pickPhoto: () -> Unit = {
         pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
-    var cameraTest by remember { mutableStateOf(false) }
-    val newScan: (Boolean, Boolean) -> Unit = { outdoor, flat ->
+    val newScan: (Boolean, Boolean, Boolean) -> Unit = { outdoor, flat, stills ->
         withCamera {
             scope.launch {
-                val scan = withContext(Dispatchers.IO) { scanStore.create(outdoor, flat) }
+                val scan = withContext(Dispatchers.IO) { scanStore.create(outdoor, flat, stills) }
                 live = LiveScan(scan, scanStore)
             }
         }
@@ -178,7 +177,6 @@ private fun App() {
                 id != null -> key(id) {
                     EditorScreen(store, id, onBack = { openId = null }, onNewPhoto = takePhoto)
                 }
-                cameraTest -> com.signmapper.app.ar.CameraTestScreen(onClose = { cameraTest = false })
                 liveScan != null -> ScanScreen(
                     live = liveScan,
                     photoStore = store,
@@ -201,7 +199,6 @@ private fun App() {
                     onTakePhoto = takePhoto,
                     onPickPhoto = pickPhoto,
                     onNewScan = newScan,
-                    onCameraTest = { withCamera { cameraTest = true } },
                     onOpenScan = { viewScanId = it },
                     tab = homeTab,
                     onTab = { homeTab = it },

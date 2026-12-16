@@ -9,6 +9,7 @@ import com.signmapper.app.export.Transforms
 import com.signmapper.app.geo.FlatFaces
 import com.signmapper.app.geo.Gray
 import com.signmapper.app.geo.ScanRefine
+import com.signmapper.app.geo.Stills
 import com.signmapper.app.geo.PlanAngle
 import com.signmapper.app.geo.Trim
 import com.signmapper.app.measure.Measure
@@ -30,9 +31,12 @@ enum class Quality(val label: String, val steps: Int, val maxSplats: Int) {
     GOOD("Good: 15,000 steps", 15_000, 600_000),
     BEST("Best: 30,000 steps", 30_000, 1_000_000);
 
-    /** Trainer settings (Brush's names plus Memap's, native/memap-splat/src/lib.rs): full-size keyframes, no checkpoints. */
+    /**
+     * Trainer settings (Brush's names plus Memap's, native/memap-splat/src/lib.rs): full-size keyframes
+     * and 12 MP stills (up to 4096 px wide; 1080p keyframes are unaffected), no checkpoints.
+     */
     fun settings() =
-        """{"total-train-iters": $steps, "max-resolution": 1920, "max-splats": $maxSplats, "sh-degree": 1, "export-every": 0}"""
+        """{"total-train-iters": $steps, "max-resolution": 4096, "max-splats": $maxSplats, "sh-degree": 1, "export-every": 0}"""
 }
 
 /**
@@ -184,11 +188,13 @@ class Pipeline(
     /** Writes the training inputs into the scan folder and trains; returns the trained splats. */
     private fun train(scan: ScanFolder, frames: List<KeyframeInfo>, pts: FloatArray, colors: IntArray?, quality: Quality, trainer: File): File {
         val dir = scan.dir
-        log("Preparing ${frames.size} keyframes")
+        // Full-size stills (the 12 MP toggle) train alongside the keyframes, posed to follow them.
+        val stills = Stills.read(dir)
+        log("Preparing ${frames.size} keyframes" + if (stills.isNotEmpty()) " and ${stills.size} full-size stills" else "")
         // As on the phone: at least 50k small starting splats, so close-ups don't start big and blurry.
         val init = SplatInit.Settings(minSplats = 50_000)
         File(dir, "init.ply").writeBytes(SplatInit.toPly(SplatInit.build(pts, colors, init), init.opacity))
-        val matched = if (colors != null) matchFrameColours(dir, frames, pts, colors) else frames
+        val matched = if (colors != null) matchFrameColours(dir, frames + stills, pts, colors) else frames + stills
         File(dir, "transforms.json").writeText(Transforms.nerfstudio(matched, "init.ply"))
         val settings = File(dir, "settings.json").apply { writeText(quality.settings()) }
         val outDir = File(dir, "splat").apply { mkdirs() }

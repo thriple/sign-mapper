@@ -55,7 +55,7 @@ class PerfLog {
 
     /** Writes the line for the last 5 s and starts the next. */
     @Synchronized
-    fun flush(t: Float, power: PowerManager?, markers: Int, points: Int, keyframes: Int, fps: Int) {
+    fun flush(t: Float, power: PowerManager?, markers: Int, points: Int, keyframes: Int, fps: Int, stills: Int = -1, stillsUnused: Int = -1) {
         val secs = (System.nanoTime() - windowStart) / 1e9
         val rt = Runtime.getRuntime()
         thermal = power?.currentThermalStatus ?: -1
@@ -69,7 +69,8 @@ class PerfLog {
             .append(thermal).append(',').append(String.format(java.util.Locale.US, "%.2f", headroom)).append(',')
             .append((rt.totalMemory() - rt.freeMemory()) / 1_000_000).append(',')
             .append(markers).append(',').append(points).append(',').append(keyframes).append(',')
-            .append(ms(partMax[DEPTH])).append(',').append(ms(partMax[KEYFRAME])).append(',').append(ms(partMax[CLOUD])).append('\n')
+            .append(ms(partMax[DEPTH])).append(',').append(ms(partMax[KEYFRAME])).append(',').append(ms(partMax[CLOUD])).append(',')
+            .append(stills).append(',').append(stillsUnused).append('\n')
         partMax.fill(0)
         windowStart = System.nanoTime()
         frames = 0; cameraFrames = 0; updateSum = 0; updateMax = 0; workSum = 0; workMax = 0; stalls = 0; gapMax = 0
@@ -91,8 +92,9 @@ class PerfLog {
          * thermal: Android's status, 0 none, 1 light, 2 moderate, 3 severe (the phone slows down), 4+ worse.
          * headroom: forecast for 10 s ahead, 1.0 = throttling starts (NaN if not reported).
          */
+        /** stills / stills_without_pose: 12 MP stills kept, and JPEGs with no matching frame (-1 = toggle off). */
         const val HEADER = "t_s,target_fps,drawn_fps,camera_fps,update_ms_avg,update_ms_max,work_ms_avg,work_ms_max," +
             "stalls_over_50ms,longest_gap_ms,thermal,headroom,memory_mb,markers_tracking,points,keyframes," +
-            "depth_ms_max,keyframe_ms_max,cloud_upload_ms_max\n"
+            "depth_ms_max,keyframe_ms_max,cloud_upload_ms_max,stills,stills_without_pose\n"
     }
 }

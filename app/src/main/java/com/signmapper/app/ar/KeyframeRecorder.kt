@@ -61,7 +61,9 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
     private var lastPose: FloatArray? = null
     private var prevQ: FloatArray? = null
     private var prevT = 0L
-    private var turnRate = 0f // rad/s, from the last two tracked frames
+    /** rad/s, from the last two tracked frames. */
+    var turnRate = 0f
+        private set
     /** Time of the last candidate skipped because turning would smear it (0 = never). */
     var blurSkipAtNs = 0L
         private set
