@@ -533,4 +533,9 @@ the same processing.
   render thread (the camera-image pixel a depth pixel lands on doesn't depend on its distance). If
   the worker is two frames behind, a depth frame's points are skipped (it is still kept for fusion).
 - Plan view looking "skewed" on the desk scan: checked, the plan is straight top-down and level
-  (largest flat surface 2° off); it is turned 12° to line up the desk edge. Waiting on a screenshot.
+  (largest flat surface 2° off); it is turned 12° to line up the desk edge. The user's screenshot
+  showed dark stripes across it, reading like the panels of a wall seen from the front. Cause:
+  fused points sit on a 3 cm grid and the plan's cells are 3 cm too, so whole columns of points
+  fell on cell edges and alternated between neighbours. Each point is now shared between its four
+  nearest cells (bilinear), which removes the stripes; the wall, desk and chair are where a top-down
+  view puts them (checked against the pins' 3D positions).

@@ -91,6 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -170,24 +171,32 @@ private fun prepare(points: FloatArray, colors: IntArray?): Prepared {
     val cell = max(0.03f, max(maxX - minX, maxZ - minZ) / 2048f)
     val w = ((maxX - minX) / cell).toInt() + 1
     val h = ((maxZ - minZ) / cell).toInt() + 1
-    val counts = IntArray(w * h)
+    // Each point is shared between the 4 nearest cells (bilinear). Counting it in one cell made
+    // stripes: fused points sit on a 3 cm grid, the same size as the cells, so whole columns of
+    // points fell on cell edges and alternated between neighbours (user's desk scan, 2026-12-16).
+    val counts = FloatArray(w * h)
     for (i in 0 until n) {
         val y = points[i * 3 + 1]
         if (y < lo || y > hi) continue
-        val cx = ((points[i * 3] - minX) / cell).toInt()
-        val cz = ((points[i * 3 + 2] - minZ) / cell).toInt()
-        counts[cz * w + cx]++
+        val fx = (points[i * 3] - minX) / cell - 0.5f
+        val fz = (points[i * 3 + 2] - minZ) / cell - 0.5f
+        val x0 = floor(fx).toInt(); val z0 = floor(fz).toInt()
+        val ax = fx - x0; val az = fz - z0
+        for (dz in 0..1) for (dx in 0..1) {
+            val cx = (x0 + dx).coerceIn(0, w - 1); val cz = (z0 + dz).coerceIn(0, h - 1)
+            counts[cz * w + cx] += (if (dx == 0) 1f - ax else ax) * (if (dz == 0) 1f - az else az)
+        }
     }
     // Shade by how many points stack in each cell, against a busy cell (90th percentile): walls stack
     // points over their whole height and show strongly; stray depth streaks (1-2 points) fade or vanish.
-    val nonzero = IntArray(counts.count { it > 0 })
+    val nonzero = FloatArray(counts.count { it > 0f })
     var nz = 0
-    for (c in counts) if (c > 0) nonzero[nz++] = c
+    for (c in counts) if (c > 0f) nonzero[nz++] = c
     nonzero.sort()
-    val ref = if (nz == 0) 1f else max(2, nonzero[((nz - 1) * 0.9f).toInt()]).toFloat()
+    val ref = if (nz == 0) 1f else max(2f, nonzero[((nz - 1) * 0.9f).toInt()])
     val px = IntArray(w * h) { i ->
         val c = counts[i]
-        if (c < 2) 0 else ((min(1f, c / ref).toDouble().pow(0.7) * 255).toInt() shl 24) or 0xE0F7FA
+        if (c < 1.5f) 0 else ((min(1f, c / ref).toDouble().pow(0.7) * 255).toInt() shl 24) or 0xE0F7FA
     }
     val plan = PlanRaster(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888), minX, minZ, cell)
 
