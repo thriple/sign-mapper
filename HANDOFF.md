@@ -12,6 +12,8 @@ _Last updated: 2026-12-14_
 
 ## Start here next session
 
+**12 MP stills: camera test** (build 152+, DECISIONS.md 2026-12-16): Home → "Camera test (12 MP stills)" runs ARCore in shared-camera mode with full-size JPEG stills. Waiting for the user's report. Decide from it: does depth keep working (depth images a second, filled %), frame rate and tracking with stills, still size and delay. If yes: 12 MP toggle before the scanner, a still every ~2 s, stills in the zip for Memap Desktop.
+
 **Keyframe edge alignment** (build 150+, DECISIONS.md 2026-12-16): before splat training, keyframes are nudged so photo edges agree with neighbours, gated by confidence. Checked on held-out keyframe pairs of scans 15-17 (median 2.2-3.3 -> 2.0-2.9 px). Untested on the phone: how long "preparing" takes, and whether splats are sharper (train a scan with this build and compare with an older splat).
 
 **Unsure depth in fusion** (build 147+, DECISIONS.md 2026-12-16, desk scan 17): indoors, fusion uses unsure depth within 2 m at weight 0.35 (dark monitor fills in). Edges in refine were tried and left out (no gain on scans 15-17); pose refinement in splat training researched, not started (needs camera gradients in the trainer). Ask: does the monitor/desk look fuller, any new false surfaces?

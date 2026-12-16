@@ -649,3 +649,34 @@ closures are unchanged.
   desktop after refine. Untested on the phone: time (several keyframe decodes at 960 px each) and
   whether splats look sharper (needs training both ways).
 
+## 2026-12-16: Higher-resolution keyframes: camera test first
+
+User: desktop splats could use more than 1080p ("Postshot had a huge list of resolutions"); a 12 MP
+still every 2 s is fine; 12 MP should be a toggle before opening the scanner; "let's do a small test
+first".
+
+- **Today**: the app picks ARCore's largest CPU image (1920×1080 on the Pixel 6 Pro); the phone trains
+  at up to 960 px, Memap Desktop at up to 1920 px. ARCore offers no 4K stream.
+- **The route**: ARCore's shared-camera mode lets the app add its own camera output; Google's guide
+  lists "1x occasional high res still image (JPEG)" (12 MP as the example) for high-end phones.
+  Unknown: whether depth still works in that mode (the SharedCamera reference says ARCore "cannot
+  utilize the depth sensor"; the Pixel 6 Pro's depth is from motion, not a sensor), and how much a
+  still disturbs tracking and frame rate. Without depth, fusion, refine, the heatmap and edge
+  alignment would all stop, so this is tested before anything is built.
+- **Camera test** (`ar/CameraTest.kt`, Home → "Camera test (12 MP stills)"): lists ARCore's camera
+  choices and the camera's JPEG sizes, runs ARCore in shared-camera mode with the largest JPEG output
+  the camera accepts (falling back to smaller ones), 15 s without stills and 15 s with a still every
+  2 s, and reports frame rate, tracking, longest gap, depth images (rate, filled share) and each
+  still's size and delay. The user shares the text back. To be removed once decided.
+- **Answers to the user's questions**:
+  - Mixed-resolution keyframes: yes. Brush's Nerfstudio loader reads size and focal length per frame
+    (`frame.w`/`h`/`fl_x`), and `Transforms.nerfstudio` already writes intrinsics per frame. The
+    stills would be extra frames next to the 1080p keyframes (also a different shape, 4:3).
+  - Work ARCore does that the app doesn't need: light estimation is already off; plane finding is
+    on only for pin hit-tests on blank walls (plane fill is off); marker (augmented image) tracking
+    runs every frame even in scans without markers. Candidates to switch off, not changed yet.
+  - Storage: keyframes are about 234 KB each (1080p, JPEG quality 90). A 12 MP JPEG is about 2-4 MB:
+    a still every 2 s for 3 minutes is about 90 stills, 0.2-0.35 GB. WebP or HEIC would be 30-50%
+    smaller but the desktop app's Java and the trainer don't read HEIC; JPEG at quality ~88 with an
+    "include full-size stills" choice when sharing is the likely answer.
+

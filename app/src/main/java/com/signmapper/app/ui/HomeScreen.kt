@@ -96,6 +96,7 @@ fun HomeScreen(
     onTakePhoto: () -> Unit,
     onPickPhoto: () -> Unit,
     onNewScan: (outdoor: Boolean, flat: Boolean) -> Unit,
+    onCameraTest: () -> Unit,
     onOpenScan: (String) -> Unit,
     tab: Int,
     onTab: (Int) -> Unit,
@@ -128,7 +129,7 @@ fun HomeScreen(
         }
         Spacer(Modifier.height(16.dp))
         if (tab == 1) {
-            ScansTab(scanStore, onNewScan, onOpenScan)
+            ScansTab(scanStore, onNewScan, onOpenScan, onCameraTest)
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -207,7 +208,7 @@ private sealed class GroupEdit {
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: Boolean) -> Unit, onOpenScan: (String) -> Unit) {
+private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: Boolean) -> Unit, onOpenScan: (String) -> Unit, onCameraTest: () -> Unit) {
     var scans by remember { mutableStateOf<List<Scan>>(emptyList()) }
     var groups by remember { mutableStateOf<List<ScanGroup>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
@@ -258,6 +259,8 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: B
             },
             color = Ui.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
         )
+        // Test for full-size stills during a scan (ar/CameraTest.kt); remove once decided.
+        TextButton(onClick = onCameraTest) { Text("Camera test (12 MP stills)") }
     } else {
         // Selection bar, in place of the New scan button.
         Row(
