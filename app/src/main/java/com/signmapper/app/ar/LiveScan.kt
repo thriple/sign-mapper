@@ -133,10 +133,10 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     @Volatile var photosForGl: List<PhotoPin> = initial.photos
         private set
     @Volatile var markersForGl: List<MarkerSighting> = initial.markers
+        private set
 
     /** When each marker was last read well (ms clock), for the ✓ on its label. */
     val markerReadAt = androidx.compose.runtime.mutableStateMapOf<Int, Long>()
-        private set
     @Volatile var wantPin = false
     @Volatile var wantPhoto = false
     @Volatile var sensorOrientation = 90
