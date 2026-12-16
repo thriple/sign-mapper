@@ -53,6 +53,27 @@ class TsdfTest {
         }
     }
 
+    /** A wall [metres] ahead of a camera at the origin looking down -z, all of it unsure (confidence 50). */
+    private fun unsureWall(metres: Float): DepthImage {
+        val w = 40; val h = 30
+        return DepthImage(w, h, 30f, 30f, w / 2f, h / 2f, ShortArray(w * h) { (metres * 1000).toInt().toShort() }, ByteArray(w * h) { 50 })
+    }
+
+    @Test fun unsureDepthCountsOnlyWhenManyFramesAgree() {
+        val still = floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 1f)
+        fun fused(weight: Float, frames: Int, metres: Float): FloatArray {
+            val t = Tsdf(unsureWeight = weight)
+            repeat(frames) { t.integrate(still, unsureWall(metres)) }
+            return t.extract()
+        }
+        assertEquals("left out by default", 0, fused(0f, 20, 1f).size)
+        assertEquals("a few frames are not enough", 0, fused(0.35f, 4, 1f).size)
+        assertEquals("too far for unsure depth", 0, fused(0.35f, 20, 3f).size)
+        val pts = fused(0.35f, 20, 1f)
+        assertTrue("only ${pts.size / 3} points", pts.size / 3 > 100)
+        for (i in 0 until pts.size / 3) assertTrue("z ${pts[i * 3 + 2]}", abs(pts[i * 3 + 2] + 1f) < 0.02f)
+    }
+
     @Test fun nearestColour() {
         val ref = floatArrayOf(0f, 0f, 0f, 1f, 1f, 1f)
         val c = Tsdf.nearestColors(floatArrayOf(0.01f, 0f, 0f, 1f, 1.02f, 1f, 5f, 5f, 5f), ref, intArrayOf(7, 9))

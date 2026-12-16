@@ -11,7 +11,17 @@ import kotlin.math.min
  * one-off readings stay weak, so the surface pulled out where the average crosses zero ([extract])
  * is thinner and smoother than the raw points. Pure Kotlin, no Android.
  */
-class Tsdf(private val voxel: Float = 0.03f, private val trunc: Float = 0.09f) {
+class Tsdf(
+    private val voxel: Float = 0.03f,
+    private val trunc: Float = 0.09f,
+    /**
+     * Weight of an unsure depth reading (a sure one counts 1), used within [UNSURE_MM]; 0 leaves
+     * unsure depth out. Dark or plain surfaces (a switched-off monitor) only get unsure depth, but
+     * indoors and close up it mostly agrees with the sure depth around it, so many frames of it
+     * add up to a surface while one-off readings stay below what [extract] keeps.
+     */
+    private val unsureWeight: Float = 0f,
+) {
     private class Block {
         val d = FloatArray(512)
         val w = FloatArray(512)
@@ -35,7 +45,12 @@ class Tsdf(private val voxel: Float = 0.03f, private val trunc: Float = 0.09f) {
         var cachedKey = Long.MIN_VALUE
         var cached: Block? = null
         for (v in 0 until depth.height) for (u in 0 until depth.width) {
-            val d = depth.sureAt(u, v)
+            var d = depth.sureAt(u, v)
+            var wt = 1f
+            if (d == 0f && unsureWeight > 0f) {
+                d = depth.depthAt(u, v, 0, UNSURE_MM)
+                wt = unsureWeight
+            }
             if (d == 0f) continue
             val rx = (u + 0.5f - depth.cx) / depth.fx
             val ry = (depth.cy - (v + 0.5f)) / depth.fy
@@ -61,8 +76,8 @@ class Tsdf(private val voxel: Float = 0.03f, private val trunc: Float = 0.09f) {
                 b.frame[idx] = frameNo
                 val sdf = -s / trunc // + in front of the surface
                 val w = b.w[idx]
-                b.d[idx] = (b.d[idx] * w + sdf) / (w + 1f)
-                b.w[idx] = min(w + 1f, MAX_WEIGHT)
+                b.d[idx] = (b.d[idx] * w + sdf * wt) / (w + wt)
+                b.w[idx] = min(w + wt, MAX_WEIGHT)
             }
         }
     }
@@ -112,6 +127,9 @@ class Tsdf(private val voxel: Float = 0.03f, private val trunc: Float = 0.09f) {
 
     companion object {
         const val MAX_WEIGHT = 100f
+        /** Unsure depth is used up to 2 m: on desk and corner scans 70-90% of it was within 2 cm of
+         *  the sure surface there, falling to about 40% at 2-3 m (DECISIONS.md 2026-12-16). */
+        const val UNSURE_MM = 2000
         private const val OFF = 1 shl 20
 
         private fun blockKey(x: Int, y: Int, z: Int): Long =

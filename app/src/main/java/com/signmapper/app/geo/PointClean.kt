@@ -26,12 +26,18 @@ class DepthImage(
     }
 
     /** Sure depth in metres at a pixel, or 0 when unsure, out of range or on an edge. */
-    fun sureAt(u: Int, v: Int): Float {
+    fun sureAt(u: Int, v: Int): Float = depthAt(u, v, MIN_CONF, maxMm)
+
+    /**
+     * Depth in metres at a pixel with confidence at least [minConf] and at most [farMm] away, or 0
+     * (also on an edge).
+     */
+    fun depthAt(u: Int, v: Int, minConf: Int, farMm: Int): Float {
         if (u < 1 || v < 1 || u >= width - 1 || v >= height - 1) return 0f
         val i = v * width + u
-        if ((conf[i].toInt() and 0xFF) < MIN_CONF) return 0f
+        if ((conf[i].toInt() and 0xFF) < minConf) return 0f
         val d = mm[i].toInt() and 0xFFFF
-        if (d < 200 || d > maxMm) return 0f
+        if (d < 200 || d > farMm) return 0f
         // Edges between near and far are smeared ("flying pixels"): skip a jump over 8%.
         for (n in intArrayOf(i - 1, i + 1, i - width, i + width)) {
             val o = mm[n].toInt() and 0xFFFF

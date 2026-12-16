@@ -130,8 +130,10 @@ object ScanRefine {
         val frames = depthFrames(dir, "depth/frames.bin").filter { it.first.exists() }
         if (frames.size < 3) return -1
         val maxMm = maxDepthMm(dir)
-        // Outdoors, depth 5-8 m away is rougher and its pixels cover more ground: coarser cells.
-        val tsdf = if (maxMm > DepthImage.INDOOR_MM) Tsdf(voxel = 0.05f, trunc = 0.15f) else Tsdf()
+        // Outdoors, depth 5-8 m away is rougher and its pixels cover more ground: coarser cells, and
+        // only sure depth (unsure depth there was mostly off by several cm). Indoors, unsure depth
+        // close up counts a third as much as sure depth.
+        val tsdf = if (maxMm > DepthImage.INDOOR_MM) Tsdf(voxel = 0.05f, trunc = 0.15f) else Tsdf(unsureWeight = 0.35f)
         val views = ArrayList<Pair<FloatArray, DepthImage>>()
         val every = maxOf(1, frames.size / 60) // see-through check on up to ~60 frames
         for ((k, f) in frames.withIndex()) {
