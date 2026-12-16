@@ -14,6 +14,7 @@ import javax.swing.JComboBox
 import javax.swing.JFileChooser
 import javax.swing.JFrame
 import javax.swing.JLabel
+import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JProgressBar
 import javax.swing.JScrollPane
@@ -66,7 +67,9 @@ private class Window : JFrame("Memap Desktop") {
     private val logArea = JTextArea(14, 60).apply { isEditable = false; lineWrap = true; wrapStyleWord = true }
     private val trainer = findTrainer()
     @Volatile private var cancelled = false
+    /** The last view made, and the zip it came from; kept while another run goes. */
     private var result: File? = null
+    private var resultZip: File? = null
 
     init {
         defaultCloseOperation = EXIT_ON_CLOSE
@@ -139,9 +142,17 @@ private class Window : JFrame("Memap Desktop") {
         if (zipField.text.isEmpty() || !zip.isFile) { log("Choose a scan zip first."); return }
         val out = File(outField.text)
         val q = Quality.entries[quality.selectedIndex]
+        // Pressed again by mistake after a run: training takes long, so ask. The view already made stays.
+        val made = result
+        if (made != null && resultZip == zip.absoluteFile) {
+            val again = JOptionPane.showConfirmDialog(
+                this, "A 3D view of this scan was already made:\n${made.path}\n\nMake another one? It goes in a new folder.",
+                "Make it again?", JOptionPane.YES_NO_OPTION,
+            )
+            if (again != JOptionPane.YES_OPTION) return
+        }
         cancelled = false
-        result = null
-        go.isEnabled = false; cancel.isEnabled = true; openView.isEnabled = false; showFolder.isEnabled = false
+        go.isEnabled = false; cancel.isEnabled = true
         bar.value = 0; bar.string = "0%"
         thread(name = "pipeline") {
             val outcome = runCatching {
@@ -149,7 +160,7 @@ private class Window : JFrame("Memap Desktop") {
                     .run(zip, out, q, trainer)
             }
             SwingUtilities.invokeLater {
-                outcome.onSuccess { result = it; openView.isEnabled = true; showFolder.isEnabled = true }
+                outcome.onSuccess { result = it; resultZip = zip.absoluteFile; openView.isEnabled = true; showFolder.isEnabled = true }
                 outcome.onFailure {
                     log(if (it is Pipeline.CancelledException) "Cancelled." else "Failed: ${it.message}")
                     bar.string = ""

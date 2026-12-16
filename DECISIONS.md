@@ -718,3 +718,11 @@ User, after the camera test: "If you still think its worthwhile to do, let's do 
   (1080p keyframes are unaffected; Brush reads per-frame sizes). The phone trains on keyframes only.
 - The camera test (`ar/CameraTest.kt`) is removed.
 - Not done yet: a share option to leave the stills out of the zip.
+
+## 2026-12-16: Memap Desktop: Make 3D view pressed again
+
+User pressed Make 3D view again after training by mistake; Open view and Show folder went grey (a
+new run cleared them) though the first view was still on disk. Now the last view's buttons stay
+working during a new run and after a failed or cancelled one, and pressing it again for the same zip
+asks first (training is long). A second view still goes in a new folder ("<name> 3D 2").
+
