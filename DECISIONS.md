@@ -726,3 +726,12 @@ new run cleared them) though the first view was still on disk. Now the last view
 working during a new run and after a failed or cancelled one, and pressing it again for the same zip
 asks first (training is long). A second view still goes in a new folder ("<name> 3D 2").
 
+## 2026-12-16: Memap Desktop: splat limit slider
+
+User: splats come out "pretty sparse and spikey"; wants a slider for how many splats. Their log
+(scan 20, outdoor, 42 keyframes, Good on an RTX 3050) hit the 600k cap by step 3,000 of 15,000, so
+the cap was what stopped growth (about 35 s per 1,000 steps). Added a "Splat limit" slider, 100k to
+3 million in 100k steps; choosing a quality sets it to that quality's limit (300k / 600k / 1M).
+Spikes are also from few views (42 keyframes for an outdoor scene); more splats help detail, more
+keyframes or 12 MP stills help spikes. Cancel now also resets the progress bar.
+

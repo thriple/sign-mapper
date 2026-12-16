@@ -35,8 +35,8 @@ enum class Quality(val label: String, val steps: Int, val maxSplats: Int) {
      * Trainer settings (Brush's names plus Memap's, native/memap-splat/src/lib.rs): full-size keyframes
      * and 12 MP stills (up to 4096 px wide; 1080p keyframes are unaffected), no checkpoints.
      */
-    fun settings() =
-        """{"total-train-iters": $steps, "max-resolution": 4096, "max-splats": $maxSplats, "sh-degree": 1, "export-every": 0}"""
+    fun settings(splats: Int = maxSplats) =
+        """{"total-train-iters": $steps, "max-resolution": 4096, "max-splats": $splats, "sh-degree": 1, "export-every": 0}"""
 }
 
 /**
@@ -53,7 +53,7 @@ class Pipeline(
      * Makes the 3D view of [zip] in a new folder inside [outParent] and returns it. Trains with
      * [trainer] (the memap-splat-train program) when given; otherwise uses the phone's splats, if any.
      */
-    fun run(zip: File, outParent: File, quality: Quality, trainer: File?): File {
+    fun run(zip: File, outParent: File, quality: Quality, trainer: File?, maxSplats: Int = quality.maxSplats): File {
         val work = Files.createTempDirectory("memap-").toFile()
         try {
             log("Opening ${zip.name}")
@@ -82,7 +82,7 @@ class Pipeline(
             checkCancelled()
 
             val splats: File? = when {
-                trainer != null && frames.size >= 3 -> train(scan, frames, pts, colors, quality, trainer)
+                trainer != null && frames.size >= 3 -> train(scan, frames, pts, colors, quality, trainer, maxSplats)
                 else -> scan.phoneSplats()?.also {
                     log(if (trainer == null) "No trainer found: using the splats trained on the phone" else "Too few keyframes to train: using the phone's splats")
                 } ?: run { log("No splats: the view will show points only"); null }
@@ -186,7 +186,7 @@ class Pipeline(
     }
 
     /** Writes the training inputs into the scan folder and trains; returns the trained splats. */
-    private fun train(scan: ScanFolder, frames: List<KeyframeInfo>, pts: FloatArray, colors: IntArray?, quality: Quality, trainer: File): File {
+    private fun train(scan: ScanFolder, frames: List<KeyframeInfo>, pts: FloatArray, colors: IntArray?, quality: Quality, trainer: File, maxSplats: Int): File {
         val dir = scan.dir
         // Full-size stills (the 12 MP toggle) train alongside the keyframes, posed to follow them.
         val stills = Stills.read(dir)
@@ -196,7 +196,7 @@ class Pipeline(
         File(dir, "init.ply").writeBytes(SplatInit.toPly(SplatInit.build(pts, colors, init), init.opacity))
         val matched = if (colors != null) matchFrameColours(dir, frames + stills, pts, colors) else frames + stills
         File(dir, "transforms.json").writeText(Transforms.nerfstudio(matched, "init.ply"))
-        val settings = File(dir, "settings.json").apply { writeText(quality.settings()) }
+        val settings = File(dir, "settings.json").apply { writeText(quality.settings(maxSplats)) }
         val outDir = File(dir, "splat").apply { mkdirs() }
         progress(0.05f)
         checkCancelled()
@@ -206,7 +206,7 @@ class Pipeline(
         val exe = File(dir, trainer.name)
         trainer.copyTo(exe)
         exe.setExecutable(true)
-        log("Training ${quality.label}")
+        log("Training ${quality.label}, up to ${maxSplats / 1000}k splats")
         val proc = ProcessBuilder(exe.path, dir.path, outDir.path, settings.path).redirectErrorStream(true).start()
         // Closing the window mid-training stops the trainer too.
         val stop = Thread { proc.destroy() }

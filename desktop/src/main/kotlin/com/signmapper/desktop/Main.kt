@@ -18,6 +18,7 @@ import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JProgressBar
 import javax.swing.JScrollPane
+import javax.swing.JSlider
 import javax.swing.JTextArea
 import javax.swing.JTextField
 import javax.swing.SwingUtilities
@@ -59,6 +60,11 @@ private class Window : JFrame("Memap Desktop") {
     private val zipField = JTextField(32).apply { isEditable = false }
     private val outField = JTextField(32).apply { isEditable = false }
     private val quality = JComboBox(Quality.entries.map { it.label }.toTypedArray()).apply { selectedIndex = 1 }
+    /** Most splats the trainer may make, in thousands (Brush's max-splats); set by the quality, adjustable. */
+    private val splats = JSlider(100, 3000, Quality.GOOD.maxSplats / 1000).apply {
+        majorTickSpacing = 500; minorTickSpacing = 100; paintTicks = true; snapToTicks = true
+    }
+    private val splatsLabel = JLabel()
     private val go = JButton("Make 3D view")
     private val cancel = JButton("Cancel").apply { isEnabled = false }
     private val openView = JButton("Open view").apply { isEnabled = false }
@@ -83,6 +89,14 @@ private class Window : JFrame("Memap Desktop") {
         row(0, "Scan zip:", zipField, JButton("Choose…").apply { addActionListener { chooseZip() } })
         row(1, "Save to:", outField, JButton("Choose…").apply { addActionListener { chooseOut() } })
         row(2, "Splats:", quality, null)
+        fun showSplats() {
+            splatsLabel.text = "up to ${if (splats.value >= 1000) "%.1f million".format(splats.value / 1000f) else "${splats.value}k"}"
+        }
+        splats.addChangeListener { showSplats() }
+        showSplats()
+        quality.addActionListener { splats.value = Quality.entries[quality.selectedIndex].maxSplats / 1000 }
+        row(3, "Splat limit:", splats, null)
+        form.add(splatsLabel, GridBagConstraints().apply { gridx = 2; gridy = 3; insets = Insets(3, 3, 3, 3); anchor = GridBagConstraints.WEST })
 
         val buttons = JPanel().apply { add(go); add(cancel); add(openView); add(showFolder) }
         val top = JPanel(BorderLayout()).apply {
@@ -142,6 +156,7 @@ private class Window : JFrame("Memap Desktop") {
         if (zipField.text.isEmpty() || !zip.isFile) { log("Choose a scan zip first."); return }
         val out = File(outField.text)
         val q = Quality.entries[quality.selectedIndex]
+        val maxSplats = splats.value * 1000
         // Pressed again by mistake after a run: training takes long, so ask. The view already made stays.
         val made = result
         if (made != null && resultZip == zip.absoluteFile) {
@@ -157,13 +172,13 @@ private class Window : JFrame("Memap Desktop") {
         thread(name = "pipeline") {
             val outcome = runCatching {
                 Pipeline(::log, { p -> SwingUtilities.invokeLater { bar.value = (p * 1000).toInt(); bar.string = "${(p * 100).toInt()}%" } }, { cancelled })
-                    .run(zip, out, q, trainer)
+                    .run(zip, out, q, trainer, maxSplats)
             }
             SwingUtilities.invokeLater {
                 outcome.onSuccess { result = it; resultZip = zip.absoluteFile; openView.isEnabled = true; showFolder.isEnabled = true }
                 outcome.onFailure {
                     log(if (it is Pipeline.CancelledException) "Cancelled." else "Failed: ${it.message}")
-                    bar.string = ""
+                    bar.value = 0; bar.string = ""
                 }
                 go.isEnabled = true; cancel.isEnabled = false
             }
