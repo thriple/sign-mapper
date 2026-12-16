@@ -690,3 +690,31 @@ first".
   images and the JPEG stream run together. Proposed next: a 12 MP toggle that keeps the sharpest
   still every ~2 s from the stream, judged by perf.csv on a real scan.
 
+## 2026-12-16: 12 MP stills toggle
+
+User, after the camera test: "If you still think its worthwhile to do, let's do it".
+
+- **Switch under New AR scan** ("12 MP stills", remembered like the scan kind). Off: the scanner is
+  unchanged. On: ARCore runs in shared-camera mode and `ar/StillCamera.kt` opens the camera with
+  ARCore's outputs plus a full-size JPEG output; ARCore resumes once that capture session is up.
+- **Picking**: the JPEGs stream with every frame (camera test). Each is matched to the ARCore frame
+  with the same camera timestamp (`Frame.androidCameraTimestamp`, within 1 ms); JPEGs whose frame the
+  render thread never saw are dropped and counted (perf.csv `stills_without_pose`). Per 2 s window the
+  one with the least predicted smear (turn rate × exposure × focal length, same 6 px gate at 1920 wide
+  as keyframes) is kept, if the phone moved 5 cm or 5° since the last still. Decoding 12 MP JPEGs to
+  measure sharpness was too costly for 30 a second, so motion alone picks. Cap 600 stills.
+- **Poses**: saved raw (stills.json, same format as keyframes.json). Refining and edge alignment move
+  keyframes only; `geo/Stills.follow` moves each still by the change of the keyframe nearest in time
+  (refined × raw⁻¹), when the zip is written and when Memap Desktop trains.
+- **Intrinsics**: ARCore's CPU-image intrinsics scaled to the JPEG, both taken as centred crops of
+  the sensor (1920×1080 is the full width of 4080×3072). Unchecked on the phone; check by projecting
+  points into stills from the user's first zip.
+- **CPU image**: the shared session picks the largest CPU image, as the normal scanner does (the
+  camera test left ARCore's default, 640×480). If the camera refuses that with the JPEG output, it
+  opens again without stills and says so.
+- **No 30 fps cool-down** with stills: changing the camera mode would mean reopening the camera.
+  perf.csv shows heat over a real scan.
+- **Desktop**: trains on keyframes plus stills, colour-matched the same way; max resolution 4096
+  (1080p keyframes are unaffected; Brush reads per-frame sizes). The phone trains on keyframes only.
+- The camera test (`ar/CameraTest.kt`) is removed.
+- Not done yet: a share option to leave the stills out of the zip.
