@@ -52,13 +52,38 @@ object PhotoAlign {
      * nothing improved. [gray] loads a keyframe picture at about [WIDTH] px wide. [progress]: 0..1,
      * from any thread.
      */
+    /**
+     * [g] brightened so its median reaches [TARGET_MEDIAN] of white in linear light (about 89/255 in
+     * sRGB), by at most 2^10; never darkened. Highlights may clip. For feature detection only.
+     * After Spirula Studio's "exposure for analysis" (auto mode).
+     */
+    fun brighten(g: Gray): Gray {
+        val hist = IntArray(256)
+        for (b in g.px) hist[b.toInt() and 0xFF]++
+        var seen = 0
+        var median = 0
+        while (median < 255 && seen + hist[median] <= g.px.size / 2) { seen += hist[median]; median++ }
+        val lin = toLinear(median / 255f)
+        val gain = (TARGET_MEDIAN / maxOf(lin, 1e-6f)).coerceIn(1f, 1024f)
+        if (gain < 1.05f) return g
+        val lut = ByteArray(256) { v -> (toSrgb(minOf(1f, toLinear(v / 255f) * gain)) * 255f + 0.5f).toInt().toByte() }
+        return Gray(g.width, g.height, ByteArray(g.px.size) { lut[g.px[it].toInt() and 0xFF] })
+    }
+
+    /** Median brightness [brighten] lifts dark photos to (linear light). */
+    const val TARGET_MEDIAN = 0.1f
+
+    private fun toLinear(c: Float) = if (c <= 0.04045f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+    private fun toSrgb(l: Float) = if (l <= 0.0031308f) l * 12.92f else (1.055 * Math.pow(l.toDouble(), 1 / 2.4) - 0.055).toFloat()
+
     fun run(
         frames: List<KeyframeInfo>, gray: (KeyframeInfo) -> Gray?, log: (String) -> Unit = {},
         progress: (Float) -> Unit = {},
     ): Result? {
         val n = frames.size
         if (n < 3) return null
-        val imgs = frames.indices.toList().parallelStream().map { gray(frames[it]) }.collect(java.util.stream.Collectors.toList())
+        // Dark photos brightened first, so their corners pass the detector's fixed contrast threshold.
+        val imgs = frames.indices.toList().parallelStream().map { gray(frames[it])?.let(::brighten) }.collect(java.util.stream.Collectors.toList())
         progress(0.05f)
         val feats = imgs.indices.toList().parallelStream().map { i -> imgs[i]?.let { Orb.detect(it, FEATURES) } ?: emptyList() }.collect(java.util.stream.Collectors.toList())
         progress(0.1f)

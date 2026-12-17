@@ -945,3 +945,41 @@ surface, and punching through everything under it. Cleanup also carries into Tra
 - Checked here (Xvfb, scan 20, 60 steps): box lines up with the splats, crop 44,656 outside,
   brush Front and Through, Ctrl Z, filter preview and delete, Save (52,465 rows, file parses),
   Restore, Train more from the cleaned 136,684 splats.
+
+## 2026-12-17: Blur-tolerant loss, depth supervision, brighter frames for photo alignment
+
+User picked three ideas from Spirula Studio (GPLv3: ideas only, no code taken).
+
+- **Blur tolerance** (`blur-tolerance` 1.5 px, 0 = off; `brush-train` `blur_tolerant_loss`): Spirula
+  scores each 11 px SSIM window as a soft max of SSIM(render, photo) and SSIM(blurred render,
+  photo). Here the loss kernel's per-tile sums (16 px tiles, `image_loss_partials`) are used
+  instead of rewriting the hand-written SSIM kernel: each tile and colour takes a soft minimum
+  (t = 250 on the per-pixel loss) of the L1 + SSIM loss against the render and against the render
+  blurred by 1.5 px. L1 is included, unlike Spirula: a blurry photo is better explained by a
+  blurred render for both. Cost: a second loss pass plus two small convolutions.
+- **Depth supervision** (`depth-weight` 0.1, 0 = off): before training, `export/DepthMaps.kt`
+  draws the training points (fused when used) into each keyframe at 256 px wide (each point about
+  3 cm, nearest wins, pixels more than 8% + 3 cm behind a neighbour dropped as seen-through) and
+  writes "MDEP" files referenced as `memap_depth` in transforms.json. The trainer renders the
+  splats' depth through the normal rasterizer by giving each splat a colour equal to its own camera
+  depth (computed from its position, so the gradient moves positions and opacities, not colours),
+  and adds mean |rendered/coverage − scan depth| / median depth over pixels that are known and
+  covered > 50%. Every 4th step, weighted ×4, because it is a second render.
+- **Brighter frames for photo alignment**: `PhotoAlign.brighten` lifts a photo's median to 10%
+  linear (about 89/255), never darkens, at most 2^10, for feature detection only (FAST's threshold
+  is a fixed contrast). Matters now that exposure follows dark areas instead of being locked.
+- Scan 11 here (CPU renderer, 1200 steps, 320 px, every 4th photo held out):
+
+  | run | held-out PSNR | splat centres' depth error (median) | time |
+  |---|---|---|---|
+  | neither | 24.33 dB | 1.7 cm | 562 s |
+  | blur | 24.29 dB (24.36 in an earlier version) | 1.7 cm | 684 s |
+  | depth, every step | 24.28 dB | 1.5 cm | 975 s |
+  | both, depth every 4th | 24.30 dB | 1.5 cm | 759 s |
+
+  PSNR is unchanged within run-to-run noise (the held-out photos are as blurry as the rest, so
+  PSNR can't show sharpness). Depth tightens geometry a little on this well-textured desk; it is
+  aimed at blank walls and floaters, which scan 11 has few of (0.06% of pixels). Time cost is
+  measured on a CPU renderer, where the loss pass weighs more than on a GPU; check real training
+  times on the phone and the RTX 3050, and turn either off if it isn't worth it.
+

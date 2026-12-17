@@ -110,6 +110,17 @@ pub struct TrainConfig {
     #[arg(long, help_heading = "Training options", default_value = "0.005")]
     pub view_color_lr: f64,
 
+    /// (Memap) Blur tolerance: each 16 px tile of the photo is compared with the render and with
+    /// the render blurred by this many pixels (Gaussian sigma), and mostly counts the better match,
+    /// so blurry photos don't pull the splats soft. 0 turns it off.
+    #[arg(long, help_heading = "Training options", default_value = "1.5")]
+    pub blur_tolerance: f32,
+
+    /// (Memap) Weight of the depth loss against the scan's own depth (views with a depth file):
+    /// mean |rendered depth − scan depth| / the view's median depth. 0 turns it off.
+    #[arg(long, help_heading = "Training options", default_value = "0.1")]
+    pub depth_weight: f32,
+
     /// Base background color (R,G,B) used during training.
     #[arg(
         long,

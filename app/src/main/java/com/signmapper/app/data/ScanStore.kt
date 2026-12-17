@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import com.signmapper.app.export.DepthMaps
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
 import com.signmapper.app.geo.Drift
@@ -310,7 +311,9 @@ class ScanStore(context: Context) {
         val settings = SplatInit.Settings(minSplats = 50_000)
         writeAtomically(File(dir(id), "init.ply"), SplatInit.toPly(SplatInit.build(pts, colors, settings), settings.opacity))
         val matched = if (colors != null) matchFrameColours(id, frames, pts, colors) else frames
-        writeAtomically(File(dir(id), "transforms.json"), Transforms.nerfstudio(matched, "init.ply").toByteArray())
+        // The points' depth as each keyframe saw it, for the trainer's depth loss.
+        val depths = runCatching { DepthMaps.write(dir(id), matched, pts) }.getOrNull()
+        writeAtomically(File(dir(id), "transforms.json"), Transforms.nerfstudio(matched, "init.ply", depths).toByteArray())
         return true
     }
 
@@ -318,6 +321,7 @@ class ScanStore(context: Context) {
     fun deleteSplatInputs(id: String) {
         File(dir(id), "init.ply").delete()
         File(splatDir(id), "frames").deleteRecursively()
+        File(dir(id), DepthMaps.FOLDER).deleteRecursively()
     }
 
     /**

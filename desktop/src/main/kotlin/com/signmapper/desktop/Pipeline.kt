@@ -4,6 +4,7 @@ import com.signmapper.app.export.ExportMarker
 import com.signmapper.app.export.ExportPhoto
 import com.signmapper.app.export.ExportPin
 import com.signmapper.app.export.HtmlExport
+import com.signmapper.app.export.DepthMaps
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
 import com.signmapper.app.geo.FlatFaces
@@ -340,7 +341,10 @@ class Pipeline(
         val init = SplatInit.Settings(minSplats = 50_000)
         File(dir, "init.ply").writeBytes(SplatInit.toPly(SplatInit.build(pts, colors, init), init.opacity))
         val matched = if (colors != null) matchFrameColours(dir, frames + stills, pts, colors) else frames + stills
-        File(dir, "transforms.json").writeText(Transforms.nerfstudio(matched, "init.ply"))
+        // The points' depth as each keyframe saw it, for the trainer's depth loss.
+        val depths = DepthMaps.write(dir, matched, pts)
+        log("Depth maps: ${depths.count { it != null }} of ${matched.size} views")
+        File(dir, "transforms.json").writeText(Transforms.nerfstudio(matched, "init.ply", depths))
         progress(0.05f)
         checkCancelled()
     }

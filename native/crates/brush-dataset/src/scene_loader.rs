@@ -155,6 +155,7 @@ async fn run_loader(
                 camera: view.camera,
                 view: index,
                 exposure: view.exposure,
+                depth: view.depth.clone(),
             };
 
             let mut cache = cache.lock().await;

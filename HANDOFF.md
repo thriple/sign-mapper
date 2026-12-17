@@ -12,6 +12,8 @@ _Last updated: 2026-12-17_
 
 ## Start here next session
 
+**Blur-tolerant loss, depth supervision, brighter photo-alignment frames** (2026-12-17, DECISIONS.md): ideas from Spirula Studio. Both trainer features are on by default (`blur-tolerance` 1.5, `depth-weight` 0.1) on the phone and desktop. On scan 11: PSNR unchanged, splat depth error 1.7 -> 1.5 cm, about 35% slower on the CPU renderer here. Next: compare training time and sharpness on the phone and RTX 3050 against the previous build; try a scan with blank walls or many blurry frames.
+
 **Cleanup tools in the desktop window** (2026-12-17, DECISIONS.md "cleanup tools"): crop box (C), clean brush (B; Front or Through, Alt brings back), faint & huge filter (F), undo/redo, Save keeps `project/splats.original.ply` (File, Restore original splats). Unsaved cleanup is saved before Train more, which then trains from it. Checked here on scan 20 (60 steps). Ask the user how the Front brush behaves on a fully trained scene (it picks the nearest surface by opacity ≥ 0.3) and whether the filter's ranges suit trained splats.
 
 **Desktop window hang fixed** (2026-12-17, DECISIONS.md "the Preparing hang"): on Windows, Preparing never finished because the scan name's "·" reached the window in cp1252 and stopped its reader. Fixed, plus a spinner, elapsed time and estimate while preparing, a moving progress bar, and Cancel while writing training inputs. Ask the user to open scan 28 again on Windows.

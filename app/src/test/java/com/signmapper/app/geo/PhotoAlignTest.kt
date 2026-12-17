@@ -73,4 +73,21 @@ class PhotoAlignTest {
         assertTrue("after ${r.afterPx}", r.afterPx < 0.2)
         assertEquals(1 / 1.02, r.focalScale, 0.01)
     }
+
+    @Test
+    fun brightensDarkPhotosOnly() {
+        val rnd = Random(3)
+        // Four stops under: codes around 20 to 40 of 255.
+        val dark = Gray(64, 64, ByteArray(64 * 64) { (20 + rnd.nextInt(20)).toByte() })
+        val lifted = PhotoAlign.brighten(dark)
+        val median = lifted.px.map { it.toInt() and 0xFF }.sorted()[64 * 32]
+        assertTrue("median $median", median in 80..100)
+        // Order kept: darker stays darker.
+        assertTrue(lifted.at(0, 0) >= 0)
+        val a = PhotoAlign.brighten(Gray(2, 1, byteArrayOf(20, 30)))
+        assertTrue(a.at(0, 0) < a.at(1, 0))
+        // A well-exposed photo is left as it is.
+        val bright = Gray(64, 64, ByteArray(64 * 64) { (100 + rnd.nextInt(60)).toByte() })
+        assertTrue(PhotoAlign.brighten(bright) === bright)
+    }
 }

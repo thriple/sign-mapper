@@ -34,9 +34,10 @@ object Transforms {
     /**
      * [frames] paths are written as given (e.g. "keyframes/kf_0000.jpg"); [plyFile] is the seed
      * point cloud, if any. Intrinsics are written per frame (autofocus can change them slightly)
-     * and, from the first frame, at the top level for tools that only read those.
+     * and, from the first frame, at the top level for tools that only read those. [depths] are
+     * the frames' depth maps (see [DepthMaps]), written as Memap's own `memap_depth` field.
      */
-    fun nerfstudio(frames: List<KeyframeInfo>, plyFile: String?): String {
+    fun nerfstudio(frames: List<KeyframeInfo>, plyFile: String?, depths: List<String?>? = null): String {
         val sb = StringBuilder("{\n  \"camera_model\": \"OPENCV\",\n")
         frames.firstOrNull()?.let { f ->
             sb.append(intrinsicsJson(f, "  ")).append(",\n")
@@ -49,6 +50,7 @@ object Transforms {
             sb.append("\n    {\n      \"file_path\": \"").append(f.file).append("\",\n")
             sb.append(intrinsicsJson(f, "      ")).append(",\n")
             if (f.exposure > 0f) sb.append("      \"exposure\": ").append(f.exposure).append(",\n")
+            depths?.getOrNull(i)?.let { sb.append("      \"memap_depth\": \"").append(it).append("\",\n") }
             sb.append("      \"transform_matrix\": [")
             matrix(f.pose).forEachIndexed { r, row ->
                 if (r > 0) sb.append(", ")

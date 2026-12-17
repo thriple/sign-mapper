@@ -20,6 +20,41 @@ pub struct SceneView {
     /// (Memap) Light the photo gathered relative to the scene's typical photo (exposure time × ISO
     /// over their median; 1 when unknown). The trainer scales its render by this before comparing.
     pub exposure: f32,
+    /// (Memap) Depth seen from this view, from the scan's own points, for depth supervision.
+    pub depth: Option<Arc<Depth>>,
+}
+
+/// (Memap) A small depth map for one view: `w × h` metres along the camera's view axis, 0 where
+/// unknown, covering the same field of view as the photo (any size).
+#[derive(Debug)]
+pub struct Depth {
+    pub w: u32,
+    pub h: u32,
+    pub metres: Vec<f32>,
+    /// The median known depth, which the trainer divides by so every view weighs alike.
+    pub median: f32,
+}
+
+impl Depth {
+    /// Reads Memap's depth file: "MDEP", u32 width, u32 height (little endian), then width × height
+    /// u16 millimetres, 0 for unknown.
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < 12 || &bytes[0..4] != b"MDEP" {
+            return None;
+        }
+        let w = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
+        let h = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+        let n = (w as usize).checked_mul(h as usize)?;
+        let data = bytes.get(12..12 + 2 * n)?;
+        let metres: Vec<f32> = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as f32 / 1000.0).collect();
+        let mut known: Vec<f32> = metres.iter().copied().filter(|&m| m > 0.0).collect();
+        if known.len() < 16 {
+            return None;
+        }
+        let mid = known.len() / 2;
+        let median = *known.select_nth_unstable_by(mid, f32::total_cmp).1;
+        Some(Self { w, h, metres, median })
+    }
 }
 
 // Encapsulates a multi-view scene including cameras and the splats.
@@ -68,6 +103,7 @@ impl Scene {
                 image: v.image.with_scale(scale),
                 camera: v.camera,
                 exposure: v.exposure,
+                depth: v.depth,
             })
             .collect();
         Self::new(views)
@@ -151,6 +187,8 @@ pub struct SceneBatch {
     /// (Memap) Which training view this is, and its [`SceneView::exposure`].
     pub view: usize,
     pub exposure: f32,
+    /// (Memap) The view's depth map, if the dataset has one.
+    pub depth: Option<Arc<Depth>>,
 }
 
 impl SceneBatch {

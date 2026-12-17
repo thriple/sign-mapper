@@ -102,6 +102,8 @@ struct FrameData {
     /// (Memap) Exposure time in seconds × ISO / 100 when the photo was taken; any consistent
     /// measure of light gathered works, as only ratios between photos are used.
     exposure: Option<f64>,
+    /// (Memap) This view's depth file (see [`crate::scene::Depth::parse`]), relative to the json.
+    memap_depth: Option<String>,
 }
 
 /// Build a `CameraModel` from a nerfstudio `camera_model` string and the
@@ -266,11 +268,23 @@ async fn read_transforms_file(
         }
 
         let exposure = frame.exposure.filter(|e| e.is_finite() && *e > 0.0).unwrap_or(0.0) as f32;
-        let view = SceneView { image, camera, exposure };
+        let depth = match &frame.memap_depth {
+            Some(file) => read_depth(&vfs, &transforms_path.parent().expect("Transforms path must be a filename").join(file)).await,
+            None => None,
+        };
+        let view = SceneView { image, camera, exposure, depth };
         results.push(view);
     }
     relative_exposures(&mut results);
     Ok(results)
+}
+
+/// (Memap) A view's depth file, or None when it is missing or unreadable.
+async fn read_depth(vfs: &BrushVfs, path: &Path) -> Option<Arc<crate::scene::Depth>> {
+    let mut reader = vfs.reader_at_path(path).await.ok()?;
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).await.ok()?;
+    crate::scene::Depth::parse(&bytes).map(Arc::new)
 }
 
 /// (Memap) Exposures as ratios to their median; 1 for photos without one (or when none have one).

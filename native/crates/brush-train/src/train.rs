@@ -10,7 +10,7 @@ use crate::{
     stats::RefineRecord,
 };
 use brush_dataset::scene::SceneBatch;
-use brush_loss::{ImageLossConfig, image_loss};
+use brush_loss::{ImageLossConfig, TILE_SIZE, image_loss, image_loss_partials};
 use brush_render::bwd::render_splats;
 use brush_render::gaussian_splats::Splats;
 use brush_render::{AlphaMode, bounding_box::BoundingBox, sh::sh_coeffs_for_degree};
@@ -409,7 +409,21 @@ impl SplatTrainer {
             } else {
                 pred_image
             };
-            let mut loss = image_loss(pred_image.clone(), gt_packed.clone(), cfg);
+            // (Memap) Blur tolerance needs the plain rgb loss (no alpha matching).
+            let mut loss = if self.config.blur_tolerance > 0.0 && !do_alpha_match {
+                blur_tolerant_loss(pred_image.clone(), gt_packed.clone(), cfg, self.config.blur_tolerance)
+            } else {
+                image_loss(pred_image.clone(), gt_packed.clone(), cfg)
+            };
+            // (Memap) Depth: the scan's own depth for this view against the splats' depth.
+            // Every few steps (it costs a second render), weighted to match.
+            if self.config.depth_weight > 0.0
+                && self.step_count % DEPTH_EVERY == 0
+                && let Some(depth) = &batch.depth
+            {
+                let d = depth_loss(&splats, &camera, depth).await;
+                loss = loss + d.mul_scalar(self.config.depth_weight * DEPTH_EVERY as f32);
+            }
             if let Some(row) = &color_row {
                 loss = loss + row.clone().powi_scalar(2).sum().mul_scalar(VIEW_COLOR_REG);
             }
@@ -974,4 +988,89 @@ fn sample_background_color<R: rand::Rng + ?Sized>(
         rng.random_range(-strength..strength),
     );
     (base + noise).clamp(glam::Vec3::ZERO, glam::Vec3::ONE)
+}
+
+/// (Memap) The Gaussian blur, `sigma` pixels, of an `[H, W, C]` image (zero outside): two
+/// per-channel convolutions, so it carries gradients.
+fn gauss_blur(x: Tensor<3>, sigma: f32) -> Tensor<3> {
+    use burn::tensor::{module::conv2d, ops::ConvOptions};
+    let [h, w, c] = x.dims();
+    let r = (3.0 * sigma).ceil().max(1.0) as usize;
+    let taps: Vec<f32> = (0..=2 * r).map(|k| (-((k as f32 - r as f32).powi(2)) / (2.0 * sigma * sigma)).exp()).collect();
+    let total: f32 = taps.iter().sum();
+    let taps: Vec<f32> = (0..c).flat_map(|_| taps.iter().map(|t| t / total)).collect();
+    let k = 2 * r + 1;
+    let device = x.device();
+    let row = Tensor::<1>::from_floats(taps.as_slice(), &device);
+    let x = x.permute([2, 0, 1]).reshape([1, c, h, w]);
+    let x = conv2d(x, row.clone().reshape([c, 1, 1, k]), None, ConvOptions::new([1, 1], [0, r], [1, 1], c));
+    let x = conv2d(x, row.reshape([c, 1, k, 1]), None, ConvOptions::new([1, 1], [r, 0], [1, 1], c));
+    x.reshape([c, h, w]).permute([1, 2, 0])
+}
+
+/// (Memap) Sharpness of the choice between the sharp and the blurred comparison: a tile whose
+/// loss (per pixel) is 0.01 lower on one side takes about 92% of its weight from that side.
+const BLUR_CHOICE: f32 = 250.0;
+
+/// (Memap) The image loss, made tolerant of blurry photos: per 16 px tile and colour, a soft
+/// minimum of the loss against the render and against the render blurred by `sigma` px. A photo
+/// blurrier than the render then costs nothing for detail the render has beyond it; a render
+/// blurrier than the photo gains nothing from more blur. After Spirula Studio's blur-tolerant
+/// SSIM (there per 11 px window and SSIM only; here per tile, for L1 and SSIM together, using
+/// the loss kernel's tile sums).
+fn blur_tolerant_loss(pred: Tensor<3>, gt_packed: Tensor<2, Int>, cfg: ImageLossConfig, sigma: f32) -> Tensor<1> {
+    let [h, w, _] = pred.dims();
+    let blurred = gauss_blur(pred.clone(), sigma);
+    let sharp = image_loss_partials(pred, gt_packed.clone(), cfg);
+    let soft = image_loss_partials(blurred, gt_packed, cfg);
+    // Tile sums are weighted by 1/(3·H·W); this turns them into per-pixel means of a full tile.
+    let to_mean = (3 * h * w) as f32 / (TILE_SIZE * TILE_SIZE) as f32;
+    let (a, b) = (sharp.mul_scalar(to_mean), soft.mul_scalar(to_mean));
+    let m = a.clone().min_pair(b.clone()).detach();
+    let t = BLUR_CHOICE;
+    let ea = (a - m.clone()).mul_scalar(-t).exp();
+    let eb = (b - m.clone()).mul_scalar(-t).exp();
+    // Less ln 2 / t: two equal branches score what either does.
+    let soft_min = m - (ea + eb).mul_scalar(0.5).log().div_scalar(t);
+    soft_min.sum().div_scalar(to_mean)
+}
+
+/// (Memap) The depth loss runs every this many steps.
+const DEPTH_EVERY: u32 = 4;
+
+/// (Memap) SH band-0 constant: a colour is `0.5 + SH_C0 · dc`.
+const SH_C0: f32 = 0.282_094_8;
+
+/// (Memap) Mean |rendered depth − scan depth| over pixels where both are known, in units of the
+/// view's median depth. The depth is rendered by the same rasterizer, at the depth map's size,
+/// with each splat's colour set to its own depth along the camera's axis (computed from its
+/// position, so the loss moves positions and opacities, not colours).
+async fn depth_loss(splats: &Splats, camera: &brush_render::camera::Camera, depth: &brush_dataset::scene::Depth) -> Tensor<1> {
+    use burn::module::ParamId;
+    let device = splats.device();
+    let n = splats.num_splats() as i32;
+    let w2l = camera.world_to_local();
+    let m = w2l.matrix3;
+    let axis = Tensor::<2>::from_floats([[m.x_axis.z], [m.y_axis.z], [m.z_axis.z]], &device);
+    let z = splats.means().matmul(axis).add_scalar(w2l.translation.z).div_scalar(depth.median);
+    let dc = z.sub_scalar(0.5).div_scalar(SH_C0).reshape([n, 1, 1]).repeat_dim(2, 3);
+    let depth_splats = Splats {
+        transforms: splats.transforms.clone(),
+        sh_coeffs: Param::initialized(ParamId::new(), dc),
+        raw_opacities: splats.raw_opacities.clone(),
+        render_mip: splats.render_mip,
+        min_scale: splats.min_scale.clone(),
+    };
+    let out = render_splats(depth_splats, camera, glam::uvec2(depth.w, depth.h), glam::Vec3::ZERO).await;
+    let (h, w) = (depth.h as usize, depth.w as usize);
+    let img = out.img;
+    let d = img.clone().slice(s![.., .., 0..1]).reshape([h, w]);
+    let a = img.slice(s![.., .., 3..4]).reshape([h, w]);
+    let target: Vec<f32> = depth.metres.iter().map(|m| m / depth.median).collect();
+    let target = Tensor::<2>::from_data(burn::tensor::TensorData::new(target, [h, w]), &device);
+    // Only where the scan knows the depth and the splats cover the pixel well.
+    let mask = target.clone().greater_elem(0.0).float() * a.clone().detach().greater_elem(0.5).float();
+    let rendered = d / a.clamp_min(0.5);
+    let err = (rendered - target).abs() * mask.clone();
+    err.sum() / mask.sum().clamp_min(1.0)
 }
