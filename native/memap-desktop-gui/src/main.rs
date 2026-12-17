@@ -5,6 +5,7 @@
 
 mod app;
 mod cams;
+mod edit;
 mod gpu;
 mod project;
 mod theme;

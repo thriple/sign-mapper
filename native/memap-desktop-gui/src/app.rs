@@ -6,6 +6,7 @@ use crate::gpu::{Renderer, Reply, Req};
 use crate::project::{Folder, Run, Runs};
 use crate::theme::{self, BG, BUTTON, CANVAS, FAINT, GLOW, LINE, MUTED, OK, TEXT};
 use crate::{tool, train, video};
+use clean::Mode;
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use glam::Vec3;
 use std::path::{Path, PathBuf};
@@ -132,6 +133,16 @@ pub struct App {
     /// Train more's numbers, read when it opens.
     tm_info: Option<(Option<Runs>, Vec<(u32, f32)>)>,
     out_parent: Option<PathBuf>,
+    // Cleanup (app/clean.rs).
+    clean: Option<clean::Clean>,
+    clean_rx: Option<Receiver<Result<crate::edit::Cloud, String>>>,
+    mode: clean::Mode,
+    brush_r: f32,
+    brush_through: bool,
+    /// Where the brush last painted in this stroke, to fill the gap to the next point.
+    brush_last: Option<Pos2>,
+    /// The crop box dot being dragged: which, the face's place when the drag began, and where it began.
+    crop_drag: Option<(usize, f32, Pos2)>,
 }
 
 impl App {
@@ -187,6 +198,13 @@ impl App {
             video: None,
             tm_info: None,
             out_parent,
+            clean: None,
+            clean_rx: None,
+            mode: clean::Mode::Orbit,
+            brush_r: 40.0,
+            brush_through: false,
+            crop_drag: None,
+            brush_last: None,
         };
         if let Some(p) = open {
             app.open(&cc.egui_ctx, p);
@@ -217,6 +235,11 @@ impl App {
         if self.tool.is_some() || self.training.is_some() {
             return;
         }
+        // Unsaved cleanup goes into the view before another is opened (the original is kept).
+        self.save_cleanup(ctx, false);
+        self.clean = None;
+        self.clean_rx = None;
+        self.mode = clean::Mode::Orbit;
         self.error = None;
         if path.is_dir() {
             let folder = Folder { view: path };
@@ -280,6 +303,11 @@ impl App {
     }
 
     fn start_training(&mut self, ctx: &egui::Context, more: Option<(u32, bool, u32)>) {
+        // Train more starts from the view's splats: with the cleanup in them.
+        self.save_cleanup(ctx, false);
+        self.clean = None;
+        self.clean_rx = None;
+        self.mode = clean::Mode::Orbit;
         let Some(f) = &self.folder else { return };
         let project = f.project();
         let out = project.join("splat-run");
@@ -347,6 +375,8 @@ impl App {
                     return;
                 }
                 let _ = std::fs::remove_dir_all(&t.out);
+                // New splats: the cleanup is trained into them, so the old original no longer applies.
+                let _ = std::fs::remove_file(f.project().join(clean::ORIGINAL));
                 let mut runs = f.runs().filter(|_| t.more).unwrap_or(Runs { version: 1, max_splats: t.max, runs: Vec::new() });
                 runs.max_splats = t.max;
                 runs.runs.push(Run { kind: t.kind.clone(), steps: t.total - t.from, seconds: t.last.elapsed.as_secs_f32(), splats: t.last.splats });
@@ -358,6 +388,8 @@ impl App {
                 self.splat_count = t.last.splats;
                 self.tm_limit = t.max;
                 self.stage = Stage::Viewing;
+                // Show the splats from the file (what cleanup edits), not the trainer's copy.
+                self.render.send(Req::Load(f.splats()));
                 self.toast(ctx, "Splats ready", format!("{} splats · making the 3D view", theme::splats(t.last.splats)), OK);
                 let view = f.view.display().to_string();
                 self.run_tool(ctx, vec!["--export".into(), view], Step::Export);
@@ -389,11 +421,19 @@ impl App {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_cleanup();
         // Pictures and loads from the renderer.
         while let Ok(r) = self.render.rx.try_recv() {
             match r {
                 Reply::Loaded { splats, center, radius } => {
                     self.splat_count = splats;
+                    // Splats being viewed (not a training start): ready them for cleanup.
+                    if self.stage == Stage::Viewing
+                        && let Some(f) = self.folder.as_ref().filter(|f| f.has_splats())
+                    {
+                        let path = f.splats();
+                        self.load_cleanup(path);
+                    }
                     self.center = center;
                     self.radius = radius;
                     if self.reset_view {
@@ -508,6 +548,12 @@ impl App {
     }
 
     fn save_project(&mut self, ctx: &egui::Context) {
+        if self.save_cleanup(ctx, true) {
+            if let Some(f) = &self.folder {
+                let _ = f.save_cameras(&self.cams);
+            }
+            return;
+        }
         if let Some(f) = &self.folder {
             match f.save_cameras(&self.cams) {
                 Ok(()) => self.toast(ctx, "Project saved", f.view.display().to_string(), OK),
@@ -790,8 +836,9 @@ impl App {
             }
             if ui.button("Export HTML 3D view").clicked() {
                 ui.close();
+                let saved = self.save_cleanup(ctx, true);
                 if let Some(view) = self.folder.as_ref().map(|f| f.view.clone()) {
-                    if self.tool.is_none() {
+                    if self.tool.is_none() && !saved {
                         self.run_tool(ctx, vec!["--export".into(), view.display().to_string()], Step::Export);
                     }
                     open_folder(&view);
@@ -799,6 +846,7 @@ impl App {
             }
             if ui.button("Export PLY…").clicked() {
                 ui.close();
+                self.save_cleanup(ctx, true);
                 if let Some(f) = &self.folder
                     && let Some(to) = rfd::FileDialog::new().set_file_name(format!("{}.ply", f.name())).add_filter("PLY", &["ply"]).save_file()
                 {
@@ -807,6 +855,10 @@ impl App {
                         Err(e) => self.toast(ctx, "Couldn't export", e.to_string(), theme::BAD),
                     }
                 }
+            }
+            if self.has_original() && ui.button("Restore original splats").on_hover_text("Undo every saved cleanup").clicked() {
+                ui.close();
+                self.restore_original(ctx);
             }
             if ui.button("Show in folder").clicked() {
                 ui.close();
@@ -1029,4 +1081,5 @@ fn rounded_outline(r: Rect, rad: f32) -> Vec<Pos2> {
     out
 }
 
+mod clean;
 mod view;

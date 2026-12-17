@@ -916,3 +916,32 @@ User (scan 28, Windows): the window sat on "Photos aligned…" with the bar at 4
   Writing the training inputs shows a spinner and timer on the canvas, and Cancel works there.
   Cancelling a Kotlin step no longer shows an "It stopped." error.
 - Photo alignment on scan 28 (3,600 pairs) is expected to take about a minute, not several.
+
+## 2026-12-17: Memap Desktop: cleanup tools (crop box, clean brush, faint & huge filter)
+
+User: "Definitely need some cleanup tools", and wanted the brush both ways: only the front
+surface, and punching through everything under it. Cleanup also carries into Train more.
+
+- **Where the data lives**: the window reads `splats.ply`'s positions, opacity and size once (CPU,
+  `edit.rs`) and keeps a keep/delete flag per splat. The render thread draws the kept splats by
+  selecting rows of Brush's tensors (`gpu.rs` `Req::Mask`), so the full set stays on the GPU and
+  undo is instant. Undo/redo stores the changed rows per step (a brush stroke is one step).
+- **Front brush**: splats under the brush are bucketed into small screen cells; per cell the
+  nearest solid splat (opacity ≥ 0.3, else any) sets the surface, and a splat is taken if it is
+  within 3% of that depth or its own size. Through takes everything under the circle. A stroke
+  stamps every third of a radius between pointer events so fast strokes have no gaps.
+- **Crop box**: starts at the 1st-99th percentile of the splats per axis plus 5%. Each dot moves
+  its face along its axis by the pointer's movement along that axis on screen, measured from where
+  the drag began. Outside splats are hidden as a preview, deleted on Crop.
+- **Filter**: faint = opacity below the slider (0-50%); huge = bigger than that share of all
+  splats (largest scale). Note: a very short training run (the 60-step test here) leaves every
+  splat near its starting opacity (~12%), so the faint slider takes nearly all of them there.
+- **Saving** rewrites only the vertex rows of the PLY (header count changed, rest copied), via a
+  temp file and rename, then reloads and re-exports the HTML. The first original is kept in
+  `project/splats.original.ply` (File, Restore original splats). A finished Train more deletes it,
+  since the new splats already have the cleanup trained in and restoring would undo the training.
+- Unsaved cleanup is saved before Train more (which resumes from `splats.ply`), Open, Save project
+  and the exports.
+- Checked here (Xvfb, scan 20, 60 steps): box lines up with the splats, crop 44,656 outside,
+  brush Front and Through, Ctrl Z, filter preview and delete, Save (52,465 rows, file parses),
+  Restore, Train more from the cleaned 136,684 splats.

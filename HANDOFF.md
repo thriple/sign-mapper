@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-14_
+_Last updated: 2026-12-17_
 
 ## Where we are
 
@@ -11,6 +11,8 @@ _Last updated: 2026-12-14_
 - Work is on branch `claude/intelligent-wright-4596xi` (earlier: `claude/practical-wright-kh3c6r`); the workflow builds every branch.
 
 ## Start here next session
+
+**Cleanup tools in the desktop window** (2026-12-17, DECISIONS.md "cleanup tools"): crop box (C), clean brush (B; Front or Through, Alt brings back), faint & huge filter (F), undo/redo, Save keeps `project/splats.original.ply` (File, Restore original splats). Unsaved cleanup is saved before Train more, which then trains from it. Checked here on scan 20 (60 steps). Ask the user how the Front brush behaves on a fully trained scene (it picks the nearest surface by opacity ≥ 0.3) and whether the filter's ranges suit trained splats.
 
 **Desktop window hang fixed** (2026-12-17, DECISIONS.md "the Preparing hang"): on Windows, Preparing never finished because the scan name's "·" reached the window in cp1252 and stopped its reader. Fixed, plus a spinner, elapsed time and estimate while preparing, a moving progress bar, and Cancel while writing training inputs. Ask the user to open scan 28 again on Windows.
 

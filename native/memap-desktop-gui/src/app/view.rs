@@ -8,14 +8,16 @@ const AXES: [(Vec3, &str, Color32); 3] = [
     (Vec3::Z, "Z", Color32::from_rgb(0x58, 0xa6, 0xff)),
 ];
 
-const TOOLS: [(&str, &str, bool); 7] = [
-    ("⟲", "Orbit: drag to turn, right-drag to look, wheel to zoom, WASD to fly", true),
-    ("📏", "Measure (coming later)", false),
-    ("⛶", "Crop box (coming later)", false),
-    ("🖌", "Clean brush (coming later)", false),
-    ("🔧", "Repair holes (coming later)", false),
-    ("✏", "Pen plane (coming later)", false),
-    ("✋", "Pan: middle-drag or Shift-drag", false),
+/// Tool bar: icon, tip, and the tool it picks (None: not a tool of its own).
+const TOOLS: [(&str, &str, Option<Mode>); 8] = [
+    ("⟲", "Orbit: drag to turn, right-drag to look, wheel to zoom, WASD to fly", Some(Mode::Orbit)),
+    ("📏", "Measure (coming later)", None),
+    ("⛶", "Crop box (C): keep what's inside", Some(Mode::Crop)),
+    ("✂", "Clean brush (B): paint to delete splats", Some(Mode::Brush)),
+    ("◑", "Faint & huge splats (F)", Some(Mode::Filter)),
+    ("🔧", "Repair holes (coming later)", None),
+    ("✏", "Pen plane (coming later)", None),
+    ("✋", "Pan: middle-drag or Shift-drag", None),
 ];
 
 impl App {
@@ -38,11 +40,14 @@ impl App {
             ui.put(Rect::from_center_size(rect.center() - vec2(0.0, 30.0), vec2(20.0, 20.0)), egui::Spinner::new().size(20.0).color(GLOW));
         }
 
+        // Cleanup tools take the left button when they use it (painting, a crop box dot).
+        let used = self.cleanup_input(ui, &resp, rect, ctx);
         // Mouse: left drag turns round the orbit point, right drag looks, middle (or Shift) pans, wheel zooms.
         let before = self.view.pose;
         let scale = 0.006;
         let shift = ctx.input(|i| i.modifiers.shift);
-        if resp.dragged_by(egui::PointerButton::Primary) && !shift {
+        if used {
+        } else if resp.dragged_by(egui::PointerButton::Primary) && !shift {
             let d = resp.drag_delta();
             self.view.orbit(d.x * scale, -d.y * scale);
         } else if resp.dragged_by(egui::PointerButton::Secondary) {
@@ -100,9 +105,12 @@ impl App {
         self.island(ui, rect, ctx);
         if self.stage == Stage::Viewing {
             self.toolbar(ui, rect);
-            let hint = match self.through {
-                Some(i) => format!("Viewing {} · I sets or removes a keyframe at {} · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
-                None => "Drag to turn · right-drag to look · wheel to zoom · WASD QE to fly · Shift faster".into(),
+            self.cleanup_panel(ui, rect, ctx);
+            let hint = match (self.mode, self.through) {
+                (Mode::Brush, _) => "Paint to delete · Alt brings back · [ ] size · right-drag to look · Ctrl Z undo".into(),
+                (Mode::Crop, _) => "Drag a dot to move that side · drag elsewhere to turn · Ctrl Z undo".into(),
+                (_, Some(i)) => format!("Viewing {} · I sets or removes a keyframe at {} · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
+                _ => "Drag to turn · right-drag to look · wheel to zoom · WASD QE to fly · Shift faster".into(),
             };
             let galley = painter.layout_no_wrap(hint, FontId::monospace(11.0), MUTED);
             let at = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 20.0), galley.size() + vec2(20.0, 8.0));
@@ -175,7 +183,10 @@ impl App {
             let text = if self.stage == Stage::Training {
                 self.training.as_ref().map_or(String::new(), |t| format!("{} splats · step {}", theme::splats(t.last.splats), theme::n(t.last.iter as u64)))
             } else {
-                format!("{} splats", theme::splats(self.splat_count))
+                match self.clean.as_ref().map(|c| c.edits.removed()).filter(|n| *n > 0) {
+                    Some(n) if self.cleanup_dirty() => format!("{} splats · {} deleted, unsaved", theme::splats(self.splat_count - n as u32), theme::splats(n as u32)),
+                    _ => format!("{} splats", theme::splats(self.splat_count)),
+                }
             };
             p.text(pos2(r.left() + 30.0, r.center().y), Align2::LEFT_CENTER, text, FontId::proportional(12.0), Color32::WHITE);
             let right = match self.through {
@@ -192,15 +203,21 @@ impl App {
         let bg = Rect::from_min_size(pos2(x - 4.0, y - 4.0), vec2(44.0, TOOLS.len() as f32 * 40.0 + 8.0));
         ui.painter().rect_filled(bg, CornerRadius::same(12), Color32::from_rgba_unmultiplied(17, 20, 23, 230));
         ui.painter().rect_stroke(bg, CornerRadius::same(12), Stroke::new(1.0, LINE), StrokeKind::Inside);
-        for (i, (icon, tip, on)) in TOOLS.iter().enumerate() {
+        for (i, (icon, tip, tool)) in TOOLS.iter().enumerate() {
             let r = Rect::from_min_size(pos2(x, y), vec2(36.0, 36.0));
-            let resp = ui.interact(r, Id::new(("tool", i)), Sense::hover()).on_hover_text(*tip);
-            if i == 0 {
+            let resp = ui.interact(r, Id::new(("tool", i)), if tool.is_some() { Sense::click() } else { Sense::hover() }).on_hover_text(*tip);
+            if let Some(m) = tool
+                && resp.clicked()
+            {
+                self.set_mode(*m);
+            }
+            let active = *tool == Some(self.mode);
+            if active {
                 ui.painter().rect_filled(r, CornerRadius::same(9), GLOW.linear_multiply(0.16));
             } else if resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::same(9), Color32::from_white_alpha(10));
             }
-            let color = if i == 0 { GLOW } else if *on { TEXT } else { FAINT };
+            let color = if active { GLOW } else if tool.is_some() { TEXT } else { FAINT };
             ui.painter().text(r.center(), Align2::CENTER_CENTER, *icon, FontId::proportional(17.0), color);
             y += 40.0;
         }
@@ -398,6 +415,29 @@ impl App {
         let (i, one, space, save, esc) = ctx.input(|i| {
             (i.key_pressed(Key::I), i.key_pressed(Key::Num1), i.key_pressed(Key::Space), i.modifiers.command && i.key_pressed(Key::S), i.key_pressed(Key::Escape))
         });
+        // Cleanup: Ctrl Z undo, Ctrl Shift Z or Ctrl Y redo, C / B / F pick a tool (again: Orbit).
+        let (undo, redo, crop, brush, filter) = ctx.input(|i| {
+            let cmd = i.modifiers.command;
+            (
+                cmd && !i.modifiers.shift && i.key_pressed(Key::Z),
+                cmd && (i.modifiers.shift && i.key_pressed(Key::Z) || i.key_pressed(Key::Y)),
+                !cmd && i.key_pressed(Key::C),
+                !cmd && i.key_pressed(Key::B),
+                !cmd && i.key_pressed(Key::F),
+            )
+        });
+        if undo || redo {
+            self.undo(ctx, redo);
+        }
+        for (pressed, m) in [(crop, Mode::Crop), (brush, Mode::Brush), (filter, Mode::Filter)] {
+            if pressed {
+                self.set_mode(m);
+            }
+        }
+        if esc && self.mode != Mode::Orbit {
+            self.set_mode(Mode::Orbit);
+            return;
+        }
         if save {
             self.save_project(ctx);
         }

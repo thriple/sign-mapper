@@ -12,6 +12,8 @@ pub enum Req {
     Load(PathBuf),
     /// Show these splats (live training).
     Set(Splats),
+    /// Show only the splats marked true (cleanup); None shows them all.
+    Mask(Option<std::sync::Arc<Vec<bool>>>),
     /// Draw a picture; `tag` comes back with it.
     Draw { camera: Camera, size: UVec2, tag: u64 },
     /// Draw one picture for someone else (a video frame); never skipped.
@@ -55,25 +57,41 @@ impl Renderer {
 
 async fn serve(rx: Receiver<Req>, tx: Sender<Reply>, wake: impl Fn()) {
     let device = memap_splat::device().await;
+    // Everything loaded, and what is shown (with cleanup's deleted splats left out).
+    let mut full: Option<Splats> = None;
     let mut splats: Option<Splats> = None;
     while let Ok(first) = rx.recv() {
-        // Take everything queued; only the newest splats and newest picture of each tag matter.
+        // Take everything queued; only the newest splats, newest mask and newest picture of each
+        // tag matter.
         let mut reqs = vec![first];
         reqs.extend(rx.try_iter());
         let mut draws: Vec<(Camera, UVec2, u64)> = Vec::new();
+        let mut pending: Option<Option<std::sync::Arc<Vec<bool>>>> = None;
         for req in reqs {
             match req {
-                Req::Load(path) => match load(&path, &device).await {
-                    Ok((s, center, radius)) => {
-                        let _ = tx.send(Reply::Loaded { splats: s.num_splats(), center, radius });
-                        splats = Some(s);
+                Req::Load(path) => {
+                    pending = None;
+                    match load(&path, &device).await {
+                        Ok((s, center, radius)) => {
+                            let _ = tx.send(Reply::Loaded { splats: s.num_splats(), center, radius });
+                            full = Some(s.clone());
+                            splats = Some(s);
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Reply::Failed(format!("{e:#}")));
+                        }
                     }
-                    Err(e) => {
-                        let _ = tx.send(Reply::Failed(format!("{e:#}")));
-                    }
-                },
-                Req::Set(s) => splats = Some(s),
+                }
+                Req::Set(s) => {
+                    pending = None;
+                    full = Some(s.clone());
+                    splats = Some(s);
+                }
+                Req::Mask(mask) => pending = Some(mask),
                 Req::Frame { camera, size, reply } => {
+                    if let Some(m) = pending.take() {
+                        splats = masked(&full, m);
+                    }
                     let rgba = match &splats {
                         Some(s) => draw(s.clone(), &camera, size).await,
                         None => vec![0; (size.x * size.y * 4) as usize],
@@ -86,6 +104,9 @@ async fn serve(rx: Receiver<Req>, tx: Sender<Reply>, wake: impl Fn()) {
                 }
             }
         }
+        if let Some(m) = pending.take() {
+            splats = masked(&full, m);
+        }
         for (camera, size, _) in draws {
             let rgba = match &splats {
                 Some(s) => draw(s.clone(), &camera, size).await,
@@ -95,6 +116,29 @@ async fn serve(rx: Receiver<Req>, tx: Sender<Reply>, wake: impl Fn()) {
         }
         wake();
     }
+}
+
+/// What to show of `full` with `mask` (None: all of it; nothing kept: nothing).
+fn masked(full: &Option<Splats>, mask: Option<std::sync::Arc<Vec<bool>>>) -> Option<Splats> {
+    let f = full.as_ref()?;
+    match mask {
+        Some(m) if m.len() == f.num_splats() as usize && !m.contains(&true) => None,
+        Some(m) if m.len() == f.num_splats() as usize => Some(kept(f.clone(), &m)),
+        _ => Some(f.clone()),
+    }
+}
+
+/// Only the splats marked true in `keep`.
+fn kept(mut s: Splats, keep: &[bool]) -> Splats {
+    use burn::tensor::{Int, Tensor, TensorData};
+    let idx: Vec<i32> = keep.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i as i32).collect();
+    let n = idx.len();
+    let idx: Tensor<1, Int> = Tensor::from_data(TensorData::new(idx, [n]), &s.device());
+    s.transforms = s.transforms.map(|t| t.select(0, idx.clone()));
+    s.sh_coeffs = s.sh_coeffs.map(|c| c.select(0, idx.clone()));
+    s.raw_opacities = s.raw_opacities.map(|o| o.select(0, idx.clone()));
+    s.min_scale = s.min_scale.map(|m| m.select(0, idx));
+    s
 }
 
 pub const BACKGROUND: Vec3 = Vec3::new(0.043, 0.051, 0.059);
