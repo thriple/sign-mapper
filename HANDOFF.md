@@ -18,7 +18,13 @@ _Last updated: 2026-12-17_
 - Scan 28 on Windows: Preparing should finish now; is photo alignment still slow (about 1 minute expected for 3,600 pairs)?
 - Still open from before: the 0.7× zoom in the desktop window; lens distortion (focal scale about 0.963 on every scan).
 
-**Ideas not taken from Spirula Studio** (GPLv3, ideas only): projective depth for far outdoor splats (move a splat along its view ray with its size), flatter-surface regularisers, densification score fixes. See the chat summary in DECISIONS.md 2026-12-17 "Blur-tolerant loss".
+**Not built yet: Ready-screen pieces from the desktop mockup** (the mockup artifact, "Memap Desktop" with the tree scan's numbers; the user will pass it on). The window's Scan contents card (`native/memap-desktop-gui/src/app.rs`, `ui_setup` / `scan_contents`) has the stats grid and log only. Missing:
+- **Point cloud preview**: a box above the stats drawing the scan's points ("Fused points, 33,061 · preview"), slowly turning. The points are already in the view's `project/` folder (`points.fused.bin` / `colors.fused.bin`, else `points.bin` / `colors.bin`); read them in the window and project them on the CPU like `edit.rs`'s `Projector` (no Kotlin needed).
+- **Depth confidence chart** (shares of depth readings in bands none / 1-59 / 60-119 / 120-199 / 200+, coloured like the phone's heatmap) and a **Sure depth %** stat. Needs `--prepare` (desktop `Pipeline`) to count readings per band from the depth frames and write them to `stats.json`.
+- **Header line** at the card's top right: scan kind, depth range and sky, e.g. "Outdoor · depth to 8 m · sky found" (currently just the scan name).
+- **Time estimate** under the quality picker, e.g. "15,000 steps · about 9 min on an RTX 3050" (currently steps only).
+
+ (GPLv3, ideas only): projective depth for far outdoor splats (move a splat along its view ray with its size), flatter-surface regularisers, densification score fixes. See the chat summary in DECISIONS.md 2026-12-17 "Blur-tolerant loss".
 
 **Test tooling here**: the desktop window runs under Xvfb + lavapipe (INDEX.md); use `LANG=C.UTF-8` or Java writes "?" in folder names. Training comparisons: `memap-splat-train <project> <out> <json>` with `max-resolution` 320, `eval-split-every` 4 (about 10 min for 1,200 steps on scan 11).
 
