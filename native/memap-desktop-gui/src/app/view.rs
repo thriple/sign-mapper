@@ -22,7 +22,7 @@ const TOOLS: [(&str, &str, Option<Mode>); 8] = [
 
 impl App {
     /// The splat canvas with its overlays; handles the mouse and keys for moving the view.
-    fn canvas(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+    pub(super) fn canvas(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let rect = ui.available_rect_before_wrap();
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
