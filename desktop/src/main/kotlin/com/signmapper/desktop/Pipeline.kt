@@ -149,6 +149,10 @@ class Pipeline(
                 .put("flat", scan.info.flat).put("depthFrames", File(work, "depth").listFiles()?.count { it.name.endsWith(".depth") } ?: 0)
                 .put("capturedPoints", (File(work, "points.full.bin").takeIf { it.exists() } ?: File(work, "points.bin")).let { if (it.exists()) java.io.DataInputStream(it.inputStream().buffered()).use { s -> s.readInt() } else 0 })
                 .put("stills", Stills.read(work).size).put("photos", scan.info.photos.size).put("pins", scan.info.pins.size)
+            depthBands(File(work, "depth"))?.let { b ->
+                stats.put("depthBands", org.json.JSONArray(b.map { it.toDouble() })).put("sureDepth", b[4].toDouble())
+            }
+            stats.put("depthTo", com.signmapper.app.geo.ScanRefine.maxDepthMm(work) / 1000.0)
             val frames = scan.keyframes()
             if (frames.size >= 2) stats.put("seconds", (frames.maxOf { it.timestampNs } - frames.minOf { it.timestampNs }) / 1e9)
             refineShare = 0.97f
@@ -168,6 +172,31 @@ class Pipeline(
         } finally {
             work.deleteRecursively()
         }
+    }
+
+    /**
+     * Shares of the depth readings in [dir]'s depth frames by confidence: none (0), 1-59, 60-119,
+     * 120-199, 200+ (the window's Depth confidence chart; 200+ is "sure"). Every 2nd pixel each way.
+     */
+    internal fun depthBands(dir: File): FloatArray? {
+        val counts = LongArray(5)
+        dir.listFiles { f -> f.name.endsWith(".depth") }?.forEach { f ->
+            val d = runCatching { com.signmapper.app.geo.DepthImage.fromBytes(f.readBytes()) }.getOrNull() ?: return@forEach
+            for (y in 0 until d.height step 2) for (x in 0 until d.width step 2) {
+                val i = y * d.width + x
+                val c = d.conf[i].toInt() and 0xFF
+                val band = when {
+                    c == 0 || d.mm[i].toInt() == 0 -> 0
+                    c < 60 -> 1
+                    c < 120 -> 2
+                    c < 200 -> 3
+                    else -> 4
+                }
+                counts[band]++
+            }
+        }
+        val total = counts.sum()
+        return if (total == 0L) null else FloatArray(5) { counts[it].toFloat() / total }
     }
 
     /** A plain coloured point PLY (x y z, red green blue; grey where there is no colour). */

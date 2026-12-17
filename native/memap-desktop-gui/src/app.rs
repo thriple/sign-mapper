@@ -105,8 +105,10 @@ pub struct App {
     center: Vec3,
     radius: f32,
     reset_view: bool,
-    /// Ready with the scan's points shown above the cards (project/preview.ply).
-    preview: bool,
+    /// The scan's points in the Scan contents card (Ready).
+    points: Option<points::Preview>,
+    /// Training speed on this computer (steps per second), from the last finished run.
+    speed: Option<f32>,
 
     cams: Vec<Cam>,
     /// Viewing through this camera (None: the default view).
@@ -180,7 +182,8 @@ impl App {
             center: Vec3::ZERO,
             radius: 2.0,
             reset_view: true,
-            preview: false,
+            points: None,
+            speed: cc.storage.and_then(|s| s.get_string("speed")).and_then(|v| v.parse().ok()),
             cams: Vec::new(),
             through: None,
             last_cam: None,
@@ -257,7 +260,7 @@ impl App {
             self.prep_started = Instant::now();
             self.stage = Stage::Preparing;
             self.shown_ready = None;
-            self.preview = false;
+            self.points = None;
             let parent = self.out_parent.clone().or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
             self.run_tool(ctx, vec!["--prepare".into(), path.display().to_string(), parent.display().to_string()], Step::Prepare);
         }
@@ -285,16 +288,9 @@ impl App {
         } else {
             self.stage = Stage::Ready;
             self.shown_ready = None;
-            // The scan's points above the cards, until splats are made.
-            self.tex = None;
-            self.preview = match preview_ply(&folder.project()) {
-                Some(p) => {
-                    self.reset_view = true;
-                    self.render.send(Req::Load(p));
-                    true
-                }
-                None => false,
-            };
+            // The scan's points in the Scan contents card, until splats are made.
+            let fused = self.stats["fusedPoints"].as_f64().unwrap_or(0.0) > 0.0;
+            self.points = points::Preview::load(&folder.project(), fused);
         }
         self.folder = Some(folder);
     }
@@ -309,7 +305,7 @@ impl App {
             args.push("--no-stills".into());
         }
         self.say("Writing the training inputs");
-        self.preview = false;
+        self.points = None;
         self.prep_started = Instant::now();
         self.stage = Stage::Training;
         self.tex = None;
@@ -395,6 +391,11 @@ impl App {
                 let mut runs = f.runs().filter(|_| t.more).unwrap_or(Runs { version: 1, max_splats: t.max, runs: Vec::new() });
                 runs.max_splats = t.max;
                 runs.runs.push(Run { kind: t.kind.clone(), steps: t.total - t.from, seconds: t.last.elapsed.as_secs_f32(), splats: t.last.splats });
+                // This computer's speed, for the next estimate under Quality.
+                let secs = t.last.elapsed.as_secs_f32();
+                if secs > 10.0 && t.total > t.from {
+                    self.speed = Some((t.total - t.from) as f32 / secs);
+                }
                 let _ = f.save_runs(&runs);
                 let mut loss = if t.more { f.loss() } else { Vec::new() };
                 loss.extend(t.loss.iter().copied());
@@ -631,20 +632,8 @@ impl App {
         let card_w = (w - 24.0) / 2.0;
         let x0 = full.center().x - w / 2.0;
         let left_x = egui::lerp(full.center().x - card_w / 2.0..=x0, k);
-        let mut top = full.top() + 28.0;
-        let mut h = (full.height() - 56.0).max(300.0);
-        // The scan's points on top, the cards below (Ready, once the points are loading).
-        if self.preview && ready {
-            let cards = (full.height() * 0.45).clamp(330.0, 430.0);
-            let view = Rect::from_min_max(pos2(x0, top), pos2(x0 + w, full.bottom() - 28.0 - cards - 16.0));
-            if view.height() > 120.0 {
-                let mut c = ui.new_child(UiBuilder::new().max_rect(view));
-                c.set_clip_rect(view);
-                self.canvas(&mut c, &ctx);
-                top = view.bottom() + 16.0;
-                h = cards;
-            }
-        }
+        let top = full.top() + 28.0;
+        let h = (full.height() - 56.0).max(300.0);
 
         let left = Rect::from_min_size(pos2(left_x, top), vec2(card_w, h));
         let mut child = ui.new_child(UiBuilder::new().max_rect(left));
@@ -667,10 +656,12 @@ impl App {
     fn scan_contents(&mut self, ui: &mut Ui) {
         let s = &self.stats;
         let name = s["name"].as_str().map(str::to_owned).or_else(|| self.folder.as_ref().map(|f| f.name())).unwrap_or_default();
+        // Once prepared: the scan kind, its depth range and the sky, e.g. "Outdoor · depth to 8 m · sky found".
+        let header = if self.stage == Stage::Preparing { name } else { scan_kind(s) };
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("SCAN CONTENTS").size(12.0).color(MUTED).extra_letter_spacing(1.6));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(name).color(TEXT));
+                ui.label(egui::RichText::new(header).monospace().size(12.0).color(MUTED));
             });
         });
         ui.add_space(10.0);
@@ -695,6 +686,17 @@ impl App {
                 self.tool_cancelled = true;
             }
         } else {
+            // The scan's points, slowly turning.
+            if let Some(pv) = &self.points {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), (ui.available_height() * 0.42).clamp(160.0, 300.0)), Sense::hover());
+                points::frame(ui, r);
+                let t = ui.input(|i| i.time) as f32;
+                pv.draw(ui, r.shrink(8.0), t * 0.25);
+                let what = if s["fusedPoints"].as_f64().unwrap_or(0.0) > 0.0 { "Fused points" } else { "Points" };
+                points::caption(ui, r, &format!("{what}, {} · preview", theme::n(pv.total as u64)));
+                ui.ctx().request_repaint();
+                ui.add_space(14.0);
+            }
             let num = |k: &str| s[k].as_f64();
             let mut rows: Vec<(&str, String)> = Vec::new();
             let int = |v: Option<f64>| v.map(|v| theme::n(v.round() as u64));
@@ -710,6 +712,12 @@ impl App {
             if let Some(v) = int(num("fusedPoints")) {
                 rows.push(("Fused points", v));
             }
+            if let Some(v) = num("sureDepth") {
+                rows.push(("Sure depth", format!("{:.0}%", v * 100.0)));
+            }
+            if let Some(v) = int(num("farFill")).filter(|_| num("farFill").unwrap_or(0.0) > 0.0) {
+                rows.push(("Far fill", v));
+            }
             if let Some(v) = int(num("placesSeenAgain")) {
                 rows.push(("Places seen again", v));
             }
@@ -722,24 +730,31 @@ impl App {
             if let (Some(a), Some(b)) = (num("photoBeforePx"), num("photoAfterPx")) {
                 rows.push(("Photo match", format!("{a:.1} → {b:.2} px")));
             }
-            if let Some(v) = int(num("farFill")).filter(|_| num("farFill").unwrap_or(0.0) > 0.0) {
-                rows.push(("Far fill", v));
-            }
             if let Some(v) = int(num("stills")).filter(|_| num("stills").unwrap_or(0.0) > 0.0) {
                 rows.push(("12 MP stills", v));
             }
             if let Some(v) = num("seconds") {
                 rows.push(("Scan length", theme::clock(v as f32)));
             }
-            egui::Grid::new("stats").num_columns(2).spacing([24.0, 8.0]).show(ui, |ui| {
+            // Four to a row, each a small label over its value.
+            let col = (ui.available_width() / 4.0).floor();
+            egui::Grid::new("stats").num_columns(4).min_col_width(col - 8.0).spacing([8.0, 10.0]).show(ui, |ui| {
                 for (i, (k, v)) in rows.iter().enumerate() {
-                    ui.label(egui::RichText::new(*k).color(MUTED));
-                    ui.label(egui::RichText::new(v).monospace());
-                    if i % 2 == 1 {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(egui::RichText::new(*k).size(11.5).color(MUTED));
+                        ui.label(egui::RichText::new(v).monospace().size(15.0).color(TEXT));
+                    });
+                    if i % 4 == 3 {
                         ui.end_row();
                     }
                 }
             });
+            if let Some(b) = s["depthBands"].as_array().filter(|b| b.len() == 5) {
+                ui.add_space(8.0);
+                let shares: Vec<f64> = b.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect();
+                points::chart(ui, &shares);
+            }
             ui.add_space(12.0);
         }
         ui.separator();
@@ -756,7 +771,7 @@ impl App {
             self.limit = QUALITIES[picked].2;
         }
         let (_, steps, _) = QUALITIES[self.quality];
-        ui.label(egui::RichText::new(format!("{} steps", theme::n(steps as u64))).color(FAINT).size(12.0));
+        ui.label(egui::RichText::new(estimate(steps, self.speed)).monospace().color(FAINT).size(12.0));
         ui.add_space(12.0);
         ui.label(egui::RichText::new("Splat limit").color(MUTED));
         ui.horizontal(|ui| {
@@ -950,9 +965,58 @@ impl App {
     }
 }
 
-/// The points shown before training: written by Prepare; older views have the phone's points.ply.
-fn preview_ply(project: &Path) -> Option<PathBuf> {
-    ["preview.ply", "points.ply"].iter().map(|n| project.join(n)).find(|p| p.is_file())
+/// "Outdoor · depth to 8 m · sky found" from stats.json.
+fn scan_kind(s: &serde_json::Value) -> String {
+    let outdoor = s["outdoor"].as_bool().unwrap_or(false);
+    let kind = if s["flat"].as_bool().unwrap_or(false) { "Flat" } else if outdoor { "Outdoor" } else { "Indoor" };
+    let to = s["depthTo"].as_f64().unwrap_or(if outdoor { 8.0 } else { 5.0 });
+    let mut t = format!("{kind} · depth to {to:.0} m");
+    if outdoor {
+        t += if s["sky"].as_bool().unwrap_or(false) { " · sky found" } else { " · no sky" };
+    }
+    t
+}
+
+/// "15,000 steps · about 9 min on the RTX 3050": from this computer's last run, else a rough guess
+/// from the kind of graphics card.
+fn estimate(steps: u32, speed: Option<f32>) -> String {
+    let card = memap_splat::adapter_name().map(short_card);
+    let guess = card.as_deref().map_or(8.0, |c| {
+        let c = c.to_lowercase();
+        if c.contains("llvmpipe") || c.contains("lavapipe") || c.contains("swiftshader") || c.contains("software") {
+            0.5
+        } else if c.contains("rtx") || c.contains("radeon rx") || c.contains("arc a") {
+            28.0
+        } else if c.contains("apple") {
+            15.0
+        } else {
+            8.0
+        }
+    });
+    let measured = speed.filter(|v| *v > 0.0);
+    let secs = steps as f32 / measured.unwrap_or(guess);
+    let mut t = format!("{} steps · {} {}", theme::n(steps as u64), if measured.is_some() { "about" } else { "roughly" }, minutes(secs));
+    if let Some(c) = card {
+        t += &format!(" on the {c}");
+    }
+    t
+}
+
+fn minutes(secs: f32) -> String {
+    if secs < 90.0 { "1 min".into() } else if secs < 5400.0 { format!("{:.0} min", secs / 60.0) } else { format!("{:.1} h", secs / 3600.0) }
+}
+
+/// "NVIDIA GeForce RTX 3050 Laptop GPU" -> "RTX 3050 Laptop GPU".
+fn short_card(name: &str) -> String {
+    let mut n = name.to_string();
+    for w in ["NVIDIA ", "GeForce ", "AMD ", "(R)", "(TM)", "Intel "] {
+        n = n.replace(w, "");
+    }
+    // "llvmpipe (LLVM 20.1.2, 256 bits)" -> "llvmpipe".
+    if let Some(i) = n.find(" (") {
+        n.truncate(i);
+    }
+    n.trim().to_string()
 }
 
 fn init_ply(project: &Path) -> Option<PathBuf> {
@@ -1114,4 +1178,5 @@ fn rounded_outline(r: Rect, rad: f32) -> Vec<Pos2> {
 }
 
 mod clean;
+mod points;
 mod view;

@@ -144,13 +144,20 @@ fn burn_options() -> RuntimeOptions {
 }
 
 static DEVICE: std::sync::OnceLock<burn::tensor::Device> = std::sync::OnceLock::new();
+static ADAPTER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The graphics card's name, once [device] has set it up (e.g. "NVIDIA GeForce RTX 3050").
+pub fn adapter_name() -> Option<&'static str> {
+    ADAPTER.get().map(String::as_str)
+}
 
 /// The GPU device (Vulkan on Android), set up once per process.
 pub async fn device() -> burn::tensor::Device {
     if let Some(d) = DEVICE.get() {
         return d.clone();
     }
-    burn_wgpu::init_setup_async::<AutoGraphicsApi>(&WgpuDevice::default(), burn_options()).await;
+    let setup = burn_wgpu::init_setup_async::<AutoGraphicsApi>(&WgpuDevice::default(), burn_options()).await;
+    let _ = ADAPTER.set(setup.adapter.get_info().name);
     let d: burn::tensor::Device = WgpuDevice::default().into();
     let _ = DEVICE.set(d.clone());
     DEVICE.get().cloned().unwrap_or(d)
