@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "memap-splat",
+    "memap-desktop-gui",
     "crates/brush-async",
     "crates/brush-cube",
     "crates/brush-dataset",

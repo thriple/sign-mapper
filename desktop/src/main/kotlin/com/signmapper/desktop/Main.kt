@@ -31,10 +31,18 @@ import kotlin.concurrent.thread
  * Memap Desktop. With no arguments, a small window: pick a scan zip, a quality and Go.
  * For testing: `--cli <scan.zip> <output parent folder> [quick|good|best] [--no-train]`, and
  * `--more <view folder> <steps> [--no-grow] [--max <splats>]` to train a view's splats more.
+ * The new window runs `--prepare <zip> <out parent>`, `--inputs <view> [--no-stills]` and `--export <view>`.
  */
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "--cli") return cli(args.drop(1))
     if (args.firstOrNull() == "--more") return cliMore(args.drop(1))
+    // For the new window (memap-desktop-gui), which runs these and reads their output lines.
+    val tool = Pipeline(::println, { println("PROGRESS %.4f".format(java.util.Locale.ROOT, it)) }, { false })
+    when (args.firstOrNull()) {
+        "--prepare" -> return run { tool.prepare(File(args[1]), File(args[2])) }
+        "--inputs" -> return tool.inputs(File(args[1]), "--no-stills" !in args)
+        "--export" -> return tool.exportView(File(args[1]))
+    }
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
     SwingUtilities.invokeLater { Window().isVisible = true }
 }

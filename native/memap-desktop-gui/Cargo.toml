@@ -1,0 +1,27 @@
+[package]
+name = "memap-desktop-gui"
+description = "Memap Desktop's window: prepare a scan, train splats with a live view, view them, camera paths and video."
+edition.workspace = true
+version = "0.1.0"
+license = "Apache-2.0"
+
+[[bin]]
+name = "memap-desktop-gui"
+path = "src/main.rs"
+
+[dependencies]
+memap-splat.path = "../memap-splat"
+brush-render.path = "../crates/brush-render"
+brush-serde.path = "../crates/brush-serde"
+brush-train.path = "../crates/brush-train"
+burn.workspace = true
+egui.workspace = true
+eframe.workspace = true
+glam.workspace = true
+anyhow.workspace = true
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["rt", "fs", "io-util"] }
+log.workspace = true
+env_logger.workspace = true
+rfd = "0.15"

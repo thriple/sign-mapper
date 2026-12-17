@@ -170,6 +170,17 @@ pub async fn train(
     settings: &Settings,
     progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<Outcome> {
+    train_with(dataset_dir, out_dir, settings, &mut |p, _| progress(p)).await
+}
+
+/// [`train`], also handing the splats after each step to `progress` (Memap Desktop shows them live;
+/// cloning them is cheap, the data stays on the GPU).
+pub async fn train_with(
+    dataset_dir: &Path,
+    out_dir: &Path,
+    settings: &Settings,
+    progress: &mut dyn FnMut(Progress, &Splats) -> bool,
+) -> Result<Outcome> {
     let device = device().await;
     device.seed(settings.run.seed);
     tokio::fs::create_dir_all(out_dir)
@@ -270,13 +281,16 @@ pub async fn train(
             write_ply(&splats, out_dir, CHECKPOINT_NAME, up_axis, units).await?;
         }
 
-        let keep_going = progress(Progress {
-            iter,
-            total,
-            splats: splats.num_splats(),
-            elapsed,
-            eval: last_eval,
-        });
+        let keep_going = progress(
+            Progress {
+                iter,
+                total,
+                splats: splats.num_splats(),
+                elapsed,
+                eval: last_eval,
+            },
+            &splats,
+        );
         if !keep_going && !last {
             write_ply(&splats, out_dir, CHECKPOINT_NAME, up_axis, units).await?;
             return Ok(Outcome::Cancelled);

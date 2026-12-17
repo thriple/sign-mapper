@@ -52,6 +52,9 @@ class Pipeline(
     private val progress: (Float) -> Unit,
     private val cancelled: () -> Boolean,
 ) {
+    /** What preparing found, for the new window's Scan contents card (written as project/stats.json). */
+    val stats = JSONObject()
+
     /**
      * Makes the 3D view of [zip] in a new folder inside [outParent] and returns it. Trains with
      * [trainer] (the memap-splat-train program) when given; otherwise uses the phone's splats, if any.
@@ -129,6 +132,52 @@ class Pipeline(
         progress(1f)
         log("Done: ${out.path}")
         return out
+    }
+
+    /**
+     * For the new window: unzips and refines [zip] (as [run] does before training) into a new view
+     * folder in [outParent], keeping only its project folder (with stats.json); returns the view folder.
+     * Training inputs are written later by [inputs], once the settings are chosen.
+     */
+    fun prepare(zip: File, outParent: File): File {
+        val work = Files.createTempDirectory("memap-").toFile()
+        try {
+            log("Opening ${zip.name}")
+            val scan = ScanFolder.unzip(zip, work)
+            stats.put("name", scan.info.name).put("outdoor", JSONObject(File(work, "scan.json").readText()).optBoolean("outdoor", false))
+                .put("flat", scan.info.flat).put("depthFrames", File(work, "depth").listFiles()?.count { it.name.endsWith(".depth") } ?: 0)
+                .put("capturedPoints", (File(work, "points.full.bin").takeIf { it.exists() } ?: File(work, "points.bin")).let { if (it.exists()) java.io.DataInputStream(it.inputStream().buffered()).use { s -> s.readInt() } else 0 })
+                .put("stills", Stills.read(work).size).put("photos", scan.info.photos.size).put("pins", scan.info.pins.size)
+            val frames = scan.keyframes()
+            if (frames.size >= 2) stats.put("seconds", (frames.maxOf { it.timestampNs } - frames.minOf { it.timestampNs }) / 1e9)
+            refine(scan)
+            checkCancelled()
+            val prep = prepared(scan)
+            stats.put("keyframes", prep.frames.size).put("points", prep.points.size / 3)
+            val out = freshFolder(outParent, safeName(scan.info.name))
+            val dir = File(out, PROJECT_FOLDER)
+            keepProject(scan.dir, dir)
+            File(dir, "stats.json").writeText(stats.toString(2))
+            log("Ready to generate splats.")
+            println("VIEW " + out.absolutePath)
+            return out
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    /** Writes the training inputs into [view]'s project folder; [stills]: train on the 12 MP stills too. */
+    fun inputs(view: File, stills: Boolean) {
+        val scan = ScanFolder(File(view, PROJECT_FOLDER))
+        val prep = prepared(scan)
+        writeInputs(scan, prep.frames, prep.points, prep.colors, stills)
+    }
+
+    /** Makes [view]'s shared 3D view again from its project folder and splats.ply (points only without splats). */
+    fun exportView(view: File) {
+        val scan = ScanFolder(File(view, PROJECT_FOLDER))
+        export(scan, prepared(scan), File(view, "splats.ply").takeIf { it.isFile }, view)
+        log("Done: ${view.path}")
     }
 
     /** The scan as the view shows it: trimmed points, then Flat Surface mode's faces when the scan uses it. */
@@ -226,13 +275,17 @@ class Pipeline(
             log("No depth frames in this zip (scan made before build 83): using the phone's points")
             return
         }
+        stats.put("placesSeenAgain", r.pictureLoops + r.nearbyLoops).put("largestCm", r.largestCm.toDouble())
         log("Refined: ${r.pictureLoops + r.nearbyLoops} links to places seen again, ${r.markerLinks} marker visits; moved up to ${"%.1f".format(r.largestCm)} cm")
         val cleaned = ScanRefine.clean(dir)
         val fused = ScanRefine.fuse(dir)
         if (cleaned >= 0) log("Cleaned: $cleaned noisy points removed")
+        if (cleaned >= 0) stats.put("cleaned", cleaned)
+        if (fused >= 0) stats.put("fusedPoints", fused)
         // Outdoor: fuzzy layer of far, less sure depth and the sky sphere (geo/Far.kt).
         ScanRefine.far(dir) { colorPicture(it) }?.let { (fuzzy, sky) ->
             log("Far fill: $fuzzy coarse points" + if (sky != null) "; sky sphere made" else "; no sky in view")
+            stats.put("farFill", fuzzy).put("sky", sky != null)
             if (sky != null) {
                 val img = BufferedImage(sky.width, sky.height, BufferedImage.TYPE_INT_RGB)
                 img.setRGB(0, 0, sky.width, sky.height, sky.px, 0, sky.width)
@@ -246,6 +299,7 @@ class Pipeline(
         log("Aligning the keyframes' photos")
         ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log)?.let { p ->
             log("Photos aligned: mismatch %.1f px to %.1f px over %d keyframe pairs (focal length x%.3f)".format(p.beforePx, p.afterPx, p.pairs, p.focalScale))
+            stats.put("photoBeforePx", p.beforePx.toDouble()).put("photoAfterPx", p.afterPx.toDouble())
         }
         val out = FloatArray(3)
         fun moved(x: Float, y: Float, z: Float, t: Float): FloatArray {
@@ -267,10 +321,10 @@ class Pipeline(
     }
 
     /** Writes the training inputs (starting splats, colour-matched keyframes, transforms.json) into the scan folder. */
-    private fun writeInputs(scan: ScanFolder, frames: List<KeyframeInfo>, pts: FloatArray, colors: IntArray?) {
+    private fun writeInputs(scan: ScanFolder, frames: List<KeyframeInfo>, pts: FloatArray, colors: IntArray?, useStills: Boolean = true) {
         val dir = scan.dir
         // Full-size stills (the 12 MP toggle) train alongside the keyframes, posed to follow them.
-        val stills = Stills.read(dir)
+        val stills = if (useStills) Stills.read(dir) else emptyList()
         log("Preparing ${frames.size} keyframes" + if (stills.isNotEmpty()) " and ${stills.size} full-size stills" else "")
         // As on the phone: at least 50k small starting splats, so close-ups don't start big and blurry.
         val init = SplatInit.Settings(minSplats = 50_000)
