@@ -33,7 +33,7 @@ impl App {
         let waiting = if self.tool.is_some() && self.training.is_none() && self.stage == Stage::Training {
             Some(format!("Writing the training inputs…  {}", theme::clock(self.prep_started.elapsed().as_secs_f32())))
         } else {
-            self.tex.is_none().then(|| "Loading the splats…".to_string())
+            self.tex.is_none().then(|| if self.stage == Stage::Ready { "Loading the points…" } else { "Loading the splats…" }.to_string())
         };
         if let Some(msg) = waiting {
             painter.text(rect.center(), Align2::CENTER_CENTER, msg, FontId::proportional(14.0), MUTED);

@@ -105,6 +105,8 @@ pub struct App {
     center: Vec3,
     radius: f32,
     reset_view: bool,
+    /// Ready with the scan's points shown above the cards (project/preview.ply).
+    preview: bool,
 
     cams: Vec<Cam>,
     /// Viewing through this camera (None: the default view).
@@ -178,6 +180,7 @@ impl App {
             center: Vec3::ZERO,
             radius: 2.0,
             reset_view: true,
+            preview: false,
             cams: Vec::new(),
             through: None,
             last_cam: None,
@@ -254,6 +257,7 @@ impl App {
             self.prep_started = Instant::now();
             self.stage = Stage::Preparing;
             self.shown_ready = None;
+            self.preview = false;
             let parent = self.out_parent.clone().or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
             self.run_tool(ctx, vec!["--prepare".into(), path.display().to_string(), parent.display().to_string()], Step::Prepare);
         }
@@ -281,6 +285,16 @@ impl App {
         } else {
             self.stage = Stage::Ready;
             self.shown_ready = None;
+            // The scan's points above the cards, until splats are made.
+            self.tex = None;
+            self.preview = match preview_ply(&folder.project()) {
+                Some(p) => {
+                    self.reset_view = true;
+                    self.render.send(Req::Load(p));
+                    true
+                }
+                None => false,
+            };
         }
         self.folder = Some(folder);
     }
@@ -295,6 +309,7 @@ impl App {
             args.push("--no-stills".into());
         }
         self.say("Writing the training inputs");
+        self.preview = false;
         self.prep_started = Instant::now();
         self.stage = Stage::Training;
         self.tex = None;
@@ -616,8 +631,20 @@ impl App {
         let card_w = (w - 24.0) / 2.0;
         let x0 = full.center().x - w / 2.0;
         let left_x = egui::lerp(full.center().x - card_w / 2.0..=x0, k);
-        let top = full.top() + 28.0;
-        let h = (full.height() - 56.0).max(300.0);
+        let mut top = full.top() + 28.0;
+        let mut h = (full.height() - 56.0).max(300.0);
+        // The scan's points on top, the cards below (Ready, once the points are loading).
+        if self.preview && ready {
+            let cards = (full.height() * 0.45).clamp(330.0, 430.0);
+            let view = Rect::from_min_max(pos2(x0, top), pos2(x0 + w, full.bottom() - 28.0 - cards - 16.0));
+            if view.height() > 120.0 {
+                let mut c = ui.new_child(UiBuilder::new().max_rect(view));
+                c.set_clip_rect(view);
+                self.canvas(&mut c, &ctx);
+                top = view.bottom() + 16.0;
+                h = cards;
+            }
+        }
 
         let left = Rect::from_min_size(pos2(left_x, top), vec2(card_w, h));
         let mut child = ui.new_child(UiBuilder::new().max_rect(left));
@@ -921,6 +948,11 @@ impl App {
             }
         }
     }
+}
+
+/// The points shown before training: written by Prepare; older views have the phone's points.ply.
+fn preview_ply(project: &Path) -> Option<PathBuf> {
+    ["preview.ply", "points.ply"].iter().map(|n| project.join(n)).find(|p| p.is_file())
 }
 
 fn init_ply(project: &Path) -> Option<PathBuf> {

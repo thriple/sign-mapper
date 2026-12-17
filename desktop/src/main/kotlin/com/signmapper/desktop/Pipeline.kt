@@ -159,6 +159,8 @@ class Pipeline(
             val out = freshFolder(outParent, safeName(scan.info.name))
             val dir = File(out, PROJECT_FOLDER)
             keepProject(scan.dir, dir)
+            // The points the view shows, for the window's preview above the cards.
+            writePreview(File(dir, PREVIEW), prep.points, prep.colors)
             File(dir, "stats.json").writeText(stats.toString(2))
             log("Ready to generate splats.")
             println("VIEW " + out.absolutePath)
@@ -166,6 +168,20 @@ class Pipeline(
         } finally {
             work.deleteRecursively()
         }
+    }
+
+    /** A plain coloured point PLY (x y z, red green blue; grey where there is no colour). */
+    internal fun writePreview(f: File, pts: FloatArray, colors: IntArray?) {
+        val n = pts.size / 3
+        val header = "ply\nformat binary_little_endian 1.0\nelement vertex $n\n" +
+            "property float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n"
+        val b = java.nio.ByteBuffer.allocate(n * 15).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until n) {
+            b.putFloat(pts[i * 3]).putFloat(pts[i * 3 + 1]).putFloat(pts[i * 3 + 2])
+            val c = colors?.getOrNull(i)?.takeIf { it != 0 } ?: 0xFF9AA0A6.toInt()
+            b.put((c shr 16).toByte()).put((c shr 8).toByte()).put(c.toByte())
+        }
+        f.outputStream().buffered().use { it.write(header.toByteArray()); it.write(b.array()) }
     }
 
     /** Writes the training inputs into [view]'s project folder; [stills]: train on the 12 MP stills too. */
@@ -507,6 +523,8 @@ class Pipeline(
     companion object {
         /** The project folder inside a view's folder. */
         const val PROJECT_FOLDER = "project"
+        /** The view's points as a plain PLY, shown above the cards before training (Memap Desktop window). */
+        const val PREVIEW = "preview.ply"
 
         /**
          * Copies the prepared scan in [work] to [dir], leaving out what Train more and the view don't
