@@ -1,0 +1,234 @@
+//! The view's pose, conversion to Brush's camera, and saved cameras with keyframes along Bezier paths.
+
+use brush_render::camera::Camera;
+use brush_render::kernels::camera_model::CameraModel;
+use glam::{Mat3, Quat, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
+
+/// Where the view is and where it looks. Scan frame: Y up. Yaw 0 looks along -Z; pitch up is positive.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pose {
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Lens in mm (full-frame equivalent, 16:9).
+    pub lens: f32,
+}
+
+impl Pose {
+    pub fn position(&self) -> Vec3 {
+        Vec3::from(self.pos)
+    }
+    pub fn forward(&self) -> Vec3 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        Vec3::new(-sy * cp, sp, -cy * cp)
+    }
+    pub fn right(&self) -> Vec3 {
+        Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin())
+    }
+    pub fn up(&self) -> Vec3 {
+        self.right().cross(self.forward())
+    }
+    /// Vertical field of view: a 16:9 frame on a full-frame sensor is 20.25 mm tall.
+    pub fn fov_y(&self) -> f32 {
+        2.0 * (10.125 / self.lens).atan()
+    }
+
+    /// Brush's camera (x right, y down, z forward) for a picture of `w` × `h`.
+    pub fn camera(&self, w: u32, h: u32) -> Camera {
+        let fov_y = self.fov_y() as f64;
+        let aspect = w as f64 / h.max(1) as f64;
+        let fov_x = 2.0 * ((fov_y / 2.0).tan() * aspect).atan();
+        let rot = Quat::from_mat3(&Mat3::from_cols(self.right(), -self.up(), self.forward()));
+        Camera::new(self.position(), rot, fov_x, fov_y, Vec2::splat(0.5), CameraModel::Pinhole)
+    }
+
+    /// Turns to look along `dir` (keeping the position).
+    pub fn look_along(&mut self, dir: Vec3) {
+        let d = dir.normalize_or(Vec3::NEG_Z);
+        self.pitch = d.y.clamp(-1.0, 1.0).asin().clamp(-LIMIT, LIMIT);
+        self.yaw = (-d.x).atan2(-d.z);
+    }
+
+}
+
+/// Pitch stays short of straight up or down.
+pub const LIMIT: f32 = 1.55;
+
+/// The window's free view: a pose plus the point it orbits.
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    pub pose: Pose,
+    /// Distance to the orbit point along the view direction.
+    pub dist: f32,
+}
+
+impl View {
+    pub fn around(center: Vec3, radius: f32) -> Self {
+        let mut pose = Pose { pos: [0.0; 3], yaw: 0.6, pitch: -0.45, lens: 24.0 };
+        let dist = radius * 1.2;
+        pose.pos = (center - pose.forward() * dist).into();
+        Self { pose, dist }
+    }
+    pub fn pivot(&self) -> Vec3 {
+        self.pose.position() + self.pose.forward() * self.dist
+    }
+    /// Turns around the orbit point.
+    pub fn orbit(&mut self, dyaw: f32, dpitch: f32) {
+        let pivot = self.pivot();
+        self.pose.yaw -= dyaw;
+        self.pose.pitch = (self.pose.pitch + dpitch).clamp(-LIMIT, LIMIT);
+        self.pose.pos = (pivot - self.pose.forward() * self.dist).into();
+    }
+    /// Turns in place.
+    pub fn look(&mut self, dyaw: f32, dpitch: f32) {
+        self.pose.yaw -= dyaw;
+        self.pose.pitch = (self.pose.pitch + dpitch).clamp(-LIMIT, LIMIT);
+    }
+    /// Moves sideways and up in the picture's plane.
+    pub fn pan(&mut self, dx: f32, dy: f32) {
+        let p = self.pose.position() - self.pose.right() * dx + self.pose.up() * dy;
+        self.pose.pos = p.into();
+    }
+    /// Moves toward the orbit point by `factor` of the distance (wheel).
+    pub fn dolly(&mut self, factor: f32) {
+        let pivot = self.pivot();
+        self.dist = (self.dist * factor).clamp(0.05, 500.0);
+        self.pose.pos = (pivot - self.pose.forward() * self.dist).into();
+    }
+    /// Moves along the view (WASD, QE: forward, right, up in metres).
+    pub fn fly(&mut self, fwd: f32, right: f32, up: f32) {
+        let p = self.pose.position() + self.pose.forward() * fwd + self.pose.right() * right + Vec3::Y * up;
+        self.pose.pos = p.into();
+    }
+    /// Looks along `dir` at the orbit point.
+    pub fn look_along(&mut self, dir: Vec3) {
+        let pivot = self.pivot();
+        self.pose.look_along(dir);
+        self.pose.pos = (pivot - self.pose.forward() * self.dist).into();
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Key {
+    /// Seconds along the path (at speed 1).
+    pub t: f32,
+    pub pose: Pose,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Cam {
+    pub name: String,
+    /// Sorted by `t`.
+    pub keys: Vec<Key>,
+    /// Where the camera is when it has no keyframes.
+    pub pose: Pose,
+    /// 0 = straight segments between keyframes, 1 = smooth curve.
+    pub smoothing: f32,
+    /// Playback speed (1 = keyframe times as set).
+    pub speed: f32,
+}
+
+impl Cam {
+    pub fn new(name: String, pose: Pose) -> Self {
+        Self { name, keys: Vec::new(), pose, smoothing: 0.5, speed: 1.0 }
+    }
+
+    /// Path length in seconds at speed 1.
+    pub fn length(&self) -> f32 {
+        self.keys.last().map_or(0.0, |k| k.t)
+    }
+
+    /// The keyframe at `t`, if one is within `tol` seconds.
+    pub fn key_near(&self, t: f32, tol: f32) -> Option<usize> {
+        self.keys.iter().position(|k| (k.t - t).abs() <= tol)
+    }
+
+    /// Sets or removes the keyframe at `t`: returns true when set.
+    pub fn toggle_key(&mut self, t: f32, pose: Pose, tol: f32) -> bool {
+        if let Some(i) = self.key_near(t, tol) {
+            self.keys.remove(i);
+            false
+        } else {
+            self.keys.push(Key { t, pose });
+            self.keys.sort_by(|a, b| a.t.total_cmp(&b.t));
+            true
+        }
+    }
+
+    /// The pose at `t` seconds (speed 1): a cubic Bezier through the keyframes, the handles a third
+    /// of the way to the neighbours' tangent (Catmull-Rom) scaled by smoothing.
+    pub fn at(&self, t: f32) -> Pose {
+        let k = &self.keys;
+        match k.len() {
+            0 => return self.pose,
+            1 => return k[0].pose,
+            _ => {}
+        }
+        if t <= k[0].t {
+            return k[0].pose;
+        }
+        if t >= k[k.len() - 1].t {
+            return k[k.len() - 1].pose;
+        }
+        let i = k.windows(2).position(|w| t >= w[0].t && t <= w[1].t).unwrap_or(0);
+        let (a, b) = (&k[i], &k[i + 1]);
+        let u = if b.t > a.t { (t - a.t) / (b.t - a.t) } else { 0.0 };
+        let prev = if i > 0 { &k[i - 1] } else { a };
+        let next = if i + 2 < k.len() { &k[i + 2] } else { b };
+        let v = |p: &Pose| [p.pos[0], p.pos[1], p.pos[2], p.yaw, p.pitch, p.lens];
+        let (pa, pb, pp, pn) = (v(&a.pose), v(&b.pose), v(&prev.pose), v(&next.pose));
+        let mut out = [0.0f32; 6];
+        let s = self.smoothing / 3.0;
+        for j in 0..6 {
+            // Angles: take the short way round from a.
+            let fix = |x: f32| if j == 3 { pa[3] + wrap(x - pa[3]) } else { x };
+            let (p0, p3, pm, pq) = (pa[j], fix(pb[j]), fix(pp[j]), fix(pn[j]));
+            let c1 = p0 + (p3 - pm) * s;
+            let c2 = p3 - (pq - p0) * s;
+            let w = 1.0 - u;
+            out[j] = w * w * w * p0 + 3.0 * w * w * u * c1 + 3.0 * w * u * u * c2 + u * u * u * p3;
+        }
+        Pose { pos: [out[0], out[1], out[2]], yaw: out[3], pitch: out[4].clamp(-LIMIT, LIMIT), lens: out[5].max(8.0) }
+    }
+}
+
+fn wrap(a: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    (a + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pose(x: f32, yaw: f32) -> Pose {
+        Pose { pos: [x, 0.0, 0.0], yaw, pitch: 0.0, lens: 24.0 }
+    }
+
+    #[test]
+    fn path_passes_through_keys_and_wraps_angles() {
+        let mut c = Cam::new("Camera 1".into(), pose(0.0, 0.0));
+        assert!(c.toggle_key(0.0, pose(0.0, 3.0), 0.05));
+        assert!(c.toggle_key(2.0, pose(2.0, -3.0), 0.05));
+        assert!(c.toggle_key(4.0, pose(4.0, -2.5), 0.05));
+        assert_eq!(c.at(2.0).pos, [2.0, 0.0, 0.0]);
+        // 3.0 to -3.0 goes the short way, through pi.
+        let mid = c.at(1.0).yaw;
+        assert!(mid > 3.0 || mid < -3.0, "{mid}");
+        assert!(!c.toggle_key(2.02, pose(0.0, 0.0), 0.05));
+        assert_eq!(c.keys.len(), 2);
+    }
+
+    #[test]
+    fn camera_looks_forward() {
+        let p = Pose { pos: [0.0, 0.0, 0.0], yaw: 0.3, pitch: -0.2, lens: 24.0 };
+        let cam = p.camera(160, 90);
+        // Brush's z axis is the view direction.
+        let z = cam.rotation * Vec3::Z;
+        assert!((z - p.forward()).length() < 1e-5);
+        let y = cam.rotation * Vec3::Y;
+        assert!((y + p.up()).length() < 1e-5);
+    }
+}

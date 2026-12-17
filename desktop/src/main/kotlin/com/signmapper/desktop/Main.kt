@@ -43,8 +43,28 @@ fun main(args: Array<String>) {
         "--inputs" -> return tool.inputs(File(args[1]), "--no-stills" !in args)
         "--export" -> return tool.exportView(File(args[1]))
     }
+    if (args.isEmpty() && launchWindow()) return
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
     SwingUtilities.invokeLater { Window().isVisible = true }
+}
+
+/**
+ * Starts the new window (memap-desktop-gui, next to the app's jar) and returns true, telling it how
+ * to run this program for the scan steps; false (the Swing window opens) when it isn't there, or
+ * `-Dmemap.classic=true`.
+ */
+private fun launchWindow(): Boolean {
+    if (System.getProperty("memap.classic") == "true") return false
+    val windows = System.getProperty("os.name").startsWith("Windows")
+    val jar = runCatching { File(Pipeline::class.java.protectionDomain.codeSource.location.toURI()) }.getOrNull() ?: return false
+    val gui = File(jar.parentFile, if (windows) "memap-desktop-gui.exe" else "memap-desktop-gui").takeIf { it.isFile } ?: return false
+    val java = File(System.getProperty("java.home"), if (windows) "bin/java.exe" else "bin/java").takeIf { it.isFile } ?: return false
+    return runCatching {
+        val pb = ProcessBuilder(gui.path).inheritIO()
+        pb.environment()["MEMAP_JAVA"] = java.path
+        pb.environment()["MEMAP_CLASSPATH"] = System.getProperty("java.class.path")
+        pb.start()
+    }.isSuccess
 }
 
 private fun cli(args: List<String>) {

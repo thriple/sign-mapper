@@ -106,6 +106,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] Without the trainer or enough keyframes, it uses the splats trained on the phone if the zip has them, else points only.
 - [x] Phone: the raw scan zip now includes the photos with their marks drawn on (`photos/<id>.jpg`, up to 1600 px).
 - [ ] **Train more** (built 2026-12-17, untested on the user's computers): views trained here keep a `project/` folder; "Train more…" continues a view's splats by +5k to +60k steps, with or without new splats (up to a chosen limit), and remakes the view in place. Cancel keeps the view as it was.
+- [ ] **New window** (built 2026-12-17, untested on the user's computers): the mockup's one-workflow window in Rust (egui + Brush): scan contents, Generate splats (quality, splat limit, Far fill / Sky / 12 MP stills switches), live training view, then a full-window splat viewer (orbit, look, pan, wheel, WASD/QE fly, axis gizmo), File menu (open, save project, export HTML / PLY, settings), Train more window with the photo-error chart, cameras with keyframes on a Bezier timeline (I, 1, Space), and Export video (MP4, 720p–4K, 24–60 fps). The Swing window stays as the fallback.
 - [x] Release builds attach `memap-desktop-N-mac.dmg` (Apple silicon) and `memap-desktop-N-windows.zip`.
 
 ## Other

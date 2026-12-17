@@ -25,3 +25,5 @@ tokio = { workspace = true, features = ["rt", "fs", "io-util"] }
 log.workspace = true
 env_logger.workspace = true
 rfd = "0.15"
+openh264 = "0.9"
+muxide = "0.5"

@@ -1,0 +1,996 @@
+//! The window, one workflow: Start → Preparing → Ready (choose splats) → Training (live) → Viewing
+//! (look around, cameras and paths, Train more, Export video).
+
+use crate::cams::{Cam, Pose, View};
+use crate::gpu::{Renderer, Reply, Req};
+use crate::project::{Folder, Run, Runs};
+use crate::theme::{self, BG, BUTTON, CANVAS, FAINT, GLOW, LINE, MUTED, OK, TEXT};
+use crate::{tool, train, video};
+use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
+use glam::Vec3;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stage {
+    Start,
+    Preparing,
+    Ready,
+    Training,
+    Viewing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Modal {
+    None,
+    AddCamera,
+    ExportVideo,
+    TrainMore,
+    Settings,
+}
+
+/// What a running Kotlin step is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Prepare,
+    Inputs,
+    Export,
+}
+
+struct Toast {
+    label: String,
+    sub: String,
+    color: Color32,
+    until: f64,
+}
+
+/// Training settings: the same as the Kotlin side's (Pipeline.Quality and Pipeline.more).
+const QUALITIES: [(&str, u32, u32); 3] = [("Quick", 5_000, 300_000), ("Good", 15_000, 600_000), ("Best", 30_000, 1_000_000)];
+const ADDS: [u32; 5] = [5_000, 10_000, 15_000, 30_000, 60_000];
+const LIMITS: [u32; 3] = [600_000, 1_000_000, 1_500_000];
+const LENSES: [f32; 4] = [16.0, 24.0, 35.0, 50.0];
+const SPEEDS: [f32; 3] = [0.5, 1.0, 2.0];
+const RESOLUTIONS: [(&str, u32, u32); 3] = [("720p", 1280, 720), ("1080p", 1920, 1080), ("4K", 3840, 2160)];
+const RATES: [u32; 3] = [24, 30, 60];
+
+struct Training {
+    job: train::Training,
+    rx: Receiver<train::Msg>,
+    kind: String,
+    label: String,
+    more: bool,
+    total: u32,
+    from: u32,
+    max: u32,
+    out: PathBuf,
+    last: memap_splat::Progress,
+    loss: Vec<(u32, f32)>,
+    started: Instant,
+}
+
+pub struct App {
+    stage: Stage,
+    render: Renderer,
+    folder: Option<Folder>,
+    stats: serde_json::Value,
+    log: Vec<String>,
+    progress: f32,
+    tool: Option<(tool::Job, Receiver<tool::Msg>, Step)>,
+    error: Option<String>,
+    shown_ready: Option<f64>,
+
+    // Generate splats
+    quality: usize,
+    limit: u32,
+    far_fill: bool,
+    sky: bool,
+    stills: bool,
+
+    training: Option<Training>,
+    cancelled: bool,
+
+    // Viewing
+    view: View,
+    tex: Option<egui::TextureHandle>,
+    in_flight: bool,
+    sent: Option<(Pose, [u32; 2])>,
+    redraw: bool,
+    splat_count: u32,
+    center: Vec3,
+    radius: f32,
+    reset_view: bool,
+
+    cams: Vec<Cam>,
+    /// Viewing through this camera (None: the default view).
+    through: Option<usize>,
+    /// The camera 1 swaps back to.
+    last_cam: Option<usize>,
+    /// The default view, kept while looking through a camera.
+    free: Option<View>,
+    /// The Timeline's (and Export video's) camera.
+    tl_cam: usize,
+    t: f32,
+    playing: bool,
+    log_open: bool,
+    modal: Modal,
+    toast: Option<Toast>,
+
+    // Dialogs
+    new_name: String,
+    new_lens: f32,
+    tm_add: u32,
+    tm_grow: bool,
+    tm_limit: u32,
+    vid_res: usize,
+    vid_fps: usize,
+    video: Option<(Receiver<video::Msg>, f32, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// Train more's numbers, read when it opens.
+    tm_info: Option<(Option<Runs>, Vec<(u32, f32)>)>,
+    out_parent: Option<PathBuf>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
+        theme::apply(&cc.egui_ctx);
+        let ctx = cc.egui_ctx.clone();
+        let out_parent = cc.storage.and_then(|s| s.get_string("out_parent")).filter(|s| !s.is_empty()).map(PathBuf::from);
+        let mut app = Self {
+            stage: Stage::Start,
+            render: Renderer::start(move || ctx.request_repaint()),
+            folder: None,
+            stats: serde_json::Value::Null,
+            log: Vec::new(),
+            progress: 0.0,
+            tool: None,
+            error: None,
+            shown_ready: None,
+            quality: 1,
+            limit: QUALITIES[1].2,
+            far_fill: true,
+            sky: true,
+            stills: true,
+            training: None,
+            cancelled: false,
+            view: View::around(Vec3::ZERO, 2.0),
+            tex: None,
+            in_flight: false,
+            sent: None,
+            redraw: true,
+            splat_count: 0,
+            center: Vec3::ZERO,
+            radius: 2.0,
+            reset_view: true,
+            cams: Vec::new(),
+            through: None,
+            last_cam: None,
+            free: None,
+            tl_cam: 0,
+            t: 0.0,
+            playing: false,
+            log_open: false,
+            modal: Modal::None,
+            toast: None,
+            new_name: String::new(),
+            new_lens: 24.0,
+            tm_add: 10_000,
+            tm_grow: true,
+            tm_limit: LIMITS[1],
+            vid_res: 1,
+            vid_fps: 1,
+            video: None,
+            tm_info: None,
+            out_parent,
+        };
+        if let Some(p) = open {
+            app.open(&cc.egui_ctx, p);
+        }
+        app
+    }
+
+    fn say(&mut self, line: impl Into<String>) {
+        self.log.push(line.into());
+        if self.log.len() > 2000 {
+            self.log.drain(..500);
+        }
+    }
+
+    fn toast(&mut self, ctx: &egui::Context, label: impl Into<String>, sub: impl Into<String>, color: Color32) {
+        self.toast = Some(Toast { label: label.into(), sub: sub.into(), color, until: ctx.input(|i| i.time) + 2.6 });
+    }
+
+    fn run_tool(&mut self, ctx: &egui::Context, args: Vec<String>, step: Step) {
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        let job = tool::run(args, tx, move || c.request_repaint());
+        self.tool = Some((job, rx, step));
+    }
+
+    /// Opens a scan zip (prepares it) or a 3D view folder.
+    fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.tool.is_some() || self.training.is_some() {
+            return;
+        }
+        self.error = None;
+        if path.is_dir() {
+            let folder = Folder { view: path };
+            if !folder.project().join("scan.json").is_file() {
+                self.error = Some("That folder isn't a Memap 3D view made by Memap Desktop (it has no project folder).".into());
+                return;
+            }
+            self.load_folder(ctx, folder);
+        } else {
+            self.log.clear();
+            self.progress = 0.0;
+            self.stage = Stage::Preparing;
+            self.shown_ready = None;
+            let parent = self.out_parent.clone().or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
+            self.run_tool(ctx, vec!["--prepare".into(), path.display().to_string(), parent.display().to_string()], Step::Prepare);
+        }
+    }
+
+    fn load_folder(&mut self, ctx: &egui::Context, folder: Folder) {
+        self.stats = folder.stats();
+        self.cams = folder.cameras();
+        self.through = None;
+        self.last_cam = None;
+        self.tl_cam = 0;
+        self.t = 0.0;
+        let outdoor = self.stats["outdoor"].as_bool().unwrap_or(false);
+        self.far_fill = outdoor;
+        self.sky = outdoor;
+        self.stills = true;
+        if let Some(r) = folder.runs() {
+            self.tm_limit = r.max_splats.max(LIMITS[0]);
+        }
+        if folder.has_splats() {
+            self.reset_view = true;
+            self.render.send(Req::Load(folder.splats()));
+            self.stage = Stage::Viewing;
+            self.toast(ctx, "Opened", folder.name(), OK);
+        } else {
+            self.stage = Stage::Ready;
+            self.shown_ready = None;
+        }
+        self.folder = Some(folder);
+    }
+
+    /// Generate splats: training inputs first (the Kotlin side), then training.
+    fn generate(&mut self, ctx: &egui::Context) {
+        let Some(f) = &self.folder else { return };
+        let _ = f.set_scan_flag("farFill", self.far_fill);
+        let _ = f.set_scan_flag("sky", self.sky);
+        let mut args = vec!["--inputs".into(), f.view.display().to_string()];
+        if !self.stills {
+            args.push("--no-stills".into());
+        }
+        self.say("Writing the training inputs");
+        self.stage = Stage::Training;
+        self.tex = None;
+        self.splat_count = 0;
+        self.run_tool(ctx, args, Step::Inputs);
+    }
+
+    fn start_training(&mut self, ctx: &egui::Context, more: Option<(u32, bool, u32)>) {
+        let Some(f) = &self.folder else { return };
+        let project = f.project();
+        let out = project.join("splat-run");
+        let _ = std::fs::remove_dir_all(&out);
+        let (settings, kind, label, total, from, max) = match more {
+            None => {
+                let (name, steps, _) = QUALITIES[self.quality];
+                // For trying the window out on a slow GPU.
+                let steps = std::env::var("MEMAP_GUI_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(steps);
+                let s = serde_json::json!({"total-train-iters": steps, "max-resolution": 4096, "max-splats": self.limit, "sh-degree": 1, "export-every": 0});
+                // The starting points, shown until the first trained splats arrive.
+                if let Some(init) = init_ply(&project) {
+                    self.reset_view = true;
+                    self.render.send(Req::Load(init));
+                }
+                (s, name.to_lowercase(), format!("{} · {} steps", name.to_uppercase(), short(steps)), steps, 0, self.limit)
+            }
+            Some((add, grow, max)) => {
+                let add = std::env::var("MEMAP_GUI_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(add);
+                let done = f.runs().map_or(0, |r| r.steps());
+                let total = done + add;
+                let s = serde_json::json!({"total-train-iters": total, "max-resolution": 4096, "max-splats": max, "sh-degree": 1, "export-every": 0,
+                    "resume-ply": f.splats().display().to_string(), "start-iter": done, "growth-stop-iter": if grow { done + add / 2 } else { done }});
+                let kind = if grow { "more" } else { "more-sharpen" };
+                (s, kind.to_string(), format!("+{} STEPS", short(add)), total, done, max)
+            }
+        };
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        let job = train::Training::start(project.clone(), out.clone(), settings.to_string(), self.render.sender(), tx, move || c.request_repaint());
+        self.say(format!("Training {} steps, up to {} splats", theme::n((total - from) as u64), theme::splats(max)));
+        self.training = Some(Training {
+            job,
+            rx,
+            kind,
+            label,
+            more: more.is_some(),
+            total,
+            from,
+            max,
+            out,
+            last: memap_splat::Progress { iter: from, total, ..Default::default() },
+            loss: Vec::new(),
+            started: Instant::now(),
+        });
+        self.cancelled = false;
+        self.stage = Stage::Training;
+    }
+
+    fn training_done(&mut self, ctx: &egui::Context, result: Result<bool, String>) {
+        let Some(t) = self.training.take() else { return };
+        let Some(f) = self.folder.take() else { return };
+        self.training_result(ctx, t, &f, result);
+        self.folder = Some(f);
+    }
+
+    fn training_result(&mut self, ctx: &egui::Context, t: Training, f: &Folder, result: Result<bool, String>) {
+        match result {
+            Ok(true) => {
+                let trained = t.out.join(memap_splat::FINAL_NAME);
+                let moved = std::fs::rename(&trained, f.splats()).or_else(|_| std::fs::copy(&trained, f.splats()).map(|_| ()));
+                if let Err(e) = moved {
+                    self.error = Some(format!("Couldn't keep the splats: {e}"));
+                    self.stage = if t.more { Stage::Viewing } else { Stage::Ready };
+                    return;
+                }
+                let _ = std::fs::remove_dir_all(&t.out);
+                let mut runs = f.runs().filter(|_| t.more).unwrap_or(Runs { version: 1, max_splats: t.max, runs: Vec::new() });
+                runs.max_splats = t.max;
+                runs.runs.push(Run { kind: t.kind.clone(), steps: t.total - t.from, seconds: t.last.elapsed.as_secs_f32(), splats: t.last.splats });
+                let _ = f.save_runs(&runs);
+                let mut loss = if t.more { f.loss() } else { Vec::new() };
+                loss.extend(t.loss.iter().copied());
+                let _ = f.save_loss(&loss);
+                self.say(format!("Trained in {}: {} splats", theme::clock(t.last.elapsed.as_secs_f32()), theme::n(t.last.splats as u64)));
+                self.splat_count = t.last.splats;
+                self.tm_limit = t.max;
+                self.stage = Stage::Viewing;
+                self.toast(ctx, "Splats ready", format!("{} splats · making the 3D view", theme::splats(t.last.splats)), OK);
+                let view = f.view.display().to_string();
+                self.run_tool(ctx, vec!["--export".into(), view], Step::Export);
+            }
+            Ok(false) => {
+                self.say("Training cancelled.");
+                let _ = std::fs::remove_dir_all(&t.out);
+                if t.more {
+                    self.render.send(Req::Load(f.splats()));
+                    self.stage = Stage::Viewing;
+                    self.toast(ctx, "Training cancelled", "The splats are as they were", MUTED);
+                } else {
+                    self.stage = Stage::Ready;
+                    self.tex = None;
+                }
+            }
+            Err(e) => {
+                self.say(format!("Training stopped: {e}"));
+                self.error = Some(e);
+                let _ = std::fs::remove_dir_all(&t.out);
+                if t.more {
+                    self.render.send(Req::Load(f.splats()));
+                    self.stage = Stage::Viewing;
+                } else {
+                    self.stage = Stage::Ready;
+                }
+            }
+        }
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        // Pictures and loads from the renderer.
+        while let Ok(r) = self.render.rx.try_recv() {
+            match r {
+                Reply::Loaded { splats, center, radius } => {
+                    self.splat_count = splats;
+                    self.center = center;
+                    self.radius = radius;
+                    if self.reset_view {
+                        self.view = View::around(center, radius);
+                        self.reset_view = false;
+                    }
+                    self.redraw = true;
+                }
+                Reply::Picture { rgba, size } => {
+                    self.in_flight = false;
+                    let img = egui::ColorImage::from_rgba_unmultiplied([size.x as usize, size.y as usize], &rgba);
+                    match &mut self.tex {
+                        Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                        None => self.tex = Some(ctx.load_texture("splats", img, egui::TextureOptions::LINEAR)),
+                    }
+                }
+                Reply::Failed(e) => {
+                    self.say(format!("Couldn't show the splats: {e}"));
+                }
+            }
+        }
+        // The Kotlin side.
+        let mut finished = None;
+        if let Some((_, rx, step)) = &self.tool {
+            let step = *step;
+            let msgs: Vec<_> = rx.try_iter().collect();
+            for m in msgs {
+                match m {
+                    tool::Msg::Log(l) => self.say(l),
+                    tool::Msg::Progress(p) => self.progress = p,
+                    tool::Msg::View(v) => self.folder = Some(Folder { view: v }),
+                    tool::Msg::Done(r) => finished = Some((step, r)),
+                }
+            }
+        }
+        if let Some((step, r)) = finished {
+            self.tool = None;
+            match (step, r) {
+                (Step::Prepare, Ok(())) => {
+                    if let Some(f) = self.folder.take() {
+                        self.load_folder(ctx, f);
+                    }
+                }
+                (Step::Inputs, Ok(())) => self.start_training(ctx, None),
+                (Step::Export, Ok(())) => {
+                    self.toast(ctx, "3D view saved", "index.html and splats.ply in the view's folder", OK);
+                }
+                (step, Err(e)) => {
+                    self.say(format!("Stopped: {e}"));
+                    self.error = Some(e);
+                    self.stage = match step {
+                        Step::Prepare => Stage::Start,
+                        Step::Inputs => Stage::Ready,
+                        Step::Export => self.stage,
+                    };
+                }
+            }
+        }
+        // Training.
+        let mut done = None;
+        if let Some(t) = &mut self.training {
+            for m in t.rx.try_iter() {
+                match m {
+                    train::Msg::Progress(p) => {
+                        if let Some(l) = p.loss {
+                            t.loss.push((p.iter, l));
+                        }
+                        t.last = p;
+                        self.splat_count = p.splats;
+                        self.redraw = true;
+                    }
+                    train::Msg::Done(r) => done = Some(r),
+                }
+            }
+        }
+        if let Some(r) = done {
+            self.training_done(ctx, r);
+        }
+        // Video.
+        let mut vdone = None;
+        if let Some((rx, p, _)) = &mut self.video {
+            for m in rx.try_iter() {
+                match m {
+                    video::Msg::Progress(v) => *p = v,
+                    video::Msg::Done(r) => vdone = Some(r),
+                }
+            }
+        }
+        if let Some(r) = vdone {
+            self.video = None;
+            match r {
+                Ok(path) => self.toast(ctx, "Video exported", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), OK),
+                Err(e) => {
+                    self.say(format!("Video export stopped: {e}"));
+                    self.toast(ctx, "Video export stopped", e, theme::BAD);
+                }
+            }
+        }
+        if self.toast.as_ref().is_some_and(|t| ctx.input(|i| i.time) > t.until) {
+            self.toast = None;
+        }
+    }
+
+    fn save_project(&mut self, ctx: &egui::Context) {
+        if let Some(f) = &self.folder {
+            match f.save_cameras(&self.cams) {
+                Ok(()) => self.toast(ctx, "Project saved", f.view.display().to_string(), OK),
+                Err(e) => self.toast(ctx, "Couldn't save", e.to_string(), theme::BAD),
+            }
+        }
+    }
+
+    fn camera_changed(&mut self) {
+        if let Some(f) = &self.folder {
+            let _ = f.save_cameras(&self.cams);
+        }
+    }
+
+    // ----- Drawing -----
+
+    fn ui_start(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() / 2.0 - 140.0).max(20.0));
+            theme::card().show(ui, |ui| {
+                ui.set_width(460.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(egui::RichText::new("MEMAP DESKTOP").size(12.0).color(MUTED).extra_letter_spacing(1.6));
+                    ui.add_space(14.0);
+                    ui.label(egui::RichText::new("Drop a scan zip here").size(20.0));
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("Made on the phone with Export scan").color(MUTED));
+                    ui.add_space(18.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(60.0);
+                        if primary(ui, "Open scan zip…").clicked()
+                            && let Some(p) = rfd::FileDialog::new().add_filter("Scan zip", &["zip"]).pick_file()
+                        {
+                            self.open(&ctx, p);
+                        }
+                        if ui.button("Open 3D view…").clicked()
+                            && let Some(p) = rfd::FileDialog::new().pick_folder()
+                        {
+                            self.open(&ctx, p);
+                        }
+                    });
+                });
+            });
+            if let Some(e) = &self.error {
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(e).color(theme::BAD));
+            }
+        });
+    }
+
+    /// Preparing and Ready: Scan contents (centred while preparing, then sliding left) and Generate splats.
+    fn ui_setup(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let ready = self.stage == Stage::Ready;
+        let k = ctx.animate_bool_with_time(Id::new("setup-slide"), ready, 0.55);
+        let k = ease(k);
+        let full = ui.available_rect_before_wrap();
+        let w = full.width().min(1040.0);
+        let card_w = (w - 24.0) / 2.0;
+        let x0 = full.center().x - w / 2.0;
+        let left_x = egui::lerp(full.center().x - card_w / 2.0..=x0, k);
+        let top = full.top() + 28.0;
+        let h = (full.height() - 56.0).max(300.0);
+
+        let left = Rect::from_min_size(pos2(left_x, top), vec2(card_w, h));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(left));
+        theme::card().show(&mut child, |ui| {
+            ui.set_min_size(left.size() - vec2(36.0, 36.0));
+            self.scan_contents(ui);
+        });
+
+        if k > 0.01 {
+            let right = Rect::from_min_size(pos2(x0 + card_w + 24.0 + (1.0 - k) * 60.0, top), vec2(card_w, h));
+            let mut child = ui.new_child(UiBuilder::new().max_rect(right));
+            child.set_opacity(k);
+            theme::card().show(&mut child, |ui| {
+                ui.set_min_size(right.size() - vec2(36.0, 36.0));
+                self.generate_card(ui, &ctx);
+            });
+        }
+    }
+
+    fn scan_contents(&mut self, ui: &mut Ui) {
+        let s = &self.stats;
+        let name = s["name"].as_str().map(str::to_owned).or_else(|| self.folder.as_ref().map(|f| f.name())).unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("SCAN CONTENTS").size(12.0).color(MUTED).extra_letter_spacing(1.6));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(name).color(TEXT));
+            });
+        });
+        ui.add_space(10.0);
+        if self.stage == Stage::Preparing {
+            ui.label(egui::RichText::new(self.log.last().cloned().unwrap_or_default()).color(TEXT));
+            bar(ui, self.progress, GLOW);
+            ui.add_space(8.0);
+            if ui.button("Cancel").clicked()
+                && let Some((job, _, _)) = &self.tool
+            {
+                job.cancel();
+            }
+        } else {
+            let num = |k: &str| s[k].as_f64();
+            let mut rows: Vec<(&str, String)> = Vec::new();
+            let int = |v: Option<f64>| v.map(|v| theme::n(v.round() as u64));
+            if let Some(v) = int(num("keyframes")) {
+                rows.push(("Keyframes", v));
+            }
+            if let Some(v) = int(num("depthFrames")) {
+                rows.push(("Depth frames", v));
+            }
+            if let Some(v) = int(num("capturedPoints")) {
+                rows.push(("Captured points", v));
+            }
+            if let Some(v) = int(num("fusedPoints")) {
+                rows.push(("Fused points", v));
+            }
+            if let Some(v) = int(num("placesSeenAgain")) {
+                rows.push(("Places seen again", v));
+            }
+            if let Some(v) = num("largestCm") {
+                rows.push(("Largest correction", format!("{v:.1} cm")));
+            }
+            if let Some(v) = int(num("cleaned")) {
+                rows.push(("Noisy points removed", v));
+            }
+            if let (Some(a), Some(b)) = (num("photoBeforePx"), num("photoAfterPx")) {
+                rows.push(("Photo match", format!("{a:.1} → {b:.2} px")));
+            }
+            if let Some(v) = int(num("farFill")).filter(|_| num("farFill").unwrap_or(0.0) > 0.0) {
+                rows.push(("Far fill", v));
+            }
+            if let Some(v) = int(num("stills")).filter(|_| num("stills").unwrap_or(0.0) > 0.0) {
+                rows.push(("12 MP stills", v));
+            }
+            if let Some(v) = num("seconds") {
+                rows.push(("Scan length", theme::clock(v as f32)));
+            }
+            egui::Grid::new("stats").num_columns(2).spacing([24.0, 8.0]).show(ui, |ui| {
+                for (i, (k, v)) in rows.iter().enumerate() {
+                    ui.label(egui::RichText::new(*k).color(MUTED));
+                    ui.label(egui::RichText::new(v).monospace());
+                    if i % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+            ui.add_space(12.0);
+        }
+        ui.separator();
+        log_lines(ui, &self.log, ui.available_height().max(60.0));
+    }
+
+    fn generate_card(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.label(egui::RichText::new("GENERATE SPLATS").size(12.0).color(MUTED).extra_letter_spacing(1.6));
+        ui.add_space(14.0);
+        ui.label(egui::RichText::new("Quality").color(MUTED));
+        let picked = seg(ui, &QUALITIES.map(|q| q.0), self.quality);
+        if picked != self.quality {
+            self.quality = picked;
+            self.limit = QUALITIES[picked].2;
+        }
+        let (_, steps, _) = QUALITIES[self.quality];
+        ui.label(egui::RichText::new(format!("{} steps", theme::n(steps as u64))).color(FAINT).size(12.0));
+        ui.add_space(12.0);
+        ui.label(egui::RichText::new("Splat limit").color(MUTED));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().slider_width = ui.available_width() - 80.0;
+            ui.add(egui::Slider::new(&mut self.limit, 100_000..=1_500_000).step_by(50_000.0).show_value(false));
+            ui.label(egui::RichText::new(theme::splats(self.limit)).monospace());
+        });
+        ui.add_space(12.0);
+        let s = &self.stats;
+        let far = s["farFill"].as_f64().unwrap_or(0.0) > 0.0;
+        let sky = s["sky"].as_bool().unwrap_or(false);
+        let stills = s["stills"].as_f64().unwrap_or(0.0) > 0.0;
+        toggle(ui, &mut self.far_fill, far, "Far fill", if far { "Coarse points past the depth range (outdoor)" } else { "None in this scan" });
+        toggle(ui, &mut self.sky, sky, "Sky background", if sky { "A sky sphere behind everything" } else { "No sky in this scan" });
+        toggle(ui, &mut self.stills, stills, "12 MP stills", if stills { "Train on the sharp stills too" } else { "No stills in this scan" });
+        ui.add_space(18.0);
+        if let Some(e) = &self.error {
+            ui.label(egui::RichText::new(e).color(theme::BAD));
+        }
+        if big(ui, "Generate splats", ui.available_width()).clicked() {
+            self.error = None;
+            self.generate(ctx);
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let rect = ui.available_rect_before_wrap();
+        let rect = Rect::from_min_size(rect.min, vec2(rect.width(), 52.0));
+        ui.allocate_rect(rect, Sense::hover());
+        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE));
+        let third = rect.width() / 3.0;
+        let left = Rect::from_min_size(rect.min + vec2(14.0, 0.0), vec2(third, 52.0));
+        let mid = Rect::from_center_size(rect.center(), vec2(180.0, 52.0));
+        let right = Rect::from_min_max(pos2(rect.right() - third - 40.0, rect.top()), rect.right_bottom() - vec2(14.0, 0.0));
+
+        let mut l = ui.new_child(UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        if self.stage == Stage::Viewing {
+            self.file_menu(&mut l, ctx);
+        }
+        let title = if self.stage == Stage::Training {
+            if self.training.as_ref().is_some_and(|t| t.more) { "TRAINING MORE" } else { "TRAINING SPLATS" }.to_string()
+        } else {
+            self.folder.as_ref().map(|f| f.name().to_uppercase()).unwrap_or_default()
+        };
+        l.label(egui::RichText::new(title).size(12.0).color(MUTED).extra_letter_spacing(1.6));
+
+        let mut m = ui.new_child(UiBuilder::new().max_rect(mid).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        if self.stage == Stage::Training {
+            let frac = self.training.as_ref().map_or(0.0, |t| (t.last.iter - t.from) as f32 / (t.total - t.from).max(1) as f32);
+            if edge_button(&mut m, "Cancel", TEXT, Some(frac)).clicked()
+                && let Some(t) = &self.training
+            {
+                t.job.cancel();
+                self.cancelled = true;
+            } else if self.tool.is_some() && self.training.is_none() {
+                // Writing inputs: nothing to cancel in training yet.
+            }
+        } else if self.stage == Stage::Viewing && edge_button(&mut m, "+  Train more", GLOW, None).clicked() && self.tool.is_none() {
+            self.tm_info = self.folder.as_ref().map(|f| (f.runs(), f.loss()));
+            self.modal = Modal::TrainMore;
+        }
+
+        let mut r = ui.new_child(UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        if self.stage == Stage::Viewing {
+            if primary(&mut r, "Export video").clicked() {
+                if self.cams.is_empty() {
+                    self.toast(ctx, "No camera yet", "Add camera makes one from this view", MUTED);
+                } else {
+                    self.modal = Modal::ExportVideo;
+                }
+            }
+            if r.button("Add camera").clicked() {
+                self.new_name = format!("Camera {}", self.cams.len() + 1);
+                self.new_lens = self.view.pose.lens;
+                self.modal = Modal::AddCamera;
+            }
+            self.view_menu(&mut r, ctx);
+        } else if let Some(t) = &self.training {
+            r.label(egui::RichText::new(&t.label).monospace().color(MUTED));
+        }
+    }
+
+    fn file_menu(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.menu_button("File", |ui| {
+            ui.set_min_width(220.0);
+            if ui.button("Open scan zip…").clicked() {
+                ui.close();
+                if let Some(p) = rfd::FileDialog::new().add_filter("Scan zip", &["zip"]).pick_file() {
+                    self.open(ctx, p);
+                }
+            }
+            if ui.button("Open 3D view…").clicked() {
+                ui.close();
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    self.open(ctx, p);
+                }
+            }
+            ui.separator();
+            if ui.add(egui::Button::new("Save project").shortcut_text("Ctrl S")).clicked() {
+                ui.close();
+                self.save_project(ctx);
+            }
+            if ui.button("Export HTML 3D view").clicked() {
+                ui.close();
+                if let Some(view) = self.folder.as_ref().map(|f| f.view.clone()) {
+                    if self.tool.is_none() {
+                        self.run_tool(ctx, vec!["--export".into(), view.display().to_string()], Step::Export);
+                    }
+                    open_folder(&view);
+                }
+            }
+            if ui.button("Export PLY…").clicked() {
+                ui.close();
+                if let Some(f) = &self.folder
+                    && let Some(to) = rfd::FileDialog::new().set_file_name(format!("{}.ply", f.name())).add_filter("PLY", &["ply"]).save_file()
+                {
+                    match std::fs::copy(f.splats(), &to) {
+                        Ok(_) => self.toast(ctx, "Splats exported", to.display().to_string(), OK),
+                        Err(e) => self.toast(ctx, "Couldn't export", e.to_string(), theme::BAD),
+                    }
+                }
+            }
+            if ui.button("Show in folder").clicked() {
+                ui.close();
+                if let Some(f) = &self.folder {
+                    open_folder(&f.view);
+                }
+            }
+            ui.separator();
+            if ui.button("Settings").clicked() {
+                ui.close();
+                self.modal = Modal::Settings;
+            }
+        });
+    }
+
+    fn view_menu(&mut self, ui: &mut Ui, _ctx: &egui::Context) {
+        let name = self.through.and_then(|i| self.cams.get(i)).map_or("Default".to_string(), |c| c.name.clone());
+        ui.menu_button(format!("View  {name}"), |ui| {
+            ui.set_min_width(220.0);
+            if ui.selectable_label(self.through.is_none(), "Default view").clicked() {
+                ui.close();
+                self.view_through(None);
+            }
+            for i in 0..self.cams.len() {
+                let label = format!("{}  ·  {} keyframe{}", self.cams[i].name, self.cams[i].keys.len(), if self.cams[i].keys.len() == 1 { "" } else { "s" });
+                if ui.selectable_label(self.through == Some(i), label).clicked() {
+                    ui.close();
+                    self.view_through(Some(i));
+                }
+            }
+            ui.separator();
+            ui.label(egui::RichText::new("1 swaps with the last camera").size(11.0).color(MUTED));
+        });
+    }
+
+    /// Looks through camera `i` (its pose at the timeline's time), or back at the default view.
+    fn view_through(&mut self, i: Option<usize>) {
+        if self.through == i {
+            return;
+        }
+        if let Some(prev) = self.through {
+            self.last_cam = Some(prev);
+        }
+        match i {
+            Some(i) if i < self.cams.len() => {
+                if self.through.is_none() {
+                    self.free = Some(self.view);
+                }
+                self.through = Some(i);
+                self.last_cam = Some(i);
+                self.tl_cam = i;
+                self.t = self.t.min(self.cams[i].length());
+                self.view.pose = self.cams[i].at(self.t);
+            }
+            _ => {
+                self.through = None;
+                if let Some(v) = self.free.take() {
+                    self.view = v;
+                }
+            }
+        }
+    }
+}
+
+fn init_ply(project: &Path) -> Option<PathBuf> {
+    let v: serde_json::Value = crate::project::read_json(&project.join("transforms.json"))?;
+    let p = project.join(v["ply_file_path"].as_str()?);
+    p.is_file().then_some(p)
+}
+
+fn open_folder(p: &Path) {
+    let cmd = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(cmd).arg(p).spawn();
+}
+
+/// 15k, or 60 below a thousand.
+fn short(steps: u32) -> String {
+    if steps >= 1000 { format!("{}k", steps / 1000) } else { steps.to_string() }
+}
+
+fn ease(k: f32) -> f32 {
+    1.0 - (1.0 - k).powi(3)
+}
+
+// ----- Small widgets in the mockup's style -----
+
+pub fn primary(ui: &mut Ui, text: &str) -> egui::Response {
+    ui.add(egui::Button::new(egui::RichText::new(text).color(BG).strong()).fill(GLOW).stroke(Stroke::NONE))
+}
+
+fn big(ui: &mut Ui, text: &str, w: f32) -> egui::Response {
+    ui.add_sized([w, 44.0], egui::Button::new(egui::RichText::new(text).color(BG).size(15.0).strong()).fill(GLOW).corner_radius(CornerRadius::same(12)))
+}
+
+/// The mockup's segmented control; returns the picked index.
+pub fn seg(ui: &mut Ui, names: &[&str], current: usize) -> usize {
+    let mut picked = current;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (i, n) in names.iter().enumerate() {
+            let on = i == current;
+            let b = egui::Button::new(egui::RichText::new(*n).color(if on { BG } else { TEXT })).fill(if on { GLOW } else { BUTTON }).min_size(vec2(56.0, 30.0));
+            if ui.add(b).clicked() {
+                picked = i;
+            }
+        }
+    });
+    picked
+}
+
+fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool, name: &str, sub: &str) {
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.horizontal(|ui| {
+            let mut v = *on && enabled;
+            if switch(ui, &mut v).changed() {
+                *on = v;
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(name);
+                ui.label(egui::RichText::new(sub).size(11.5).color(MUTED));
+            });
+        });
+    });
+    ui.add_space(6.0);
+}
+
+fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
+    let size = vec2(36.0, 20.0);
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let k = ui.ctx().animate_bool_with_time(resp.id, *on, 0.15);
+    let p = ui.painter();
+    let fill = if ui.is_enabled() { Color32::from_rgb(0x2a, 0x32, 0x38).lerp_to_gamma(GLOW, k) } else { Color32::from_rgb(0x1c, 0x22, 0x27) };
+    p.rect_filled(rect, CornerRadius::same(10), fill);
+    let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, k);
+    p.circle_filled(pos2(x, rect.center().y), 7.0, if k > 0.5 { BG } else { TEXT });
+    resp
+}
+
+fn bar(ui: &mut Ui, frac: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(2), LINE);
+    let mut r = rect;
+    r.set_width(rect.width() * frac.clamp(0.0, 1.0));
+    ui.painter().rect_filled(r, CornerRadius::same(2), color);
+}
+
+fn log_lines(ui: &mut Ui, log: &[String], h: f32) {
+    egui::ScrollArea::vertical().max_height(h).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
+        for l in log {
+            ui.label(egui::RichText::new(l).monospace().size(11.5).color(MUTED));
+        }
+    });
+}
+
+/// The mockup's 168 × 40 button with a thin edge; `progress` draws the glow edge partway round.
+fn edge_button(ui: &mut Ui, text: &str, color: Color32, progress: Option<f32>) -> egui::Response {
+    let rect = Rect::from_center_size(ui.max_rect().center(), vec2(168.0, 40.0));
+    let resp = ui.allocate_rect(rect, Sense::click());
+    let p = ui.painter();
+    let fill = if resp.hovered() { Color32::from_rgb(0x13, 0x17, 0x1b) } else { BUTTON };
+    p.rect_filled(rect, CornerRadius::same(12), fill);
+    let edge = if progress.is_some() { Color32::from_rgb(0x2a, 0x32, 0x38) } else { GLOW.linear_multiply(0.45) };
+    p.rect_stroke(rect.shrink(0.5), CornerRadius::same(12), Stroke::new(1.0, edge), StrokeKind::Inside);
+    if let Some(f) = progress {
+        let pts = rounded_outline(rect.shrink(1.0), 11.0);
+        let n = ((pts.len() as f32) * f.clamp(0.0, 1.0)) as usize;
+        if n >= 2 {
+            p.add(egui::Shape::line(pts[..n].to_vec(), Stroke::new(2.0, GLOW)));
+        }
+    }
+    p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(14.0), color);
+    resp
+}
+
+/// Points round a rounded rectangle, clockwise from the top middle.
+fn rounded_outline(r: Rect, rad: f32) -> Vec<Pos2> {
+    let mut pts = vec![pos2(r.center().x, r.top())];
+    let corners = [
+        (pos2(r.right() - rad, r.top() + rad), -90.0f32),
+        (pos2(r.right() - rad, r.bottom() - rad), 0.0),
+        (pos2(r.left() + rad, r.bottom() - rad), 90.0),
+        (pos2(r.left() + rad, r.top() + rad), 180.0),
+    ];
+    for (c, start) in corners {
+        for s in 0..=8 {
+            let a = (start + s as f32 * 90.0 / 8.0).to_radians();
+            pts.push(c + vec2(a.cos(), a.sin()) * rad);
+        }
+    }
+    pts.push(pos2(r.center().x, r.top()));
+    // Even spacing, so progress goes round at a steady pace.
+    let mut out = vec![pts[0]];
+    let step = 2.0;
+    let mut carry = 0.0;
+    for w in pts.windows(2) {
+        let d = w[0].distance(w[1]);
+        let mut s = step - carry;
+        while s <= d {
+            out.push(w[0] + (w[1] - w[0]) * (s / d));
+            s += step;
+        }
+        carry = d - (s - step);
+    }
+    out
+}
+
+mod view;

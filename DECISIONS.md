@@ -832,3 +832,43 @@ User: "Add the Train more feature to the actual app" (after the mockup's Train m
   runs so far and asks for +5k / 10k / 15k / 30k / 60k steps, growth and the limit. CLI:
   `--more <view folder> <steps> [--no-grow] [--max N]`. Checked here with a stand-in trainer (steps,
   settings sent, view rebuilt, project.json); the real trainer's resume is the same as the phone's.
+
+## 2026-12-17: Memap Desktop: the new window (Rust, egui + Brush)
+
+User: "plan and work on adding the new GUI from the mockup to the desktop app" (the mockup at
+claude.ai/artifact/JKrPatD8ukFAF9oVbUiZLz; option C chosen earlier: a Rust viewer on wgpu with Brush).
+
+- **One program for the window**: `native/memap-desktop-gui` (eframe/egui 0.36 on the workspace's
+  wgpu 30, the same device as Brush). Stages follow the mockup: Start → Preparing (Scan contents) →
+  Ready (Scan contents slides left, Generate splats appears) → Training (live splats, Cancel with a
+  glow edge, Steps/Splats/Elapsed/Left) → Viewing (File and View menus, Train more top centre, Add
+  camera, Export video, gizmo top right, island at the top, tool bar on the left, timeline, log
+  folded behind a turning arrow).
+- **Kotlin keeps the scan steps.** The window runs the app's Java side for them:
+  `--prepare <zip> <outParent>` (unzip, refine, write the view folder with `project/stats.json`),
+  `--inputs <view> [--no-stills]` (training inputs), `--export <view>` (the shared HTML). Lines out:
+  `PROGRESS x`, `VIEW <folder>`, log text. Far fill and Sky switches are written into
+  `project/scan.json` (`farFill`, `sky`) before those steps. Rewriting refine/fuse/export in Rust was
+  not worth it: the same code runs on the phone.
+- **Training runs in the window's own process** (`memap_splat::train_with`, which now hands the
+  splats to the caller after each step; they're shown about three times a second). Same settings as
+  the Kotlin side's Quality and Train more. Training loss is read every 25 steps
+  (`Progress::loss`) and kept in `project/loss.json` for Train more's "Photo error by step" chart and
+  its gain estimate (the drop over the last fifth, continued at half the rate).
+- **Drawing**: Brush renders on its own thread into a packed RGBA texture that is read back and shown
+  as an egui image (simple, and the same path makes video frames). Cheap enough at window size on a
+  real GPU; a shared-texture path can come later if it's slow.
+- **Cameras** (`project/cameras.json`, kept apart from `project.json` so the Kotlin side's Train
+  more doesn't drop them): a camera is made from the view with a lens (16/24/35/50 mm, full-frame
+  16:9). I sets or removes a keyframe at the timeline's time on the camera you look through (then moves
+  the time 2 s on); 1 swaps between the default view and the last camera; Space plays. Paths are cubic
+  Bezier through the keyframes with Catmull-Rom handles scaled by Smoothing; Speed 0.5×/1×/2×.
+- **Video**: H.264 MP4 with OpenH264 built from source (`openh264` crate) and the pure-Rust
+  `muxide` muxer; 720p/1080p/4K at 24/30/60 fps, about 0.2 bits per pixel per frame. Caveat: H.264 is
+  patent-licensed; Cisco's free licence covers only Cisco's own OpenH264 binaries, not one built from
+  source. Fine for personal use; revisit (AV1, or downloading Cisco's binary) before any wider release.
+- **Launch**: the jpackage app's `main` starts `memap-desktop-gui` from next to the jar when no
+  arguments are given, passing `MEMAP_JAVA` (its runtime's `bin/java`; CI now keeps it with
+  `--jlink-options`) and `MEMAP_CLASSPATH`; the Swing window is the fallback (or `-Dmemap.classic=true`).
+- Tools in the bar other than Orbit (Measure, Crop box, Clean brush, Repair holes, Pen plane) show as
+  "coming later", as in the mockup.

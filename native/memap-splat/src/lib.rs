@@ -112,7 +112,12 @@ pub struct Progress {
     pub elapsed: Duration,
     /// Latest held-out average, when measured.
     pub eval: Option<EvalResult>,
+    /// This step's training loss (photo error), read every [`LOSS_EVERY`] steps (reading it waits for the GPU).
+    pub loss: Option<f32>,
 }
+
+/// How often [`Progress::loss`] is read.
+pub const LOSS_EVERY: u32 = 25;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvalResult {
@@ -240,9 +245,14 @@ pub async fn train_with(
     while iter < total {
         let t0 = Instant::now();
         let batch = loader.next_batch().await;
-        let (stepped, _stats) = trainer.step(batch, splats.train()).await;
+        let (stepped, stats) = trainer.step(batch, splats.train()).await;
         splats = stepped.valid();
 
+        let loss = if iter.is_multiple_of(LOSS_EVERY) {
+            stats.loss.into_scalar_async::<f32>().await.ok()
+        } else {
+            None
+        };
         let progress_frac = iter as f32 / total as f32;
         let refine: Option<RefineStats> = if iter > 0
             && iter.is_multiple_of(settings.train.refine_every)
@@ -288,6 +298,7 @@ pub async fn train_with(
                 splats: splats.num_splats(),
                 elapsed,
                 eval: last_eval,
+                loss,
             },
             &splats,
         );

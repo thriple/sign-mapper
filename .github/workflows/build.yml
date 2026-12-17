@@ -107,9 +107,11 @@ jobs:
           - os: macos-latest
             platform: mac
             exe: memap-splat-train
+            gui: memap-desktop-gui
           - os: windows-latest
             platform: windows
             exe: memap-splat-train.exe
+            gui: memap-desktop-gui.exe
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -136,15 +138,21 @@ jobs:
         working-directory: native
         run: cargo build --release -p memap-splat --bin memap-splat-train
 
+      - name: Build window
+        working-directory: native
+        run: cargo build --release -p memap-desktop-gui
+
       - name: Build app
         run: gradle -p desktop installDist --stacktrace
 
-      # The trainer goes next to the app's jar, where the app looks for it.
+      # The trainer and the window go next to the app's jar, where the app looks for them. The
+      # runtime keeps bin/java (jpackage strips it by default): the window runs the scan steps with it.
       - name: Package
         run: |
           lib=desktop/build/install/memap-desktop/lib
-          cp "native/target/release/${{ matrix.exe }}" "$lib/"
+          cp "native/target/release/${{ matrix.exe }}" "native/target/release/${{ matrix.gui }}" "$lib/"
           args=(--input "$lib" --main-jar memap-desktop.jar --main-class com.signmapper.desktop.MainKt
+                --jlink-options "--strip-debug --no-man-pages --no-header-files"
                 --name "Memap Desktop" --app-version "1.0.${{ github.run_number }}" --dest dist)
           if [ "${{ matrix.platform }}" = mac ]; then
             jpackage "${args[@]}" --type dmg
