@@ -105,6 +105,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] Output folder `<scan name> 3D`: `index.html` with photos linked from `photos/`, a one-file `.html` with photos inside, and `splats.ply`. Splats are cropped like Trimmed and cleared at the scan's Clear haze level (the phone's HTML file doesn't apply Clear haze).
 - [x] Without the trainer or enough keyframes, it uses the splats trained on the phone if the zip has them, else points only.
 - [x] Phone: the raw scan zip now includes the photos with their marks drawn on (`photos/<id>.jpg`, up to 1600 px).
+- [ ] **Train more** (built 2026-12-17, untested on the user's computers): views trained here keep a `project/` folder; "Train more…" continues a view's splats by +5k to +60k steps, with or without new splats (up to a chosen limit), and remakes the view in place. Cancel keeps the view as it was.
 - [x] Release builds attach `memap-desktop-N-mac.dmg` (Apple silicon) and `memap-desktop-N-windows.zip`.
 
 ## Other

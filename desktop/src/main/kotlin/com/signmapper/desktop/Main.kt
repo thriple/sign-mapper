@@ -29,10 +29,12 @@ import kotlin.concurrent.thread
 
 /**
  * Memap Desktop. With no arguments, a small window: pick a scan zip, a quality and Go.
- * For testing: `--cli <scan.zip> <output parent folder> [quick|good|best] [--no-train]`.
+ * For testing: `--cli <scan.zip> <output parent folder> [quick|good|best] [--no-train]`, and
+ * `--more <view folder> <steps> [--no-grow] [--max <splats>]` to train a view's splats more.
  */
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "--cli") return cli(args.drop(1))
+    if (args.firstOrNull() == "--more") return cliMore(args.drop(1))
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
     SwingUtilities.invokeLater { Window().isVisible = true }
 }
@@ -43,6 +45,14 @@ private fun cli(args: List<String>) {
     val quality = args.getOrNull(2)?.takeIf { !it.startsWith("--") }?.let { Quality.valueOf(it.uppercase()) } ?: Quality.GOOD
     val trainer = if ("--no-train" in args) null else findTrainer()
     Pipeline(::println, {}, { false }).run(zip, out, quality, trainer)
+}
+
+private fun cliMore(args: List<String>) {
+    val out = File(args[0])
+    val project = requireNotNull(Pipeline.Project.read(File(out, Pipeline.PROJECT_FOLDER))) { "no project folder in $out" }
+    val max = args.indexOf("--max").takeIf { it >= 0 }?.let { args[it + 1].toInt() } ?: project.maxSplats
+    val trainer = requireNotNull(findTrainer()) { "trainer not found" }
+    Pipeline(::println, {}, { false }).more(out, args[1].toInt(), "--no-grow" !in args, max, trainer)
 }
 
 /**
@@ -57,6 +67,7 @@ fun findTrainer(): File? {
 }
 
 private class Window : JFrame("Memap Desktop") {
+    private val trainer = findTrainer()
     private val zipField = JTextField(32).apply { isEditable = false }
     private val outField = JTextField(32).apply { isEditable = false }
     private val quality = JComboBox(Quality.entries.map { it.label }.toTypedArray()).apply { selectedIndex = 1 }
@@ -69,9 +80,9 @@ private class Window : JFrame("Memap Desktop") {
     private val cancel = JButton("Cancel").apply { isEnabled = false }
     private val openView = JButton("Open view").apply { isEnabled = false }
     private val showFolder = JButton("Show folder").apply { isEnabled = false }
+    private val trainMore = JButton("Train more…").apply { isEnabled = trainer != null }
     private val bar = JProgressBar(0, 1000)
     private val logArea = JTextArea(14, 60).apply { isEditable = false; lineWrap = true; wrapStyleWord = true }
-    private val trainer = findTrainer()
     @Volatile private var cancelled = false
     /** The last view made, and the zip it came from; kept while another run goes. */
     private var result: File? = null
@@ -98,7 +109,7 @@ private class Window : JFrame("Memap Desktop") {
         row(3, "Splat limit:", splats, null)
         form.add(splatsLabel, GridBagConstraints().apply { gridx = 2; gridy = 3; insets = Insets(3, 3, 3, 3); anchor = GridBagConstraints.WEST })
 
-        val buttons = JPanel().apply { add(go); add(cancel); add(openView); add(showFolder) }
+        val buttons = JPanel().apply { add(go); add(cancel); add(openView); add(showFolder); add(trainMore) }
         val top = JPanel(BorderLayout()).apply {
             add(form, BorderLayout.NORTH)
             add(buttons, BorderLayout.CENTER)
@@ -114,6 +125,7 @@ private class Window : JFrame("Memap Desktop") {
         cancel.addActionListener { cancelled = true; cancel.isEnabled = false; log("Cancelling…") }
         openView.addActionListener { result?.let { open(File(it, "index.html")) } }
         showFolder.addActionListener { result?.let { open(it) } }
+        trainMore.addActionListener { trainMore() }
 
         // Drop a zip anywhere on the window.
         transferHandler = object : TransferHandler() {
@@ -167,7 +179,7 @@ private class Window : JFrame("Memap Desktop") {
             if (again != JOptionPane.YES_OPTION) return
         }
         cancelled = false
-        go.isEnabled = false; cancel.isEnabled = true
+        go.isEnabled = false; trainMore.isEnabled = false; cancel.isEnabled = true
         bar.value = 0; bar.string = "0%"
         thread(name = "pipeline") {
             val outcome = runCatching {
@@ -180,7 +192,68 @@ private class Window : JFrame("Memap Desktop") {
                     log(if (it is Pipeline.CancelledException) "Cancelled." else "Failed: ${it.message}")
                     bar.value = 0; bar.string = ""
                 }
-                go.isEnabled = true; cancel.isEnabled = false
+                go.isEnabled = true; trainMore.isEnabled = trainer != null; cancel.isEnabled = false
+            }
+        }
+    }
+
+    /**
+     * Trains the last view's splats more (or a view folder chosen here): asks how many steps and
+     * whether new splats may grow, then runs Pipeline.more in the same folder.
+     */
+    private fun trainMore() {
+        val trainer = trainer ?: return
+        val view = result?.takeIf { File(it, Pipeline.PROJECT_FOLDER).isDirectory } ?: run {
+            val c = JFileChooser(outField.text.takeIf { it.isNotEmpty() }?.let(::File))
+            c.fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+            c.dialogTitle = "Choose a 3D view folder to train more"
+            if (c.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return
+            c.selectedFile
+        }
+        val project = Pipeline.Project.read(File(view, Pipeline.PROJECT_FOLDER))
+        if (project == null) {
+            JOptionPane.showMessageDialog(this, "${view.name} can't be trained more: it was made before Train more,\nor from the phone's splats. Make the 3D view again first.", "Train more", JOptionPane.INFORMATION_MESSAGE)
+            return
+        }
+        val stepChoices = listOf(5_000, 10_000, 15_000, 30_000, 60_000)
+        val steps = JComboBox(stepChoices.map { "+${"%,d".format(it)} steps" }.toTypedArray()).apply { selectedIndex = 2 }
+        val grow = javax.swing.JCheckBox("Grow new splats", true)
+        val limits = listOf(300_000, 600_000, 1_000_000, 1_500_000, 2_000_000, 3_000_000).let { l -> (l + project.maxSplats).distinct().sorted() }
+        val limit = JComboBox(limits.map { if (it >= 1_000_000) "up to %.1f million".format(it / 1e6) else "up to ${it / 1000}k" }.toTypedArray())
+            .apply { selectedIndex = limits.indexOf(project.maxSplats) }
+        grow.addActionListener { limit.isEnabled = grow.isSelected }
+        val last = project.runs.last()
+        val history = project.runs.joinToString("\n") { r ->
+            val name = when (r.kind) { "more" -> "Train more"; "more-sharpen" -> "Train more, no new splats"; else -> r.kind.replaceFirstChar { it.uppercase() } }
+            "$name: ${"%,d".format(r.steps)} steps, ${(r.seconds / 60).toInt()} min ${(r.seconds % 60).toInt()} s, ${r.splats / 1000}k splats"
+        }
+        val form = JPanel(GridBagLayout())
+        val c = GridBagConstraints().apply { gridx = 0; anchor = GridBagConstraints.WEST; insets = Insets(3, 3, 3, 3) }
+        form.add(JLabel("<html><b>So far</b>: ${"%,d".format(project.steps)} steps, ${(project.seconds / 60).toInt()} min of training, ${last.splats / 1000}k splats</html>"), c)
+        form.add(JTextArea(history).apply { isEditable = false; isOpaque = false }, c)
+        form.add(JLabel("How much further:"), c)
+        form.add(steps, c)
+        form.add(grow, c)
+        form.add(limit, c)
+        val ok = JOptionPane.showConfirmDialog(this, form, "Train more: ${view.name}", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE)
+        if (ok != JOptionPane.OK_OPTION) return
+        val add = stepChoices[steps.selectedIndex]
+        val max = if (grow.isSelected) limits[limit.selectedIndex] else project.maxSplats
+        cancelled = false
+        go.isEnabled = false; trainMore.isEnabled = false; cancel.isEnabled = true
+        bar.value = 0; bar.string = "0%"
+        thread(name = "train-more") {
+            val outcome = runCatching {
+                Pipeline(::log, { p -> SwingUtilities.invokeLater { bar.value = (p * 1000).toInt(); bar.string = "${(p * 100).toInt()}%" } }, { cancelled })
+                    .more(view, add, grow.isSelected, max, trainer)
+            }
+            SwingUtilities.invokeLater {
+                outcome.onSuccess { result = it; openView.isEnabled = true; showFolder.isEnabled = true }
+                outcome.onFailure {
+                    log(if (it is Pipeline.CancelledException) "Cancelled: the splats from before are kept." else "Failed: ${it.message}")
+                    bar.value = 0; bar.string = ""
+                }
+                go.isEnabled = true; trainMore.isEnabled = true; cancel.isEnabled = false
             }
         }
     }

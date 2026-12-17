@@ -810,3 +810,25 @@ before you put on the 3d glasses"; then "What would it take to get the matching 
   runs it after edge alignment, before every training. A second run on already aligned keyframes
   finds no gain and changes nothing (checked on the tree scan), so repeat trainings don't compound
   the focal scale.
+
+## 2026-12-17: Memap Desktop: Train more
+
+User: "Add the Train more feature to the actual app" (after the mockup's Train more window).
+
+- **Project folder**: every view Memap Desktop trains now keeps `project/` inside its folder: the
+  refined scan (scan.json with the refined spots, points, keyframes.json, keyframe pictures, photos,
+  sky) and the training inputs (`init.ply`, colour-matched `splat/frames/`, `transforms.json`), plus
+  `project.json` (the splat limit and each run: kind, steps, seconds, splats). Left out: depth
+  frames, the raw copies kept for refining, the trainer and the splats themselves (the view's
+  `splats.ply` is the one copy). About 60 MB for scan 11 (93 keyframes). Views made with the phone's
+  splats get none (nothing to resume).
+- **Training more** resumes from the view's `splats.ply` at the step reached (`resume-ply`,
+  `start-iter`) with the extra steps added to the total, as the phone's Train more does, so the
+  learning rates pick up part way down their schedule. Growth: "Grow new splats" lets new splats be
+  added until halfway through the extra steps (`growth-stop-iter`), up to a chosen limit; off, the
+  splats there only sharpen. It trains into `project/splat-more/`; only a finished run replaces
+  `splats.ply` and remakes the view in the same folder, so Cancel or a failure keeps the view as it was.
+- **Window**: a "Train more…" button (the last view, or a view folder chosen); a dialog shows the
+  runs so far and asks for +5k / 10k / 15k / 30k / 60k steps, growth and the limit. CLI:
+  `--more <view folder> <steps> [--no-grow] [--max N]`. Checked here with a stand-in trainer (steps,
+  settings sent, view rebuilt, project.json); the real trainer's resume is the same as the phone's.

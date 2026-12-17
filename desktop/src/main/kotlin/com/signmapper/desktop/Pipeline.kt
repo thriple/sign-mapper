@@ -20,6 +20,7 @@ import com.signmapper.app.splat.Haze
 import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatInit
 import com.signmapper.app.splat.SplatPack
+import org.json.JSONObject
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
@@ -62,29 +63,20 @@ class Pipeline(
             val scan = ScanFolder.unzip(zip, work)
             // New splats are trained from a refined scan (the phone's splats match the phone's own result).
             if (trainer != null) refine(scan)
-            val info = scan.info
-            val all = scan.points()
-            val allColors = scan.colors()?.takeIf { it.size == all.size / 3 }
-            val frames = scan.keyframes()
-            log("${info.name}: ${all.size / 3} points, ${frames.size} keyframes, ${info.photos.size} photos, ${info.pins.size} pins")
-            require(all.size >= 9) { "the scan has no points" }
-
-            // Trimmed points, then Flat Surface mode's faces when the scan uses it (as the viewer shows them).
-            val keep = Trim.keep(all)
-            var pts = FloatArray(keep.count { it } * 3)
-            var colors = allColors?.let { IntArray(pts.size / 3) }
-            var k = 0
-            for (i in keep.indices) {
-                if (!keep[i]) continue
-                System.arraycopy(all, i * 3, pts, k * 3, 3)
-                if (colors != null && allColors != null) colors[k] = allColors[i]
-                k++
-            }
-            if (info.flat) FlatFaces.snap(pts, colors).takeIf { it.points.size >= 9 }?.let { pts = it.points; colors = it.colors }
+            val prep = prepared(scan)
+            val frames = prep.frames
             checkCancelled()
 
+            val trained = trainer != null && frames.size >= 3
+            var run: Project.Run? = null
             val splats: File? = when {
-                trainer != null && frames.size >= 3 -> train(scan, frames, pts, colors, quality, trainer, maxSplats)
+                trained -> {
+                    writeInputs(scan, frames, prep.points, prep.colors)
+                    log("Training ${quality.label}, up to ${maxSplats / 1000}k splats")
+                    val r = runTrainer(scan.dir, quality.settings(maxSplats), File(scan.dir, "splat"), trainer!!)
+                    run = Project.Run(quality.name.lowercase(), quality.steps, r.seconds, r.splats)
+                    r.file
+                }
                 else -> scan.phoneSplats()?.also {
                     log(if (trainer == null) "No trainer found: using the splats trained on the phone" else "Too few keyframes to train: using the phone's splats")
                 } ?: run { log("No splats: the view will show points only"); null }
@@ -92,57 +84,128 @@ class Pipeline(
             progress(0.95f)
             checkCancelled()
 
-            val packed = splats?.let { f ->
-                val bytes = f.readBytes()
-                // Trimmed crops the splats to the shown points' space; Clear haze at the scan's level hides
-                // splats the camera saw through (Haze.kt). Splats are matched to their haze score by centre.
-                val region = Trim.region(pts, margin = 0)
-                val hidden = HashSet<Long>()
-                if (info.haze > 0 && frames.isNotEmpty()) {
-                    val cloud = SplatCloud.parse(bytes)
-                    val scores = Haze.scores(cloud.centers, all, frames)
-                    val limit = Haze.threshold(info.haze)
-                    for (i in 0 until cloud.count) if (scores[i] >= limit) {
-                        hidden.add(centreKey(cloud.centers[i * 3], cloud.centers[i * 3 + 1], cloud.centers[i * 3 + 2]))
-                    }
-                    log("Clear haze level ${info.haze}: ${hidden.size} of ${cloud.count} splats hidden")
-                }
-                SplatPack.pack(bytes) { x, y, z -> region.contains(x, y, z) && centreKey(x, y, z) !in hidden }
+            val out = freshFolder(outParent, safeName(scan.info.name))
+            export(scan, prep, splats, out)
+            // What Train more needs later: the prepared scan and training inputs, without the depth frames.
+            if (run != null) {
+                keepProject(scan.dir, File(out, PROJECT_FOLDER))
+                Project(maxSplats, listOf(run)).write(File(out, PROJECT_FOLDER))
             }
-
-            val out = freshFolder(outParent, safeName(info.name))
-            val photoDir = File(out, "photos")
-            val folderPhotos = ArrayList<ExportPhoto>()
-            val embeddedPhotos = ArrayList<ExportPhoto>()
-            for ((i, ph) in info.photos.withIndex()) {
-                val src = scan.photoFile(ph.id)
-                val name = "photo_%02d.jpg".format(i + 1)
-                if (src != null) { photoDir.mkdirs(); src.copyTo(File(photoDir, name)) }
-                folderPhotos += ExportPhoto(ph.x, ph.y, ph.z, null, if (src != null) "photos/$name" else null)
-                embeddedPhotos += ExportPhoto(ph.x, ph.y, ph.z, src?.readBytes())
-            }
-            if (info.photos.isNotEmpty() && !photoDir.exists()) log("This zip has no photo pictures (saved before the phone added them, build 95): photo spots only")
-            val pins = info.pins.map { p ->
-                val label = listOfNotNull(p.inches?.let { Measure.formatInches(it) }, p.note.takeIf { it.isNotBlank() }).joinToString(" · ")
-                ExportPin(p.x, p.y, p.z, label, p.color)
-            }
-            val markers = info.markers.map { ExportMarker(it.number, it.x, it.y, it.z) }
-            val angle = PlanAngle.of(pts)
-            val template = resource("viewer/viewer.html")
-            val vert = if (packed != null) resource("splat/splat.vert") else ""
-            val frag = if (packed != null) resource("splat/splat.frag") else ""
-            fun page(photos: List<ExportPhoto>) =
-                HtmlExport.build(template, info.name, pts, colors, pins, markers, photos, angle, packed, vert, frag, scan.sky())
-            File(out, "index.html").writeText(page(folderPhotos))
-            File(out, "${safeName(info.name)}.html").writeText(page(embeddedPhotos))
-            splats?.copyTo(File(out, "splats.ply"))
-            log("${packed?.count ?: 0} splats in the view")
             progress(1f)
             log("Done: ${out.path}")
             return out
         } finally {
             work.deleteRecursively()
         }
+    }
+
+    /**
+     * Trains [out]'s splats (a view this app made, with its project folder) for [steps] more steps,
+     * starting from its splats.ply, then remakes the view in the same folder. [grow]: new splats may
+     * be added (until halfway through the extra steps), up to [maxSplats]; otherwise the splats there
+     * only sharpen. Cancelled or failed, the view stays as it was.
+     */
+    fun more(out: File, steps: Int, grow: Boolean, maxSplats: Int, trainer: File): File {
+        val dir = File(out, PROJECT_FOLDER)
+        val project = Project.read(dir) ?: error("${out.name} has no project folder (made before Train more, or with the phone's splats)")
+        val current = File(out, "splats.ply")
+        require(current.isFile) { "${out.name} has no splats.ply" }
+        val scan = ScanFolder(dir)
+        val prep = prepared(scan)
+        val done = project.steps
+        val settings = """{"total-train-iters": ${done + steps}, "max-resolution": 4096, "max-splats": $maxSplats, "sh-degree": 1, "export-every": 0, """ +
+            """"resume-ply": ${JSONObject.quote(current.absolutePath)}, "start-iter": $done, "growth-stop-iter": ${if (grow) done + steps / 2 else done}}"""
+        val trainDir = File(dir, "splat-more").apply { deleteRecursively() }
+        log("Training ${"%,d".format(steps)} more steps from step ${"%,d".format(done)}" + if (grow) ", up to ${maxSplats / 1000}k splats" else ", no new splats")
+        try {
+            val r = runTrainer(dir, settings, trainDir, trainer, from = done)
+            progress(0.95f)
+            r.file.copyTo(current, overwrite = true)
+            export(scan, prep, current, out)
+            Project(maxSplats, project.runs + Project.Run(if (grow) "more" else "more-sharpen", steps, r.seconds, r.splats)).write(dir)
+        } finally {
+            trainDir.deleteRecursively()
+        }
+        progress(1f)
+        log("Done: ${out.path}")
+        return out
+    }
+
+    /** The scan as the view shows it: trimmed points, then Flat Surface mode's faces when the scan uses it. */
+    class Prepared(val frames: List<KeyframeInfo>, val all: FloatArray, val points: FloatArray, val colors: IntArray?)
+
+    private fun prepared(scan: ScanFolder): Prepared {
+        val info = scan.info
+        val all = scan.points()
+        val allColors = scan.colors()?.takeIf { it.size == all.size / 3 }
+        val frames = scan.keyframes()
+        log("${info.name}: ${all.size / 3} points, ${frames.size} keyframes, ${info.photos.size} photos, ${info.pins.size} pins")
+        require(all.size >= 9) { "the scan has no points" }
+        val keep = Trim.keep(all)
+        var pts = FloatArray(keep.count { it } * 3)
+        var colors = allColors?.let { IntArray(pts.size / 3) }
+        var k = 0
+        for (i in keep.indices) {
+            if (!keep[i]) continue
+            System.arraycopy(all, i * 3, pts, k * 3, 3)
+            if (colors != null && allColors != null) colors[k] = allColors[i]
+            k++
+        }
+        if (info.flat) FlatFaces.snap(pts, colors).takeIf { it.points.size >= 9 }?.let { pts = it.points; colors = it.colors }
+        return Prepared(frames, all, pts, colors)
+    }
+
+    /** Writes the shared 3D view (folder page, one-file page, photos, splats.ply) into [out]. */
+    private fun export(scan: ScanFolder, prep: Prepared, splats: File?, out: File) {
+        val info = scan.info
+        val pts = prep.points
+        val colors = prep.colors
+        val frames = prep.frames
+        val all = prep.all
+        val packed = splats?.let { f ->
+            val bytes = f.readBytes()
+            // Trimmed crops the splats to the shown points' space; Clear haze at the scan's level hides
+            // splats the camera saw through (Haze.kt). Splats are matched to their haze score by centre.
+            val region = Trim.region(pts, margin = 0)
+            val hidden = HashSet<Long>()
+            if (info.haze > 0 && frames.isNotEmpty()) {
+                val cloud = SplatCloud.parse(bytes)
+                val scores = Haze.scores(cloud.centers, all, frames)
+                val limit = Haze.threshold(info.haze)
+                for (i in 0 until cloud.count) if (scores[i] >= limit) {
+                    hidden.add(centreKey(cloud.centers[i * 3], cloud.centers[i * 3 + 1], cloud.centers[i * 3 + 2]))
+                }
+                log("Clear haze level ${info.haze}: ${hidden.size} of ${cloud.count} splats hidden")
+            }
+            SplatPack.pack(bytes) { x, y, z -> region.contains(x, y, z) && centreKey(x, y, z) !in hidden }
+        }
+
+        val photoDir = File(out, "photos")
+        val folderPhotos = ArrayList<ExportPhoto>()
+        val embeddedPhotos = ArrayList<ExportPhoto>()
+        for ((i, ph) in info.photos.withIndex()) {
+            val src = scan.photoFile(ph.id)
+            val name = "photo_%02d.jpg".format(i + 1)
+            if (src != null) { photoDir.mkdirs(); src.copyTo(File(photoDir, name), overwrite = true) }
+            folderPhotos += ExportPhoto(ph.x, ph.y, ph.z, null, if (src != null) "photos/$name" else null)
+            embeddedPhotos += ExportPhoto(ph.x, ph.y, ph.z, src?.readBytes())
+        }
+        if (info.photos.isNotEmpty() && !photoDir.exists()) log("This zip has no photo pictures (saved before the phone added them, build 95): photo spots only")
+        val pins = info.pins.map { p ->
+            val label = listOfNotNull(p.inches?.let { Measure.formatInches(it) }, p.note.takeIf { it.isNotBlank() }).joinToString(" · ")
+            ExportPin(p.x, p.y, p.z, label, p.color)
+        }
+        val markers = info.markers.map { ExportMarker(it.number, it.x, it.y, it.z) }
+        val angle = PlanAngle.of(pts)
+        val template = resource("viewer/viewer.html")
+        val vert = if (packed != null) resource("splat/splat.vert") else ""
+        val frag = if (packed != null) resource("splat/splat.frag") else ""
+        fun page(photos: List<ExportPhoto>) =
+            HtmlExport.build(template, info.name, pts, colors, pins, markers, photos, angle, packed, vert, frag, scan.sky())
+        File(out, "index.html").writeText(page(folderPhotos))
+        File(out, "${safeName(info.name)}.html").writeText(page(embeddedPhotos))
+        if (splats != null && splats.canonicalFile != File(out, "splats.ply").canonicalFile) splats.copyTo(File(out, "splats.ply"), overwrite = true)
+        log("${packed?.count ?: 0} splats in the view")
     }
 
     /**
@@ -198,12 +261,13 @@ class Pipeline(
             info.haze, info.flat, if (fused >= 0) fused else info.fusedPoints, info.useFused, info.sightings, info.clockStartNs,
             info.farFill, info.sky,
         )
+        scan.saveInfo()
         progress(0.04f)
         checkCancelled()
     }
 
-    /** Writes the training inputs into the scan folder and trains; returns the trained splats. */
-    private fun train(scan: ScanFolder, frames: List<KeyframeInfo>, pts: FloatArray, colors: IntArray?, quality: Quality, trainer: File, maxSplats: Int): File {
+    /** Writes the training inputs (starting splats, colour-matched keyframes, transforms.json) into the scan folder. */
+    private fun writeInputs(scan: ScanFolder, frames: List<KeyframeInfo>, pts: FloatArray, colors: IntArray?) {
         val dir = scan.dir
         // Full-size stills (the 12 MP toggle) train alongside the keyframes, posed to follow them.
         val stills = Stills.read(dir)
@@ -213,49 +277,64 @@ class Pipeline(
         File(dir, "init.ply").writeBytes(SplatInit.toPly(SplatInit.build(pts, colors, init), init.opacity))
         val matched = if (colors != null) matchFrameColours(dir, frames + stills, pts, colors) else frames + stills
         File(dir, "transforms.json").writeText(Transforms.nerfstudio(matched, "init.ply"))
-        val settings = File(dir, "settings.json").apply { writeText(quality.settings(maxSplats)) }
-        val outDir = File(dir, "splat").apply { mkdirs() }
         progress(0.05f)
         checkCancelled()
+    }
 
+    /** A finished training run: the splats, the training time and how many splats it ended with. */
+    class Trained(val file: File, val seconds: Float, val splats: Int)
+
+    /**
+     * Runs [trainer] on the dataset in [dir] (transforms.json) with [settingsJson], into [outDir];
+     * returns the trained splats. [from]: the step a resumed run starts at (for the time left).
+     */
+    private fun runTrainer(dir: File, settingsJson: String, outDir: File, trainer: File, from: Int = 0): Trained {
+        val settings = File(dir, "settings.json").apply { writeText(settingsJson) }
+        outDir.mkdirs()
         // A copy in the work folder: it is surely executable there, and on a Mac it carries no
         // download quarantine from the app bundle.
         val exe = File(dir, trainer.name)
-        trainer.copyTo(exe)
+        trainer.copyTo(exe, overwrite = true)
         exe.setExecutable(true)
-        log("Training ${quality.label}, up to ${maxSplats / 1000}k splats")
         val proc = ProcessBuilder(exe.path, dir.path, outDir.path, settings.path).redirectErrorStream(true).start()
         // Closing the window mid-training stops the trainer too.
         val stop = Thread { proc.destroy() }
         Runtime.getRuntime().addShutdownHook(stop)
         val step = Regex("""step (\d+)/(\d+)\s+splats (\d+)\s+([\d.]+)s""")
         val tail = ArrayDeque<String>()
-        var lastLogged = 0
-        proc.inputStream.bufferedReader().useLines { lines ->
-            for (line in lines) {
-                if (cancelled()) { proc.destroy(); break }
-                val m = step.find(line)
-                if (m == null) {
-                    tail.addLast(line); if (tail.size > 20) tail.removeFirst()
-                    continue
-                }
-                val (iter, total, splats, secs) = m.destructured
-                val i = iter.toInt(); val t = total.toInt()
-                progress(0.05f + 0.9f * i / t.coerceAtLeast(1))
-                if (i - lastLogged >= 1000 || i == t) {
-                    lastLogged = i
-                    val s = secs.toFloat()
-                    val left = if (i in 1 until t) ((t - i) * s / i / 60f).let { " · about ${it.toInt() + 1} min left" } else ""
-                    log("Step $i of $t · ${splats.toInt() / 1000}k splats · ${(s / 60).toInt()} min ${(s % 60).toInt()} s$left")
+        var lastLogged = from
+        var seconds = 0f
+        var count = 0
+        try {
+            proc.inputStream.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    if (cancelled()) { proc.destroy(); break }
+                    val m = step.find(line)
+                    if (m == null) {
+                        tail.addLast(line); if (tail.size > 20) tail.removeFirst()
+                        continue
+                    }
+                    val (iter, total, splats, secs) = m.destructured
+                    val i = iter.toInt(); val t = total.toInt()
+                    seconds = secs.toFloat(); count = splats.toInt()
+                    progress(0.05f + 0.9f * (i - from) / (t - from).coerceAtLeast(1))
+                    if (i - lastLogged >= 1000 || i == t) {
+                        lastLogged = i
+                        val s = seconds
+                        val left = if (i in (from + 1) until t) ((t - i) * s / (i - from) / 60f).let { " · about ${it.toInt() + 1} min left" } else ""
+                        log("Step $i of $t · ${count / 1000}k splats · ${(s / 60).toInt()} min ${(s % 60).toInt()} s$left")
+                    }
                 }
             }
+            val code = proc.waitFor()
+            checkCancelled()
+            val result = File(outDir, "splats.ply")
+            check(code == 0 && result.exists()) { "training failed (exit $code):\n" + tail.joinToString("\n") }
+            return Trained(result, seconds, count)
+        } finally {
+            runCatching { Runtime.getRuntime().removeShutdownHook(stop) }
+            exe.delete()
         }
-        val code = proc.waitFor()
-        runCatching { Runtime.getRuntime().removeShutdownHook(stop) }
-        checkCancelled()
-        val result = File(outDir, "splats.ply")
-        check(code == 0 && result.exists()) { "training failed (exit $code):\n" + tail.joinToString("\n") }
-        return result
     }
 
     /**
@@ -330,7 +409,52 @@ class Pipeline(
 
     class CancelledException : Exception("cancelled")
 
+    /** A view's project folder: what training more needs, and the runs so far (project.json). */
+    class Project(val maxSplats: Int, val runs: List<Run>) {
+        /** One training run: "quick" / "good" / "best", or "more" / "more-sharpen" for Train more. */
+        class Run(val kind: String, val steps: Int, val seconds: Float, val splats: Int)
+
+        val steps get() = runs.sumOf { it.steps }
+        val seconds get() = runs.sumOf { it.seconds.toDouble() }.toFloat()
+
+        fun write(dir: File) {
+            val o = JSONObject().put("version", 1).put("maxSplats", maxSplats)
+            o.put("runs", runs.map { JSONObject().put("kind", it.kind).put("steps", it.steps).put("seconds", it.seconds.toDouble()).put("splats", it.splats) })
+            File(dir, "project.json").writeText(o.toString(2))
+        }
+
+        companion object {
+            fun read(dir: File): Project? {
+                val f = File(dir, "project.json").takeIf { it.isFile } ?: return null
+                val o = JSONObject(f.readText())
+                val a = o.getJSONArray("runs")
+                return Project(o.optInt("maxSplats", 600_000), (0 until a.length()).map {
+                    val r = a.getJSONObject(it)
+                    Run(r.getString("kind"), r.getInt("steps"), r.optDouble("seconds", 0.0).toFloat(), r.optInt("splats", 0))
+                })
+            }
+        }
+    }
+
     companion object {
+        /** The project folder inside a view's folder. */
+        const val PROJECT_FOLDER = "project"
+
+        /**
+         * Copies the prepared scan in [work] to [dir], leaving out what Train more and the view don't
+         * need: depth frames and the raw copies kept for refining, the trainer, and the splats (in the view's folder).
+         */
+        fun keepProject(work: File, dir: File) {
+            val root = work.canonicalFile
+            root.walkTopDown().filter { it.isFile }.forEach { f ->
+                val rel = f.relativeTo(root).invariantSeparatorsPath
+                val skip = rel.startsWith("depth/") || rel.endsWith(".depth") || ".raw." in rel || rel.endsWith(".full.bin") ||
+                    rel.startsWith("memap-splat-train") || rel == "splats.ply" || rel.startsWith("splat/") && !rel.startsWith("splat/frames/") ||
+                    rel == "settings.json"
+                if (!skip) f.copyTo(File(dir, rel), overwrite = true)
+            }
+        }
+
         private fun centreKey(x: Float, y: Float, z: Float): Long =
             (x.toRawBits().toLong() * 73856093L) xor (y.toRawBits().toLong() * 19349663L) xor (z.toRawBits().toLong() shl 21)
 

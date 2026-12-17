@@ -39,6 +39,25 @@ class ScanFolder(val dir: File) {
     /** The scan's settings and spots; replaced when the scan is refined here (Pipeline). */
     var info: ScanInfo = parseScan(JSONObject(File(dir, "scan.json").readText()))
 
+    /** Writes [info]'s spots and fused point count back into scan.json (after a refine), keeping its other keys. */
+    fun saveInfo() {
+        val o = JSONObject(File(dir, "scan.json").readText())
+        fun spots(key: String, xyz: List<Triple<Float, Float, Float>>, inPose: Boolean) {
+            val a = o.optJSONArray(key) ?: return
+            for (i in 0 until minOf(a.length(), xyz.size)) {
+                val e = a.getJSONObject(i)
+                val (x, y, z) = xyz[i]
+                if (inPose) e.getJSONArray("pose").apply { put(0, x.toDouble()); put(1, y.toDouble()); put(2, z.toDouble()) }
+                else e.put("x", x.toDouble()).put("y", y.toDouble()).put("z", z.toDouble())
+            }
+        }
+        spots("pins", info.pins.map { Triple(it.x, it.y, it.z) }, false)
+        spots("photos", info.photos.map { Triple(it.x, it.y, it.z) }, true)
+        spots("markers", info.markers.map { Triple(it.x, it.y, it.z) }, true)
+        o.put("fusedPoints", info.fusedPoints)
+        File(dir, "scan.json").writeText(o.toString())
+    }
+
     /** Whether to use the depth-fusion points, as the phone does. */
     private val fused get() = info.useFused && info.fusedPoints > 0 && File(dir, "points.fused.bin").exists()
 
