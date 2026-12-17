@@ -899,3 +899,20 @@ the trainer learn a small correction per photo.
   untouched, colour-matched scan (23.58 vs 23.62 dB).
 - Not a full HDR pipeline (no tone curve learned, no bracketing): the phone's JPEGs are already tone
   mapped, and a per-photo gain covers the drift we measured (exposure 0.88–1.11, red/blue ±10%).
+
+## 2026-12-17: Memap Desktop window: the "Preparing" hang, and progress you can see
+
+User (scan 28, Windows): the window sat on "Photos aligned…" with the bar at 4%.
+
+- **Cause**: the next log line has the scan's name ("Scan 28 · Dec 17…"). Java on Windows wrote it in
+  the console code page (cp1252), the window's line reader stopped at the first line that wasn't
+  UTF-8, and the "VIEW" line that ends Preparing was never seen, so the window waited forever.
+- **Fix**: the window starts Java with `-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8`, reads
+  lines byte-wise (anything not UTF-8 shown as �, never ending the read), and a finished Prepare
+  without a view folder now says so instead of waiting.
+- **Feedback**: Preparing shows a spinner, percent, elapsed time and "about m:ss left" (from the pace
+  so far, after 10% and 5 s). The bar now moves through the steps (SLAM, clean, far fill, edges,
+  photo alignment per matched pair and per solver step) instead of jumping to 4% at the end.
+  Writing the training inputs shows a spinner and timer on the canvas, and Cancel works there.
+  Cancelling a Kotlin step no longer shows an "It stopped." error.
+- Photo alignment on scan 28 (3,600 pairs) is expected to take about a minute, not several.

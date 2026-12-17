@@ -108,9 +108,9 @@ object ScanRefine {
      * (geo/PhotoAlign.kt) and saves them in keyframes.json. [gray] loads a keyframe picture at about
      * [PhotoAlign.WIDTH] px wide. Null when nothing changed.
      */
-    fun photoAlign(dir: File, gray: (File) -> Gray?, log: (String) -> Unit = {}): PhotoAlign.Result? {
+    fun photoAlign(dir: File, gray: (File) -> Gray?, log: (String) -> Unit = {}, progress: (Float) -> Unit = {}): PhotoAlign.Result? {
         val keyframes = readKeyframes(File(dir, "keyframes.json")).filter { File(dir, it.file).exists() }
-        val r = PhotoAlign.run(keyframes, { gray(File(dir, it.file)) }, log) ?: return null
+        val r = PhotoAlign.run(keyframes, { gray(File(dir, it.file)) }, log, progress) ?: return null
         writeKeyframes(dir, keyframes.mapIndexed { i, k -> KeyframeInfo(k.file, r.poses[i], r.intrinsics[i], k.width, k.height, k.timestampNs, k.sharpness, k.exposure) })
         return r
     }

@@ -47,6 +47,9 @@ impl Job {
 pub fn run(args: Vec<String>, tx: Sender<Msg>, wake: impl Fn() + Send + 'static) -> Job {
     let (java, cp) = java();
     let mut cmd = Command::new(java);
+    // UTF-8 output whatever the system's code page (scan names have "·"; Windows Java otherwise
+    // writes cp1252, which the reader can't take).
+    cmd.arg("-Dstdout.encoding=UTF-8").arg("-Dstderr.encoding=UTF-8");
     cmd.arg("-cp").arg(cp).arg("com.signmapper.desktop.MainKt").args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -67,7 +70,7 @@ pub fn run(args: Vec<String>, tx: Sender<Msg>, wake: impl Fn() + Send + 'static)
             let etx = tx.clone();
             let errs = std::thread::spawn(move || {
                 let mut last = Vec::new();
-                for line in err.map(|e| BufReader::new(e).lines().map_while(Result::ok).collect::<Vec<_>>()).unwrap_or_default() {
+                for line in err.map(|e| lines(BufReader::new(e)).collect::<Vec<_>>()).unwrap_or_default() {
                     if !line.starts_with("Picked up ") {
                         let _ = etx.send(Msg::Log(line.clone()));
                         last.push(line);
@@ -77,7 +80,7 @@ pub fn run(args: Vec<String>, tx: Sender<Msg>, wake: impl Fn() + Send + 'static)
             });
             std::thread::spawn(move || {
                 if let Some(out) = out {
-                    for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    for line in lines(BufReader::new(out)) {
                         let msg = if let Some(p) = line.strip_prefix("PROGRESS ") {
                             Msg::Progress(p.trim().parse().unwrap_or(0.0))
                         } else if let Some(v) = line.strip_prefix("VIEW ") {
@@ -98,4 +101,31 @@ pub fn run(args: Vec<String>, tx: Sender<Msg>, wake: impl Fn() + Send + 'static)
         }
     }
     job
+}
+
+/// Lines of `r` until it ends; bytes that aren't UTF-8 become U+FFFD instead of ending the read
+/// (a reader that stopped would leave the program blocked on a full pipe, or its last lines unseen).
+fn lines(mut r: impl BufRead) -> impl Iterator<Item = String> {
+    std::iter::from_fn(move || {
+        let mut buf = Vec::new();
+        match r.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                    buf.pop();
+                }
+                Some(String::from_utf8_lossy(&buf).into_owned())
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn lines_survive_bytes_that_are_not_utf8() {
+        let input: &[u8] = b"Scan 28 \xb7 Dec 17\r\nVIEW /x\n";
+        let got: Vec<String> = super::lines(input).collect();
+        assert_eq!(got, vec!["Scan 28 \u{fffd} Dec 17".to_string(), "VIEW /x".to_string()]);
+    }
 }

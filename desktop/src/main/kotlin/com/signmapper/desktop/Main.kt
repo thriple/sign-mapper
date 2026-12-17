@@ -37,7 +37,11 @@ fun main(args: Array<String>) {
     if (args.firstOrNull() == "--cli") return cli(args.drop(1))
     if (args.firstOrNull() == "--more") return cliMore(args.drop(1))
     // For the new window (memap-desktop-gui), which runs these and reads their output lines.
-    val tool = Pipeline(::println, { println("PROGRESS %.4f".format(java.util.Locale.ROOT, it)) }, { false })
+    // Progress can come from many threads at once (photo matching): only real steps forward are printed.
+    var shown = -1f
+    val lock = Any()
+    val progress = { f: Float -> synchronized(lock) { if (f >= shown + 0.002f || f >= 1f) { shown = f; println("PROGRESS %.4f".format(java.util.Locale.ROOT, f)) } } }
+    val tool = Pipeline(::println, progress, { false })
     when (args.firstOrNull()) {
         "--prepare" -> return run { tool.prepare(File(args[1]), File(args[2])) }
         "--inputs" -> return tool.inputs(File(args[1]), "--no-stills" !in args)

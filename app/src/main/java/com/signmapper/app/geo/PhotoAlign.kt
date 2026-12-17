@@ -49,13 +49,19 @@ object PhotoAlign {
 
     /**
      * Adjusted poses and intrinsics for [frames] (same order), or null when too little matched or
-     * nothing improved. [gray] loads a keyframe picture at about [WIDTH] px wide.
+     * nothing improved. [gray] loads a keyframe picture at about [WIDTH] px wide. [progress]: 0..1,
+     * from any thread.
      */
-    fun run(frames: List<KeyframeInfo>, gray: (KeyframeInfo) -> Gray?, log: (String) -> Unit = {}): Result? {
+    fun run(
+        frames: List<KeyframeInfo>, gray: (KeyframeInfo) -> Gray?, log: (String) -> Unit = {},
+        progress: (Float) -> Unit = {},
+    ): Result? {
         val n = frames.size
         if (n < 3) return null
         val imgs = frames.indices.toList().parallelStream().map { gray(frames[it]) }.collect(java.util.stream.Collectors.toList())
+        progress(0.05f)
         val feats = imgs.indices.toList().parallelStream().map { i -> imgs[i]?.let { Orb.detect(it, FEATURES) } ?: emptyList() }.collect(java.util.stream.Collectors.toList())
+        progress(0.1f)
         val scale = DoubleArray(n) { i -> imgs[i]?.let { it.width.toDouble() / frames[i].width } ?: 1.0 }
         val model = model(frames, scale)
         val r0 = model.r0; val c0 = model.c0
@@ -72,13 +78,15 @@ object PhotoAlign {
             }
         }
         val x0 = DoubleArray(3 + 6 * n)
+        val done = java.util.concurrent.atomic.AtomicInteger()
         val pairs = chosen.toList().parallelStream().map { key ->
             val i = (key / n).toInt(); val j = (key % n).toInt()
             matchPair(i, j, imgs[i]!!, imgs[j]!!, feats[i], feats[j], model, x0)
+                .also { progress(0.1f + 0.5f * done.incrementAndGet() / chosen.size) }
         }.collect(java.util.stream.Collectors.toList()).filterNotNull()
         log("Photo alignment: ${chosen.size} keyframe pairs tried, ${pairs.size} matched")
         if (pairs.size < n / 2) { log("Photo alignment: only ${pairs.size} keyframe pairs matched, left as they are"); return null }
-        return fit(frames, scale, pairs, log)
+        return fit(frames, scale, pairs, log) { progress(0.6f + 0.4f * it) }
     }
 
     private fun model(frames: List<KeyframeInfo>, scale: DoubleArray) = Model(
@@ -89,17 +97,20 @@ object PhotoAlign {
     )
 
     /** Solves poses and intrinsics from matches ([scale]: matching width / keyframe width, per keyframe). */
-    internal fun fit(frames: List<KeyframeInfo>, scale: DoubleArray, pairs: List<Pair>, log: (String) -> Unit = {}): Result? {
+    internal fun fit(
+        frames: List<KeyframeInfo>, scale: DoubleArray, pairs: List<Pair>, log: (String) -> Unit = {},
+        progress: (Float) -> Unit = {},
+    ): Result? {
         val n = frames.size
         val model = model(frames, scale)
         val x0 = DoubleArray(3 + 6 * n)
         val before = medianError(pairs, model, x0, frames, scale)
         val x = x0.copyOf()
-        solve(pairs, model, x, 25)
+        solve(pairs, model, x, 25) { progress(0.5f * it) }
         // Matches far off the solved lines are mismatches: drop them and solve again.
         for (p in pairs) keepWithin(p, model, x, 3 * HUBER_PX)
         val kept = pairs.filter { it.n >= MIN_MATCHES / 2 }
-        solve(kept, model, x, 25)
+        solve(kept, model, x, 25) { progress(0.5f + 0.5f * it) }
         val after = medianError(kept, model, x, frames, scale)
         if (after >= before * 0.95) { log("Photo alignment: no gain (%.1f px), left as they are".format(before)); return null }
 
@@ -172,7 +183,7 @@ object PhotoAlign {
      * Levenberg-Marquardt over all parameters, Huber-weighted, with numeric derivatives per pair
      * (each match depends on the shared 3 and the two keyframes' 6).
      */
-    private fun solve(pairs: List<Pair>, model: Model, x: DoubleArray, iterations: Int) {
+    private fun solve(pairs: List<Pair>, model: Model, x: DoubleArray, iterations: Int, progress: (Float) -> Unit = {}) {
         val m = x.size
         val prior = DoubleArray(m) { k ->
             when {
@@ -189,7 +200,8 @@ object PhotoAlign {
         }
         var lambda = 1e-3
         var current = cost(x)
-        repeat(iterations) {
+        repeat(iterations) { iteration ->
+            progress(iteration.toFloat() / iterations)
             val h = DoubleArray(m * m)
             val g = DoubleArray(m)
             val blocks = pairs.parallelStream().map { p -> block(p, model, x) }.collect(java.util.stream.Collectors.toList())

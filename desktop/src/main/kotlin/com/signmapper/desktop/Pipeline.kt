@@ -150,6 +150,7 @@ class Pipeline(
                 .put("stills", Stills.read(work).size).put("photos", scan.info.photos.size).put("pins", scan.info.pins.size)
             val frames = scan.keyframes()
             if (frames.size >= 2) stats.put("seconds", (frames.maxOf { it.timestampNs } - frames.minOf { it.timestampNs }) / 1e9)
+            refineShare = 0.97f
             refine(scan)
             checkCancelled()
             val prep = prepared(scan)
@@ -262,6 +263,11 @@ class Pipeline(
      * closures: geo/Slam.kt), starting from where the phone left it, then cleans and fuses its
      * points as the phone does. Scans without depth frames (before build 83) are left as they are.
      */
+    /** Share of the overall progress that [refine] fills: its start of a training run, or all of `--prepare`. */
+    private var refineShare = 0.04f
+
+    private fun refineProgress(f: Float) = progress(refineShare * f)
+
     private fun refine(scan: ScanFolder) {
         val dir = scan.dir
         val info = scan.info
@@ -277,11 +283,13 @@ class Pipeline(
         }
         stats.put("placesSeenAgain", r.pictureLoops + r.nearbyLoops).put("largestCm", r.largestCm.toDouble())
         log("Refined: ${r.pictureLoops + r.nearbyLoops} links to places seen again, ${r.markerLinks} marker visits; moved up to ${"%.1f".format(r.largestCm)} cm")
+        refineProgress(0.3f)
         val cleaned = ScanRefine.clean(dir)
         val fused = ScanRefine.fuse(dir)
         if (cleaned >= 0) log("Cleaned: $cleaned noisy points removed")
         if (cleaned >= 0) stats.put("cleaned", cleaned)
         if (fused >= 0) stats.put("fusedPoints", fused)
+        refineProgress(0.38f)
         // Outdoor: fuzzy layer of far, less sure depth and the sky sphere (geo/Far.kt).
         ScanRefine.far(dir) { colorPicture(it) }?.let { (fuzzy, sky) ->
             log("Far fill: $fuzzy coarse points" + if (sky != null) "; sky sphere made" else "; no sky in view")
@@ -293,11 +301,13 @@ class Pipeline(
             } else File(dir, "sky.jpg").delete()
         }
         // Keyframes nudged so their photos' edges agree, for sharper splats.
+        refineProgress(0.42f)
         val aligned = ScanRefine.alignKeyframes(dir, { grayPicture(it, 960) })
         if (aligned >= 0) log("Keyframes aligned by their edges: $aligned moved")
         // Then so their photos agree with each other (no double images in the splats).
         log("Aligning the keyframes' photos")
-        ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log)?.let { p ->
+        refineProgress(0.5f)
+        ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log) { refineProgress(0.5f + 0.48f * it) }?.let { p ->
             log("Photos aligned: mismatch %.1f px to %.1f px over %d keyframe pairs (focal length x%.3f)".format(p.beforePx, p.afterPx, p.pairs, p.focalScale))
             stats.put("photoBeforePx", p.beforePx.toDouble()).put("photoAfterPx", p.afterPx.toDouble())
         }
@@ -316,7 +326,7 @@ class Pipeline(
             info.farFill, info.sky,
         )
         scan.saveInfo()
-        progress(0.04f)
+        refineProgress(1f)
         checkCancelled()
     }
 

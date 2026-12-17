@@ -27,9 +27,15 @@ impl App {
         painter.rect_filled(rect, CornerRadius::ZERO, CANVAS);
         if let Some(t) = &self.tex {
             painter.image(t.id(), rect, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        let waiting = if self.tool.is_some() && self.training.is_none() && self.stage == Stage::Training {
+            Some(format!("Writing the training inputs…  {}", theme::clock(self.prep_started.elapsed().as_secs_f32())))
         } else {
-            let msg = if self.tool.is_some() { "Writing the training inputs…" } else { "Loading the splats…" };
+            self.tex.is_none().then(|| "Loading the splats…".to_string())
+        };
+        if let Some(msg) = waiting {
             painter.text(rect.center(), Align2::CENTER_CENTER, msg, FontId::proportional(14.0), MUTED);
+            ui.put(Rect::from_center_size(rect.center() - vec2(0.0, 30.0), vec2(20.0, 20.0)), egui::Spinner::new().size(20.0).color(GLOW));
         }
 
         // Mouse: left drag turns round the orbit point, right drag looks, middle (or Shift) pans, wheel zooms.

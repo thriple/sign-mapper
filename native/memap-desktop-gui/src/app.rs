@@ -76,6 +76,8 @@ pub struct App {
     stats: serde_json::Value,
     log: Vec<String>,
     progress: f32,
+    /// When Preparing started, for its elapsed time and estimate.
+    prep_started: Instant,
     tool: Option<(tool::Job, Receiver<tool::Msg>, Step)>,
     error: Option<String>,
     shown_ready: Option<f64>,
@@ -89,6 +91,8 @@ pub struct App {
 
     training: Option<Training>,
     cancelled: bool,
+    /// Cancel was pressed on a Kotlin step (Preparing, training inputs): its stop isn't an error.
+    tool_cancelled: bool,
 
     // Viewing
     view: View,
@@ -142,6 +146,7 @@ impl App {
             stats: serde_json::Value::Null,
             log: Vec::new(),
             progress: 0.0,
+            prep_started: Instant::now(),
             tool: None,
             error: None,
             shown_ready: None,
@@ -152,6 +157,7 @@ impl App {
             stills: true,
             training: None,
             cancelled: false,
+            tool_cancelled: false,
             view: View::around(Vec3::ZERO, 2.0),
             tex: None,
             in_flight: false,
@@ -222,6 +228,7 @@ impl App {
         } else {
             self.log.clear();
             self.progress = 0.0;
+            self.prep_started = Instant::now();
             self.stage = Stage::Preparing;
             self.shown_ready = None;
             let parent = self.out_parent.clone().or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
@@ -265,6 +272,7 @@ impl App {
             args.push("--no-stills".into());
         }
         self.say("Writing the training inputs");
+        self.prep_started = Instant::now();
         self.stage = Stage::Training;
         self.tex = None;
         self.splat_count = 0;
@@ -423,10 +431,16 @@ impl App {
         }
         if let Some((step, r)) = finished {
             self.tool = None;
+            let cancelled = std::mem::take(&mut self.tool_cancelled);
             match (step, r) {
                 (Step::Prepare, Ok(())) => {
-                    if let Some(f) = self.folder.take() {
+                    if let Some(f) = self.folder.take().filter(|f| f.project().is_dir()) {
                         self.load_folder(ctx, f);
+                    } else {
+                        let e = "Preparing finished, but its view folder wasn't found.".to_string();
+                        self.say(format!("Stopped: {e}"));
+                        self.error = Some(e);
+                        self.stage = Stage::Start;
                     }
                 }
                 (Step::Inputs, Ok(())) => self.start_training(ctx, None),
@@ -434,8 +448,12 @@ impl App {
                     self.toast(ctx, "3D view saved", "index.html and splats.ply in the view's folder", OK);
                 }
                 (step, Err(e)) => {
-                    self.say(format!("Stopped: {e}"));
-                    self.error = Some(e);
+                    if cancelled {
+                        self.say("Cancelled.");
+                    } else {
+                        self.say(format!("Stopped: {e}"));
+                        self.error = Some(e);
+                    }
                     self.stage = match step {
                         Step::Prepare => Stage::Start,
                         Step::Inputs => Stage::Ready,
@@ -584,13 +602,24 @@ impl App {
         });
         ui.add_space(10.0);
         if self.stage == Stage::Preparing {
-            ui.label(egui::RichText::new(self.log.last().cloned().unwrap_or_default()).color(TEXT));
+            // A spinner, the elapsed time and an estimate, so a long step doesn't look stuck.
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0).color(GLOW));
+                ui.label(egui::RichText::new(self.log.last().cloned().unwrap_or_default()).color(TEXT));
+            });
             bar(ui, self.progress, GLOW);
+            let elapsed = self.prep_started.elapsed().as_secs_f32();
+            let mut timing = format!("{:.0}%  ·  {} elapsed", self.progress * 100.0, theme::clock(elapsed));
+            if let Some(left) = time_left(self.progress, elapsed) {
+                timing += &format!("  ·  about {} left", theme::clock(left));
+            }
+            ui.label(egui::RichText::new(timing).size(12.0).color(MUTED));
             ui.add_space(8.0);
             if ui.button("Cancel").clicked()
                 && let Some((job, _, _)) = &self.tool
             {
                 job.cancel();
+                self.tool_cancelled = true;
             }
         } else {
             let num = |k: &str| s[k].as_f64();
@@ -704,13 +733,15 @@ impl App {
         let mut m = ui.new_child(UiBuilder::new().max_rect(mid).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
         if self.stage == Stage::Training {
             let frac = self.training.as_ref().map_or(0.0, |t| (t.last.iter - t.from) as f32 / (t.total - t.from).max(1) as f32);
-            if edge_button(&mut m, "Cancel", TEXT, Some(frac)).clicked()
-                && let Some(t) = &self.training
-            {
-                t.job.cancel();
-                self.cancelled = true;
-            } else if self.tool.is_some() && self.training.is_none() {
-                // Writing inputs: nothing to cancel in training yet.
+            if edge_button(&mut m, "Cancel", TEXT, Some(frac)).clicked() {
+                if let Some(t) = &self.training {
+                    t.job.cancel();
+                    self.cancelled = true;
+                } else if let Some((job, _, _)) = &self.tool {
+                    // Still writing the training inputs.
+                    job.cancel();
+                    self.tool_cancelled = true;
+                }
             }
         } else if self.stage == Stage::Viewing && edge_button(&mut m, "+  Train more", GLOW, None).clicked() && self.tool.is_none() {
             self.tm_info = self.folder.as_ref().map(|f| (f.runs(), f.loss()));
@@ -923,6 +954,11 @@ fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
     let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, k);
     p.circle_filled(pos2(x, rect.center().y), 7.0, if k > 0.5 { BG } else { TEXT });
     resp
+}
+
+/// Time left at the pace so far, once there's enough to go on (10% and 5 s); rounded to 5 s.
+fn time_left(progress: f32, elapsed: f32) -> Option<f32> {
+    (progress >= 0.1 && progress < 1.0 && elapsed >= 5.0).then(|| (elapsed * (1.0 - progress) / progress / 5.0).ceil() * 5.0)
 }
 
 fn bar(ui: &mut Ui, frac: f32, color: Color32) {
