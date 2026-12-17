@@ -104,6 +104,12 @@ pub struct TrainConfig {
     #[arg(long, help_heading = "Refine options", default_value = "0.0")]
     pub lpips_loss_weight: f32,
 
+    /// (Memap) Learning rate of the per-photo colour correction (an exposure and white-balance
+    /// offset per view, on top of each photo's recorded exposure). 0 turns the learned part off;
+    /// recorded exposures are always used.
+    #[arg(long, help_heading = "Training options", default_value = "0.005")]
+    pub view_color_lr: f64,
+
     /// Base background color (R,G,B) used during training.
     #[arg(
         long,

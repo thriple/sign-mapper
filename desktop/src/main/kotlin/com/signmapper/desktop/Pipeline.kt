@@ -404,7 +404,7 @@ class Pipeline(
             val kk = floatArrayOf(f.intrinsics[0] * sx, f.intrinsics[1] * sy, f.intrinsics[2] * sx, f.intrinsics[3] * sy)
             ColorMatch.frameGains(pts, colors, f.pose, kk, w, h, px)
         }.toList()
-        val gains = ColorMatch.normalise(raw)
+        val gains = ColorMatch.normalise(raw) { frames[it].exposure > 0f }
         val out = File(dir, "splat/frames").apply { mkdirs() }
         return frames.indices.toList().parallelStream().map { i ->
             val f = frames[i]
@@ -423,7 +423,7 @@ class Pipeline(
             dst.setRGB(0, 0, w, h, px, 0, w)
             val name = File(f.file).name
             writeJpeg(dst, File(out, name), 0.92f)
-            KeyframeInfo("splat/frames/$name", f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness)
+            KeyframeInfo("splat/frames/$name", f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness, f.exposure)
         }.toList()
     }
 

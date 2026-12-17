@@ -33,5 +33,13 @@ class TransformsTest {
             "\"file_path\": \"keyframes/kf_0000.jpg\"", "\"transform_matrix\": [[1.0, 0.0, 0.0, 0.0]")) {
             assertTrue(key, json.contains(key))
         }
+        assertTrue(!json.contains("exposure"))
+    }
+
+    @Test
+    fun writesRecordedExposure() {
+        val f = frame(floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 1f))
+        val lit = KeyframeInfo(f.file, f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness, 0.025f)
+        assertTrue(Transforms.nerfstudio(listOf(lit), null).contains("\"exposure\": 0.025,"))
     }
 }

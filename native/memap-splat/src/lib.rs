@@ -235,6 +235,7 @@ pub async fn train_with(
     }
     let mut trainer = SplatTrainer::new_seeded(&settings.train, &device, bounds, settings.run.seed);
     trainer.set_view_cams(view_cams);
+    trainer.set_view_count(dataset.train.views.len(), &device);
 
     let total = settings.train.total_train_iters;
     let units = settings.load.units_per_meter;

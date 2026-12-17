@@ -60,7 +60,7 @@ object ScanRefine {
 
         writeDepthFrames(dir, allFrames.map { (f, pose, t) -> Triple(f, Drift.moved(pose, result.at(t)), t) })
         if (keyframes.isNotEmpty()) writeKeyframes(dir, keyframes.map { k ->
-            KeyframeInfo(k.file, Drift.moved(k.pose, result.at(keyTime(k))), k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness)
+            KeyframeInfo(k.file, Drift.moved(k.pose, result.at(keyTime(k))), k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness, k.exposure)
         })
         val pts = readPoints(File(dir, "points.bin"))
         val times = readFloats(File(dir, "times.bin"))
@@ -99,7 +99,7 @@ object ScanRefine {
         if (r.moved == 0) return 0
         val poses = keyframes.map { it.pose }.toMutableList()
         usable.forEachIndexed { j, i -> poses[i] = r.poses[j] }
-        writeKeyframes(dir, keyframes.mapIndexed { i, k -> KeyframeInfo(k.file, poses[i], k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness) })
+        writeKeyframes(dir, keyframes.mapIndexed { i, k -> KeyframeInfo(k.file, poses[i], k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness, k.exposure) })
         return r.moved
     }
 
@@ -111,7 +111,7 @@ object ScanRefine {
     fun photoAlign(dir: File, gray: (File) -> Gray?, log: (String) -> Unit = {}): PhotoAlign.Result? {
         val keyframes = readKeyframes(File(dir, "keyframes.json")).filter { File(dir, it.file).exists() }
         val r = PhotoAlign.run(keyframes, { gray(File(dir, it.file)) }, log) ?: return null
-        writeKeyframes(dir, keyframes.mapIndexed { i, k -> KeyframeInfo(k.file, r.poses[i], r.intrinsics[i], k.width, k.height, k.timestampNs, k.sharpness) })
+        writeKeyframes(dir, keyframes.mapIndexed { i, k -> KeyframeInfo(k.file, r.poses[i], r.intrinsics[i], k.width, k.height, k.timestampNs, k.sharpness, k.exposure) })
         return r
     }
 
@@ -259,7 +259,7 @@ object ScanRefine {
             val o = a.getJSONObject(it)
             KeyframeInfo(
                 o.getString("file"), o.getJSONArray("pose").toFloats(), o.getJSONArray("intrinsics").toFloats(),
-                o.getInt("width"), o.getInt("height"), o.getLong("timestampNs"), o.getDouble("sharpness").toFloat(),
+                o.getInt("width"), o.getInt("height"), o.getLong("timestampNs"), o.getDouble("sharpness").toFloat(), o.optDouble("exposure", 0.0).toFloat(),
             )
         }
     }.getOrDefault(emptyList())
@@ -272,6 +272,7 @@ object ScanRefine {
                 put("intrinsics", JSONArray().apply { f.intrinsics.forEach { put(it.toDouble()) } })
                 put("width", f.width); put("height", f.height); put("timestampNs", f.timestampNs)
                 put("sharpness", f.sharpness.toDouble())
+                if (f.exposure > 0f) put("exposure", f.exposure.toDouble())
             })
         }
         writeAtomically(File(dir, "keyframes.json"), a.toString().toByteArray())

@@ -339,7 +339,7 @@ class ScanStore(context: Context) {
             val k = floatArrayOf(f.intrinsics[0] * sx, f.intrinsics[1] * sy, f.intrinsics[2] * sx, f.intrinsics[3] * sy)
             ColorMatch.frameGains(pts, colors, f.pose, k, w, h, px)
         }
-        val gains = ColorMatch.normalise(raw)
+        val gains = ColorMatch.normalise(raw) { frames[it].exposure > 0f }
         val out = File(splatDir(id), "frames").apply { mkdirs() }
         return frames.mapIndexed { i, f ->
             val src = BitmapFactory.decodeFile(File(dir(id), f.file).path) ?: return@mapIndexed f
@@ -353,7 +353,7 @@ class ScanStore(context: Context) {
             tmp.outputStream().use { dst.compress(Bitmap.CompressFormat.JPEG, 92, it) }
             dst.recycle()
             tmp.renameTo(File(out, name))
-            KeyframeInfo("splat/frames/$name", f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness)
+            KeyframeInfo("splat/frames/$name", f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness, f.exposure)
         }
     }
 
@@ -494,7 +494,7 @@ class ScanStore(context: Context) {
             File(d, "keyframes.json").copyTo(File(d, "keyframes.raw.json"), overwrite = true)
             writeKeyframes(id, frames.map { f ->
                 val pose = Drift.moved(f.pose, drift.at((f.timestampNs - s.clockStartNs) / 1e9f))
-                KeyframeInfo(f.file, pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness)
+                KeyframeInfo(f.file, pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness, f.exposure)
             })
         }
         val depthPoses = File(d, "depth/frames.bin")
@@ -693,6 +693,7 @@ class ScanStore(context: Context) {
                 put("file", f.file); put("pose", f.pose.toJson()); put("intrinsics", f.intrinsics.toJson())
                 put("width", f.width); put("height", f.height); put("timestampNs", f.timestampNs)
                 put("sharpness", f.sharpness.toDouble())
+                if (f.exposure > 0f) put("exposure", f.exposure.toDouble())
             })
         }
         writeAtomically(File(dir(id), "stills.json"), a.toString().toByteArray())
@@ -705,6 +706,7 @@ class ScanStore(context: Context) {
                 put("file", f.file); put("pose", f.pose.toJson()); put("intrinsics", f.intrinsics.toJson())
                 put("width", f.width); put("height", f.height); put("timestampNs", f.timestampNs)
                 put("sharpness", f.sharpness.toDouble())
+                if (f.exposure > 0f) put("exposure", f.exposure.toDouble())
             })
         }
         val tmp = File(dir(id), "keyframes.json.tmp")
@@ -743,7 +745,7 @@ class ScanStore(context: Context) {
             val o = a.getJSONObject(it)
             KeyframeInfo(
                 o.getString("file"), o.getJSONArray("pose").toFloats(), o.getJSONArray("intrinsics").toFloats(),
-                o.getInt("width"), o.getInt("height"), o.getLong("timestampNs"), o.getDouble("sharpness").toFloat(),
+                o.getInt("width"), o.getInt("height"), o.getLong("timestampNs"), o.getDouble("sharpness").toFloat(), o.optDouble("exposure", 0.0).toFloat(),
             )
         }
     }.getOrDefault(emptyList())

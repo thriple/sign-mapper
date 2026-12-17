@@ -51,4 +51,13 @@ class ColorMatchTest {
         assertEquals(ColorMatch.MAX_GAIN, out[3][0], 1e-4f)
         assertEquals(ColorMatch.MIN_GAIN, out[3][2], 1e-4f)
     }
+
+    @Test fun knownExposureKeepsOnlyColourBalance() {
+        val raw = listOf(floatArrayOf(1f, 1f, 1f), floatArrayOf(1.3f, 1.2f, 1.1f), floatArrayOf(1f, 1f, 1f))
+        val out = ColorMatch.normalise(raw) { it == 1 }
+        val lum = 0.299f * out[1][0] + 0.587f * out[1][1] + 0.114f * out[1][2]
+        assertEquals(1f, lum, 1e-4f)
+        assertEquals(1.3f / 1.1f, out[1][0] / out[1][2], 1e-4f)
+        assertEquals(1.2f, ColorMatch.normalise(raw)[1][1], 1e-4f)
+    }
 }

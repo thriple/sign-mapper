@@ -211,7 +211,7 @@ class ArRenderer(
         val blurPx = keyframes.turnRate * (exposure / 1e9f) * k[0] * 1920f / stills.size.width
         val pose = camera.pose
         val q = pose.rotationQuaternion
-        stills.frame(frame.androidCameraTimestamp, floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]), blurPx)
+        stills.frame(frame.androidCameraTimestamp, floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]), blurPx, KeyframeRecorder.light(frame))
     }
 
     private fun displayRotation(): Int = ContextCompat.getDisplayOrDefault(context).rotation

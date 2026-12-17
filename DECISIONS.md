@@ -872,3 +872,30 @@ claude.ai/artifact/JKrPatD8ukFAF9oVbUiZLz; option C chosen earlier: a Rust viewe
   `--jlink-options`) and `MEMAP_CLASSPATH`; the Swing window is the fallback (or `-Dmemap.classic=true`).
 - Tools in the bar other than Orbit (Measure, Crop box, Clean brush, Repair holes, Pen plane) show as
   "coming later", as in the mockup.
+
+## 2026-12-17: Exposure recorded, not locked; per-photo colour correction in the trainer
+
+User: "instead of locking exposure, couldn't we record it and account for it in processing? because i
+might move into dark areas to seek out more detail". Research (Gaussian in the Dark, WildGaussians,
+bilateral-grid NeRF/splats, NVIDIA's PPISP in gsplat) agreed: keep auto-exposure, record it, and let
+the trainer learn a small correction per photo.
+
+- **Recorded**: each keyframe and 12 MP still keeps `exposure` = exposure time (s) × ISO / 100 from
+  the frame's metadata (`KeyframeRecorder.light`), in keyframes.json / stills.json and per frame in
+  transforms.json. 0 or missing = unknown (older scans), which behaves as before.
+- **Colour match keeps only colour balance** when a frame's exposure is known: its gains are divided
+  by their brightness (0.299 r + 0.587 g + 0.114 b), so the trainer, not the picture, evens out
+  brightness and dark photos aren't brightened twice. Unknown exposure: gains as before.
+- **Trainer** (vendored Brush, `brush-train/src/train.rs`): each training photo's exposure is
+  divided by the scan's median; the render is multiplied by that ratio to the power 1/2.2 (renders
+  are display values) before the loss, so the splats hold one brightness for the whole scene.
+  After 500 steps each photo also learns three log gains (r, g, b; Adam, lr `view-color-lr` = 0.005,
+  0 turns it off; pulled to 0 by 0.01·δ², at most ±1.5 ≈ ×2). Where a photo is clipped (≥ 250), a
+  render brighter than white costs nothing. Only training uses the correction; views, the HTML file
+  and video show the scene's own colours.
+- Checked on scan 11 (1200 steps, 320 px, every 4th photo held out, held-out photos untouched)
+  with every other training photo darkened to 40% light: held-out PSNR 15.3 dB without exposures,
+  23.6 dB with them (the same as the undarkened scan). The learned offsets were neutral on the
+  untouched, colour-matched scan (23.58 vs 23.62 dB).
+- Not a full HDR pipeline (no tone curve learned, no bracketing): the phone's JPEGs are already tone
+  mapped, and a per-photo gain covers the drift we measured (exposure 0.88–1.11, red/blue ±10%).

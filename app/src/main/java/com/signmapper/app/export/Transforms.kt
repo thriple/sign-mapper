@@ -13,6 +13,8 @@ class KeyframeInfo(
     val height: Int,
     val timestampNs: Long,
     val sharpness: Float,
+    /** Light gathered: exposure time in seconds × ISO / 100. 0 when not recorded (older scans). */
+    val exposure: Float = 0f,
 )
 
 /** Writes keyframes as a Nerfstudio `transforms.json`, which splat trainers (Brush, Nerfstudio) read. */
@@ -46,6 +48,7 @@ object Transforms {
             if (i > 0) sb.append(',')
             sb.append("\n    {\n      \"file_path\": \"").append(f.file).append("\",\n")
             sb.append(intrinsicsJson(f, "      ")).append(",\n")
+            if (f.exposure > 0f) sb.append("      \"exposure\": ").append(f.exposure).append(",\n")
             sb.append("      \"transform_matrix\": [")
             matrix(f.pose).forEachIndexed { r, row ->
                 if (r > 0) sb.append(", ")

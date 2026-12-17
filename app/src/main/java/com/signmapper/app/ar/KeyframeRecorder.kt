@@ -3,6 +3,7 @@ package com.signmapper.app.ar
 import android.media.Image
 import com.google.ar.core.Camera
 import com.google.ar.core.Frame
+import com.google.ar.core.ImageMetadata
 import com.signmapper.app.geo.DepthImage
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -29,6 +30,8 @@ class CapturedKeyframe(
     val sharpness: Float,
     /** ARCore's raw depth for this frame (for cleaning points, geo/PointClean.kt), if it had any. */
     val depth: DepthImage? = null,
+    /** Light gathered (see [KeyframeRecorder.light]); 0 when the camera didn't say. */
+    val exposure: Float = 0f,
 ) {
     /** NV21 (Y, then interleaved V/U) for JPEG encoding. Call off the render thread. */
     fun toNv21(): ByteArray {
@@ -123,6 +126,17 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
         private const val MIN_TURN_RAD = 0.1745f // 10 degrees
         const val MAX_BLUR_PX = 6f // predicted smear from turning; about 3 px at half resolution
         const val DEFAULT_EXPOSURE_NS = 16_666_667L // 1/60 s, if the camera doesn't report it
+
+        /**
+         * Light the frame gathered: exposure time in seconds × ISO / 100, so the splat trainer can
+         * even out brightness between photos (DECISIONS.md 2026-12-17). 0 when the camera doesn't say.
+         */
+        fun light(frame: Frame): Float = try {
+            val m = frame.imageMetadata
+            val t = m.getLong(ImageMetadata.SENSOR_EXPOSURE_TIME)
+            val iso = m.getInt(ImageMetadata.SENSOR_SENSITIVITY)
+            if (t > 0 && iso > 0) (t / 1e9 * iso / 100).toFloat() else 0f
+        } catch (e: Exception) { 0f }
 
         /** Angle in radians between two rotations (x, y, z, w quaternions); accurate for small turns. */
         fun angle(a: FloatArray, b: FloatArray): Double {
@@ -229,7 +243,7 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
                 y, plane(1, old?.u), plane(2, old?.v), image.planes[1].rowStride, image.planes[1].pixelStride, w, h,
                 floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]),
                 floatArrayOf(intr.focalLength[0] * sx, intr.focalLength[1] * sy, intr.principalPoint[0] * sx, intr.principalPoint[1] * sy),
-                timestampNs, score, grabDepth(frame, camera),
+                timestampNs, score, grabDepth(frame, camera), light(frame),
             )
         }
     }

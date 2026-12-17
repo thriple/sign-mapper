@@ -17,6 +17,9 @@ pub enum ViewType {
 pub struct SceneView {
     pub image: LoadImage,
     pub camera: Camera,
+    /// (Memap) Light the photo gathered relative to the scene's typical photo (exposure time × ISO
+    /// over their median; 1 when unknown). The trainer scales its render by this before comparing.
+    pub exposure: f32,
 }
 
 // Encapsulates a multi-view scene including cameras and the splats.
@@ -64,6 +67,7 @@ impl Scene {
             .map(|v| SceneView {
                 image: v.image.with_scale(scale),
                 camera: v.camera,
+                exposure: v.exposure,
             })
             .collect();
         Self::new(views)
@@ -144,6 +148,9 @@ pub struct SceneBatch {
     pub has_alpha: bool,
     pub alpha_mode: AlphaMode,
     pub camera: Camera,
+    /// (Memap) Which training view this is, and its [`SceneView::exposure`].
+    pub view: usize,
+    pub exposure: f32,
 }
 
 impl SceneBatch {

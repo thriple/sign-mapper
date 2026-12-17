@@ -29,7 +29,7 @@ object Stills {
         if (pairs.isEmpty()) return stills
         return stills.map { s ->
             val (r, f) = pairs.minBy { abs(it.first.timestampNs - s.timestampNs) }
-            KeyframeInfo(s.file, moved(s.pose, r.pose, f.pose), s.intrinsics, s.width, s.height, s.timestampNs, s.sharpness)
+            KeyframeInfo(s.file, moved(s.pose, r.pose, f.pose), s.intrinsics, s.width, s.height, s.timestampNs, s.sharpness, s.exposure)
         }
     }
 

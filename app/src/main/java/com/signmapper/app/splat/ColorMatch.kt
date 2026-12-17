@@ -65,14 +65,19 @@ object ColorMatch {
     /**
      * Divides each channel by its median over the frames, so the frames agree with each other
      * without shifting the whole scan's colour, then clamps. Frames with no gains get 1, 1, 1.
+     * [exposureKnown]: frames whose recorded exposure the splat trainer evens out itself; these keep
+     * only the colour balance part of their gains (brightness unchanged), so dark photos aren't
+     * brightened twice.
      */
-    fun normalise(gains: List<FloatArray?>): List<FloatArray> {
+    fun normalise(gains: List<FloatArray?>, exposureKnown: (Int) -> Boolean = { false }): List<FloatArray> {
         val known = gains.filterNotNull()
         if (known.isEmpty()) return gains.map { floatArrayOf(1f, 1f, 1f) }
         val mid = FloatArray(3) { ch -> known.map { it[ch] }.sorted()[known.size / 2] }
-        return gains.map { g ->
-            if (g == null) floatArrayOf(1f, 1f, 1f)
-            else FloatArray(3) { (g[it] / mid[it]).coerceIn(MIN_GAIN, MAX_GAIN) }
+        return gains.mapIndexed { i, g ->
+            if (g == null) return@mapIndexed floatArrayOf(1f, 1f, 1f)
+            val n = FloatArray(3) { g[it] / mid[it] }
+            val lum = if (exposureKnown(i)) 0.299f * n[0] + 0.587f * n[1] + 0.114f * n[2] else 1f
+            FloatArray(3) { (n[it] / lum).coerceIn(MIN_GAIN, MAX_GAIN) }
         }
     }
 

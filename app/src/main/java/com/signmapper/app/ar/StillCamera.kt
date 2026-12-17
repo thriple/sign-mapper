@@ -59,15 +59,18 @@ class StillCamera(
         private set
 
     // ----- render thread → camera thread -----
-    private class Seen(val ns: Long, val pose: FloatArray, val blurPx: Float)
+    private class Seen(val ns: Long, val pose: FloatArray, val blurPx: Float, val exposure: Float)
     private val seen = ArrayDeque<Seen>()
     /** fx, fy, cx, cy for the JPEG size, from ARCore's CPU image intrinsics (geo/Stills.scaleIntrinsics). */
     @Volatile var intrinsics: FloatArray? = null
 
-    /** Render thread: a tracked frame's camera timestamp, pose, and predicted smear in px at 1920 wide. */
-    fun frame(androidNs: Long, pose: FloatArray, blurPx: Float) {
+    /**
+     * Render thread: a tracked frame's camera timestamp, pose, predicted smear in px at 1920 wide, and
+     * light gathered (KeyframeRecorder.light; the JPEG comes from the same capture).
+     */
+    fun frame(androidNs: Long, pose: FloatArray, blurPx: Float, exposure: Float) {
         synchronized(seen) {
-            seen.addLast(Seen(androidNs, pose, blurPx))
+            seen.addLast(Seen(androidNs, pose, blurPx, exposure))
             while (seen.size > 90) seen.removeFirst()
         }
     }
@@ -111,7 +114,7 @@ class StillCamera(
         if (last != null && !moved(last, f.pose)) return
         lastPose = f.pose
         val file = String.format(java.util.Locale.US, "stills/st_%04d.jpg", saved++)
-        onStill(KeyframeInfo(file, f.pose, k, size.width, size.height, f.ns, 1f / (1f + f.blurPx)), bytes, bestLength)
+        onStill(KeyframeInfo(file, f.pose, k, size.width, size.height, f.ns, 1f / (1f + f.blurPx), f.exposure), bytes, bestLength)
     }
 
     /** 5 cm or 5 degrees since the last still. */

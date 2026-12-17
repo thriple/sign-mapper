@@ -87,6 +87,68 @@ pub struct SplatTrainer {
     /// Mip-Splatting 3D filter. Empty disables it. The floor itself lives on
     /// the splats (recomputed at each refine), not here.
     view_cams: Vec<(glam::Vec3, f32)>,
+    /// (Memap) Per-view colour correction, see [`ViewColor`].
+    view_color: Option<ViewColor>,
+}
+
+/// (Memap) A learned correction per training photo: three log gains (r, g, b) in linear light,
+/// on top of the photo's recorded exposure, applied to the render before the loss. It lets the
+/// scene keep one set of colours while the photos differ in exposure and white balance
+/// (WildGaussians / PPISP style). Adam state lives on the inner device; nothing is read back.
+struct ViewColor {
+    delta: Tensor<2>,
+    m: Tensor<2>,
+    v: Tensor<2>,
+    steps: Vec<i32>,
+}
+
+/// Steps before the learned correction starts, so the scene's colours settle first.
+const VIEW_COLOR_START: u32 = 500;
+/// Pull of each offset back to zero, which also keeps the offsets from drifting together.
+const VIEW_COLOR_REG: f32 = 0.01;
+/// Largest offset in linear log units (about ×2 or ½ on screen).
+const VIEW_COLOR_MAX: f32 = 1.5;
+/// Renders are display values, about linear light to the power 1 / 2.2.
+const DISPLAY_GAMMA: f32 = 2.2;
+
+/// 1 where a ground-truth colour channel is clipped (≥ 250), for r, g, b; 0 for alpha.
+fn clipped_mask(gt_packed: &Tensor<2, Int>) -> Tensor<3> {
+    let [h, w] = gt_packed.dims();
+    let mut planes: Vec<Tensor<3>> = (0..3)
+        .map(|c| {
+            gt_packed
+                .clone()
+                .bitwise_right_shift_scalar(8 * c)
+                .bitwise_and_scalar(255)
+                .greater_equal_elem(250)
+                .float()
+                .reshape([h, w, 1])
+        })
+        .collect();
+    planes.push(Tensor::zeros([h, w, 1], &gt_packed.device()));
+    Tensor::cat(planes, 2)
+}
+
+impl ViewColor {
+    /// One Adam step on view `i`'s row, all on the device.
+    fn step(&mut self, i: usize, grad: Tensor<2>, lr: f32) {
+        const B1: f32 = 0.9;
+        const B2: f32 = 0.999;
+        self.steps[i] += 1;
+        let t = self.steps[i];
+        let rows = s![i..i + 1, 0..3];
+        let m = self.m.clone().slice(rows.clone()).mul_scalar(B1) + grad.clone().mul_scalar(1.0 - B1);
+        let v = self.v.clone().slice(rows.clone()).mul_scalar(B2)
+            + grad.clone().mul(grad).mul_scalar(1.0 - B2);
+        let m_hat = m.clone().div_scalar(1.0 - B1.powi(t));
+        let v_hat = v.clone().div_scalar(1.0 - B2.powi(t));
+        let d = self.delta.clone().slice(rows.clone())
+            - m_hat.div(v_hat.sqrt().add_scalar(1e-8)).mul_scalar(lr);
+        let d = d.clamp(-VIEW_COLOR_MAX, VIEW_COLOR_MAX);
+        self.m = self.m.clone().slice_assign(rows.clone(), m);
+        self.v = self.v.clone().slice_assign(rows.clone(), v);
+        self.delta = self.delta.clone().slice_assign(rows, d);
+    }
 }
 
 fn inv_sigmoid(x: Tensor<1>) -> Tensor<1> {
@@ -190,7 +252,25 @@ impl SplatTrainer {
             max_sh_degree: 0,
             rng: rand::rngs::StdRng::seed_from_u64(seed),
             view_cams: Vec::new(),
+            view_color: None,
         }
+    }
+
+    /// (Memap) Number of training views, to give each its learned colour correction
+    /// (`view_color_lr` > 0). Batches carry their view index.
+    pub fn set_view_count(&mut self, views: usize, device: &Device) {
+        if self.config.view_color_lr <= 0.0 || views == 0 {
+            self.view_color = None;
+            return;
+        }
+        let inner = device.clone().inner();
+        let zeros = || Tensor::<2>::zeros([views, 3], &inner);
+        self.view_color = Some(ViewColor {
+            delta: zeros(),
+            m: zeros(),
+            v: zeros(),
+            steps: vec![0; views],
+        });
     }
 
     /// Percentile bounding box of the splats, refreshed on each refine.
@@ -301,12 +381,48 @@ impl SplatTrainer {
             };
             // The kernel takes the RGBA image as rendered.
             // (Memap: Brush's optional LPIPS loss is removed.)
-            let loss = image_loss(pred_image.clone(), gt_packed.clone(), cfg);
+            // (Memap) The photo's recorded exposure and its learned colour offset scale the
+            // render before it is compared with the photo.
+            let view = batch.view;
+            let color_row = self
+                .view_color
+                .as_ref()
+                .filter(|vc| self.step_count > VIEW_COLOR_START && view < vc.steps.len())
+                .map(|vc| {
+                    Tensor::<2>::from_inner(vc.delta.clone().slice(s![view..view + 1, 0..3]))
+                        .require_grad()
+                });
+            let log_exposure = batch.exposure.max(1e-6).ln();
+            let pred_image = if color_row.is_some() || log_exposure.abs() > 1e-4 {
+                let log_gain = match &color_row {
+                    Some(row) => row.clone().add_scalar(log_exposure),
+                    None => Tensor::<2>::zeros([1, 3], &device).add_scalar(log_exposure),
+                };
+                let gain = log_gain.div_scalar(DISPLAY_GAMMA).exp();
+                let gain = Tensor::cat(vec![gain, Tensor::<2>::ones([1, 1], &device)], 1)
+                    .reshape([1, 1, 4]);
+                let pred = pred_image * gain;
+                // Where the photo is clipped, a brighter render is not wrong: no loss past 1.
+                let clipped = Tensor::<3>::from_inner(clipped_mask(&gt_packed));
+                let over = burn::tensor::activation::relu(pred.clone().sub_scalar(1.0));
+                pred - clipped * over
+            } else {
+                pred_image
+            };
+            let mut loss = image_loss(pred_image.clone(), gt_packed.clone(), cfg);
+            if let Some(row) = &color_row {
+                loss = loss + row.clone().powi_scalar(2).sum().mul_scalar(VIEW_COLOR_REG);
+            }
 
             // Strip the autodiff graph off the loss so consumers can read the
             // scalar later without keeping the backward pass alive.
             let loss_inner = loss.clone().inner();
             let mut grads = splats.bwd_validate(loss).await;
+            if let (Some(row), Some(vc)) = (color_row, self.view_color.as_mut())
+                && let Some(grad) = row.grad_remove(&mut grads)
+            {
+                vc.step(view, grad, self.config.view_color_lr as f32);
+            }
 
             let refine_weight = refine_weight_holder
                 .grad_remove(&mut grads)

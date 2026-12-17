@@ -321,7 +321,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
             YuvImage(k.toNv21(), ImageFormat.NV21, k.width, k.height, null).compressToJpeg(Rect(0, 0, k.width, k.height), 90, jpeg)
             store.addKeyframe(
                 id,
-                KeyframeInfo(String.format(java.util.Locale.US, "keyframes/kf_%04d.jpg", index), k.pose, k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness),
+                KeyframeInfo(String.format(java.util.Locale.US, "keyframes/kf_%04d.jpg", index), k.pose, k.intrinsics, k.width, k.height, k.timestampNs, k.sharpness, k.exposure),
                 jpeg.toByteArray(),
             )
         }

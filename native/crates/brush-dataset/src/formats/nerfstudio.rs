@@ -99,6 +99,9 @@ struct FrameData {
 
     transform_matrix: Vec<Vec<f32>>,
     file_path: String,
+    /// (Memap) Exposure time in seconds × ISO / 100 when the photo was taken; any consistent
+    /// measure of light gathered works, as only ratios between photos are used.
+    exposure: Option<f64>,
 }
 
 /// Build a `CameraModel` from a nerfstudio `camera_model` string and the
@@ -262,10 +265,25 @@ async fn read_transforms_file(
             continue;
         }
 
-        let view = SceneView { image, camera };
+        let exposure = frame.exposure.filter(|e| e.is_finite() && *e > 0.0).unwrap_or(0.0) as f32;
+        let view = SceneView { image, camera, exposure };
         results.push(view);
     }
+    relative_exposures(&mut results);
     Ok(results)
+}
+
+/// (Memap) Exposures as ratios to their median; 1 for photos without one (or when none have one).
+fn relative_exposures(views: &mut [SceneView]) {
+    let mut known: Vec<f32> = views.iter().map(|v| v.exposure).filter(|e| *e > 0.0).collect();
+    known.sort_by(f32::total_cmp);
+    let median = known.get(known.len() / 2).copied();
+    for v in views.iter_mut() {
+        v.exposure = match median {
+            Some(m) if v.exposure > 0.0 => v.exposure / m,
+            _ => 1.0,
+        };
+    }
 }
 
 pub async fn read_dataset(

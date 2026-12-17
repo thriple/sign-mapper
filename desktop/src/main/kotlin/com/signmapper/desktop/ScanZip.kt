@@ -85,7 +85,7 @@ class ScanFolder(val dir: File) {
             val o = a.getJSONObject(it)
             KeyframeInfo(
                 o.getString("file"), o.getJSONArray("pose").toFloats(), o.getJSONArray("intrinsics").toFloats(),
-                o.getInt("width"), o.getInt("height"), o.getLong("timestampNs"), o.getDouble("sharpness").toFloat(),
+                o.getInt("width"), o.getInt("height"), o.getLong("timestampNs"), o.getDouble("sharpness").toFloat(), o.optDouble("exposure", 0.0).toFloat(),
             )
         }.filter { File(dir, it.file).exists() }
     }
