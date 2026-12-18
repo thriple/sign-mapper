@@ -1069,3 +1069,15 @@ carries on from there), and the view is remade. Applies to Generate splats and T
 training thread sends one last progress message on a stop so the step count is exact. Only a cancel
 before the first step leaves things as they were. The phone's Cancel (discards progress, line 129)
 is unchanged.
+
+## 2026-12-18: Sky behind the splats (desktop window)
+
+User: the desktop window didn't show a sky for Outdoor scans. Memap Desktop already made
+`project/sky.jpg` while preparing (Far.kt), but only the HTML view used it. The render thread now
+loads it (`Req::Sky`) and, when there is one, draws the splats over black and fills in
+colour + (1 − alpha) × sky per pixel, looking up each pixel's ray in the picture the same way as
+Far.kt `skyBin` and the phone's sky shader (bilinear, on the CPU, split across cores, only where
+the splats don't fully cover). Exported videos get it too (same draw). The Ready card's "Sky
+background" switch and a new "Sky" check in the View menu set scan.json's `sky`, which the next HTML
+export follows. Checked here with a test picture: the -Z marker lands where the camera says.
+Still not used in training.

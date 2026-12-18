@@ -289,7 +289,9 @@ impl App {
         if let Some(r) = folder.runs() {
             self.tm_limit = r.max_splats.max(LIMITS[0]);
         }
+        self.render.send(Req::Sky(folder.sky()));
         if folder.has_splats() {
+            self.sky = folder.sky_on();
             self.reset_view = true;
             self.render.send(Req::Load(folder.splats()));
             self.stage = Stage::Viewing;
@@ -309,6 +311,7 @@ impl App {
         let Some(f) = &self.folder else { return };
         let _ = f.set_scan_flag("farFill", self.far_fill);
         let _ = f.set_scan_flag("sky", self.sky);
+        self.render.send(Req::Sky(f.sky()));
         let mut args = vec!["--inputs".into(), f.view.display().to_string()];
         if !self.stills {
             args.push("--no-stills".into());
@@ -950,6 +953,14 @@ impl App {
                 }
             }
             ui.separator();
+            if let Some(f) = self.folder.as_ref().filter(|f| f.sky_picture().is_some()) {
+                if ui.checkbox(&mut self.sky, "Sky").on_hover_text("The sky sphere behind the splats; the next HTML export follows it").changed() {
+                    let _ = f.set_scan_flag("sky", self.sky);
+                    self.render.send(Req::Sky(f.sky()));
+                    self.redraw = true;
+                }
+                ui.separator();
+            }
             ui.label(egui::RichText::new("1 swaps with the last camera").size(11.0).color(MUTED));
         });
     }

@@ -18,6 +18,7 @@ burn.workspace = true
 egui.workspace = true
 eframe.workspace = true
 glam.workspace = true
+image.workspace = true
 anyhow.workspace = true
 serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true, features = ["std"] }

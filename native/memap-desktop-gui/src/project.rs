@@ -82,6 +82,18 @@ impl Folder {
     pub fn save_loss(&self, l: &[(u32, f32)]) -> std::io::Result<()> {
         write_json(&self.project().join("loss.json"), &l)
     }
+    /// The sky sphere picture (Outdoor scans with sky in view), whether or not it is switched on.
+    pub fn sky_picture(&self) -> Option<PathBuf> {
+        Some(self.project().join("sky.jpg")).filter(|p| p.is_file())
+    }
+    /// The scan's "sky" switch (on unless turned off).
+    pub fn sky_on(&self) -> bool {
+        read_json::<Value>(&self.project().join("scan.json")).and_then(|v| v["sky"].as_bool()).unwrap_or(true)
+    }
+    /// The sky to draw behind the splats: the picture when the switch is on.
+    pub fn sky(&self) -> Option<PathBuf> {
+        self.sky_picture().filter(|_| self.sky_on())
+    }
     /// Sets switches in the prepared scan's scan.json ("farFill", "sky": what the view and training use).
     pub fn set_scan_flag(&self, key: &str, on: bool) -> std::io::Result<()> {
         let path = self.project().join("scan.json");

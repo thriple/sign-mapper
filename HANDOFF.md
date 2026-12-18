@@ -18,6 +18,8 @@ _Last updated: 2026-12-17_
 - Scan 28 on Windows: Preparing should finish now; is photo alignment still slow (about 1 minute expected for 3,600 pairs)?
 - Still open from before: the 0.7× zoom in the desktop window; lens distortion (focal scale about 0.963 on every scan).
 
+**Sky in the desktop window** (2026-12-18, DECISIONS.md): Outdoor scans with `project/sky.jpg` now show the sky sphere behind the splats (live training, viewing, video export); View menu "Sky" turns it off (`gpu.rs` `Sky`, `Folder::sky`). Checked here with a synthetic sky picture; if the user's Outdoor scan says "No sky in this scan" on the Ready card, the problem is the sky detection (Far.kt), not the drawing.
+
 **Cancel keeps the splats** (2026-12-18, DECISIONS.md): in the desktop window, Cancel during Generate splats or Train more now stops and keeps the trainer's checkpoint as `splats.ply` (run recorded with the steps done, view remade) instead of discarding it (`training_result` in `app.rs`, last progress on stop in `train.rs`). Not tested live here: lavapipe can't run the trainer inside the window; ask the user to try Cancel on the Mac.
 
 **Log lines glow in** (2026-12-18): as in the mockup, each new log line types in a character every 16 ms, each flashing lime with a soft halo and settling to grey over 1.1 s (`log_lines` / `glow_line` in `app.rs`; `log_at` keeps each line's time). Checked here under Xvfb during Preparing.

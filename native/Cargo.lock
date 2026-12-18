@@ -5221,6 +5221,7 @@ dependencies = [
  "egui",
  "env_logger",
  "glam",
+ "image",
  "log",
  "memap-splat",
  "muxide",
