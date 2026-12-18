@@ -1052,3 +1052,10 @@ and moved the time 2 s on).
   change). Ctrl shortcuts now read the modifiers held when the key went down: a quick Ctrl Z under
   test (Ctrl up within the frame) was missed, cleanup undo included.
 - Not built (phase 3): ease per keyframe, ripple edit.
+
+## 2026-12-18: Log lines glow in
+
+User: the log lines don't animate in with the highlight like the mockup. Now as the mockup's `.g`
+class: a character every 16 ms, each over 1.1 s from near-white to lime (first 12%) with a glow,
+then easing to the log colour. egui has no text shadow, so the glow is the glowing characters drawn
+faintly 1 px around themselves. Lines older than their animation draw as plain labels.

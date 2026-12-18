@@ -76,6 +76,8 @@ pub struct App {
     folder: Option<Folder>,
     stats: serde_json::Value,
     log: Vec<String>,
+    /// When each log line was added (same length as `log`), for its glow-in.
+    log_at: Vec<Instant>,
     progress: f32,
     /// When Preparing started, for its elapsed time and estimate.
     prep_started: Instant,
@@ -162,6 +164,7 @@ impl App {
             folder: None,
             stats: serde_json::Value::Null,
             log: Vec::new(),
+            log_at: Vec::new(),
             progress: 0.0,
             prep_started: Instant::now(),
             tool: None,
@@ -223,8 +226,10 @@ impl App {
 
     fn say(&mut self, line: impl Into<String>) {
         self.log.push(line.into());
+        self.log_at.push(Instant::now());
         if self.log.len() > 2000 {
             self.log.drain(..500);
+            self.log_at.drain(..500);
         }
     }
 
@@ -259,6 +264,7 @@ impl App {
             self.load_folder(ctx, folder);
         } else {
             self.log.clear();
+            self.log_at.clear();
             self.progress = 0.0;
             self.prep_started = Instant::now();
             self.stage = Stage::Preparing;
@@ -761,7 +767,7 @@ impl App {
             ui.add_space(12.0);
         }
         ui.separator();
-        log_lines(ui, &self.log, ui.available_height().max(60.0));
+        log_lines(ui, &self.log, &self.log_at, ui.available_height().max(60.0));
     }
 
     fn generate_card(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -1120,12 +1126,72 @@ fn bar(ui: &mut Ui, frac: f32, color: Color32) {
     ui.painter().rect_filled(r, CornerRadius::same(2), color);
 }
 
-fn log_lines(ui: &mut Ui, log: &[String], h: f32) {
+/// The log, newest at the bottom. New lines glow in as in the mockup: a character every 16 ms,
+/// each flashing lime with a glow, then settling to the log colour over 1.1 s.
+fn log_lines(ui: &mut Ui, log: &[String], at: &[Instant], h: f32) {
     egui::ScrollArea::vertical().max_height(h).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
-        for l in log {
-            ui.label(egui::RichText::new(l).monospace().size(11.5).color(MUTED));
+        let mut animating = false;
+        for (i, l) in log.iter().enumerate() {
+            let age = at.get(i).map_or(f32::MAX, |t| t.elapsed().as_secs_f32());
+            if age >= GLOW_S + l.chars().count() as f32 * CHAR_S {
+                ui.label(egui::RichText::new(l).monospace().size(11.5).color(MUTED));
+            } else {
+                glow_line(ui, l, age, MUTED);
+                animating = true;
+            }
+        }
+        if animating {
+            ui.ctx().request_repaint();
         }
     });
+}
+
+/// Seconds between characters, and how long each one's glow-in lasts (the mockup's `.g`).
+const CHAR_S: f32 = 0.016;
+const GLOW_S: f32 = 1.1;
+
+/// One log line `age` seconds after it was added: each character's colour and glow at its own time.
+fn glow_line(ui: &mut Ui, text: &str, age: f32, settled: Color32) {
+    let font = FontId::monospace(11.5);
+    let flash = Color32::from_rgb(0xfb, 0xff, 0xe6);
+    let width = ui.available_width();
+    let mut job = egui::text::LayoutJob::default();
+    let mut halo = egui::text::LayoutJob::default();
+    job.wrap.max_width = width;
+    halo.wrap.max_width = width;
+    let mut buf = [0u8; 4];
+    for (i, ch) in text.chars().enumerate() {
+        let t = age - i as f32 * CHAR_S;
+        // 0 to 12%: fades in from near-white to lime; then eases to the settled colour.
+        let k = (t / GLOW_S).clamp(0.0, 1.0);
+        let (color, glow) = if t < 0.0 {
+            (Color32::TRANSPARENT, 0.0)
+        } else if k < 0.12 {
+            let u = k / 0.12;
+            (lerp_color(flash, GLOW, u).gamma_multiply(u), 1.0)
+        } else {
+            let u = (k - 0.12) / 0.88;
+            let e = 1.0 - (1.0 - u) * (1.0 - u); // ease-out
+            (lerp_color(GLOW, settled, e), 1.0 - e)
+        };
+        let s = ch.encode_utf8(&mut buf);
+        job.append(s, 0.0, egui::TextFormat::simple(font.clone(), color));
+        halo.append(s, 0.0, egui::TextFormat::simple(font.clone(), GLOW.gamma_multiply(0.22 * glow)));
+    }
+    let painter = ui.painter().clone();
+    let galley = painter.layout_job(job);
+    let glow = painter.layout_job(halo);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y), Sense::hover());
+    // A soft halo: the glowing characters drawn faintly around themselves.
+    for d in [vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)] {
+        painter.galley(rect.min + d, glow.clone(), GLOW);
+    }
+    painter.galley(rect.min, galley, settled);
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
 
 /// The mockup's 168 × 40 button with a thin edge; `progress` draws the glow edge partway round.

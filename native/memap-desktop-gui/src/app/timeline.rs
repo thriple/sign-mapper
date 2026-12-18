@@ -135,7 +135,7 @@ impl App {
             self.log_open = !self.log_open;
         }
         if self.log_open {
-            log_lines(ui, &self.log, 140.0);
+            log_lines(ui, &self.log, &self.log_at, 140.0);
         }
         ui.add_space(6.0);
     }
