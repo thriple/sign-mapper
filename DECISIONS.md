@@ -1005,3 +1005,7 @@ Build 195 on the phone: still a device error at 30 fps, then "Unable to retrieve
 characteristics for unknown device 0" because the camera was reopened while its service restarted.
 Reopening now waits 1 s and tries up to 5 times. So 1080p CPU images plus the full-size JPEG fail
 on this phone at either frame rate; the 640x480 option above is the remaining way to get stills.
+
+User on the 640x480 option: "No that would be silly." Not built. On this phone 12 MP stills can't
+run next to 1080p CPU images; the toggle stays (the scan falls back to no stills) until the user
+decides whether to remove it.
