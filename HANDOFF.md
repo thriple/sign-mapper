@@ -18,6 +18,8 @@ _Last updated: 2026-12-17_
 - Scan 28 on Windows: Preparing should finish now; is photo alignment still slow (about 1 minute expected for 3,600 pairs)?
 - Still open from before: the 0.7× zoom in the desktop window; lens distortion (focal scale about 0.963 on every scan).
 
+**Cancel keeps the splats** (2026-12-18, DECISIONS.md): in the desktop window, Cancel during Generate splats or Train more now stops and keeps the trainer's checkpoint as `splats.ply` (run recorded with the steps done, view remade) instead of discarding it (`training_result` in `app.rs`, last progress on stop in `train.rs`). Not tested live here: lavapipe can't run the trainer inside the window; ask the user to try Cancel on the Mac.
+
 **Log lines glow in** (2026-12-18): as in the mockup, each new log line types in a character every 16 ms, each flashing lime with a soft halo and settling to grey over 1.1 s (`log_lines` / `glow_line` in `app.rs`; `log_at` keeps each line's time). Checked here under Xvfb during Preparing.
 
 **Timeline rework** (2026-12-18, DECISIONS.md "Timeline (desktop window)"): `app/timeline.rs`. I sets or updates a keyframe at the playhead without moving it; drag keys (0.1 s snap, Shift free), click / Shift-click / Ctrl-drag to select, Delete, right-click menu (update, duplicate, time, delete), zoom and scroll, Fit, arrow / Home / End / [ ] keys, one Ctrl Z history with cleanup. Checked here under Xvfb on scan 6 (set, drag, stop at a neighbour, box select, delete, undo, zoom, menu). Not built: ease per keyframe, ripple. Ask the user how dragging and zoom feel with a real mouse and trackpad.

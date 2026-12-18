@@ -827,7 +827,7 @@ User: "Add the Train more feature to the actual app" (after the mockup's Train m
   learning rates pick up part way down their schedule. Growth: "Grow new splats" lets new splats be
   added until halfway through the extra steps (`growth-stop-iter`), up to a chosen limit; off, the
   splats there only sharpen. It trains into `project/splat-more/`; only a finished run replaces
-  `splats.ply` and remakes the view in the same folder, so Cancel or a failure keeps the view as it was.
+  `splats.ply` and remakes the view in the same folder, so a failure keeps the view as it was (Cancel keeps the steps done: see "Cancel keeps the splats").
 - **Window**: a "Train more…" button (the last view, or a view folder chosen); a dialog shows the
   runs so far and asks for +5k / 10k / 15k / 30k / 60k steps, growth and the limit. CLI:
   `--more <view folder> <steps> [--no-grow] [--max N]`. Checked here with a stand-in trainer (steps,
@@ -1059,3 +1059,13 @@ User: the log lines don't animate in with the highlight like the mockup. Now as 
 class: a character every 16 ms, each over 1.1 s from near-white to lime (first 12%) with a glow,
 then easing to the log colour. egui has no text shadow, so the glow is the glowing characters drawn
 faintly 1 px around themselves. Lines older than their animation draw as plain labels.
+
+## 2026-12-18: Cancel keeps the splats (desktop window)
+
+User: Cancel during Train more threw away all the training done so far; it should only stop. The
+trainer already wrote `checkpoint.ply` when stopped; the window now keeps it like a finished run:
+it becomes `splats.ply`, the run is recorded with the steps actually done (so the next Train more
+carries on from there), and the view is remade. Applies to Generate splats and Train more. The
+training thread sends one last progress message on a stop so the step count is exact. Only a cancel
+before the first step leaves things as they were. The phone's Cancel (discards progress, line 129)
+is unchanged.

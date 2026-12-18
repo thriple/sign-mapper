@@ -385,9 +385,13 @@ impl App {
     }
 
     fn training_result(&mut self, ctx: &egui::Context, t: Training, f: &Folder, result: Result<bool, String>) {
+        // Cancelled: the trainer saved where it got to; keep that unless no step was done.
+        let stopped_at = t.last.iter.max(t.from);
+        let kept = matches!(result, Ok(false)) && stopped_at > t.from && t.out.join(memap_splat::CHECKPOINT_NAME).is_file();
         match result {
-            Ok(true) => {
-                let trained = t.out.join(memap_splat::FINAL_NAME);
+            Ok(finished) if finished || kept => {
+                let trained = t.out.join(if finished { memap_splat::FINAL_NAME } else { memap_splat::CHECKPOINT_NAME });
+                let done = if finished { t.total - t.from } else { stopped_at - t.from };
                 let moved = std::fs::rename(&trained, f.splats()).or_else(|_| std::fs::copy(&trained, f.splats()).map(|_| ()));
                 if let Err(e) = moved {
                     self.error = Some(format!("Couldn't keep the splats: {e}"));
@@ -399,28 +403,33 @@ impl App {
                 let _ = std::fs::remove_file(f.project().join(clean::ORIGINAL));
                 let mut runs = f.runs().filter(|_| t.more).unwrap_or(Runs { version: 1, max_splats: t.max, runs: Vec::new() });
                 runs.max_splats = t.max;
-                runs.runs.push(Run { kind: t.kind.clone(), steps: t.total - t.from, seconds: t.last.elapsed.as_secs_f32(), splats: t.last.splats });
+                runs.runs.push(Run { kind: t.kind.clone(), steps: done, seconds: t.last.elapsed.as_secs_f32(), splats: t.last.splats });
                 // This computer's speed, for the next estimate under Quality.
                 let secs = t.last.elapsed.as_secs_f32();
-                if secs > 10.0 && t.total > t.from {
-                    self.speed = Some((t.total - t.from) as f32 / secs);
+                if secs > 10.0 && done > 0 {
+                    self.speed = Some(done as f32 / secs);
                 }
                 let _ = f.save_runs(&runs);
                 let mut loss = if t.more { f.loss() } else { Vec::new() };
                 loss.extend(t.loss.iter().copied());
                 let _ = f.save_loss(&loss);
-                self.say(format!("Trained in {}: {} splats", theme::clock(t.last.elapsed.as_secs_f32()), theme::n(t.last.splats as u64)));
+                if finished {
+                    self.say(format!("Trained in {}: {} splats", theme::clock(t.last.elapsed.as_secs_f32()), theme::n(t.last.splats as u64)));
+                } else {
+                    self.say(format!("Training stopped at step {} of {}: kept {} splats", theme::n(stopped_at as u64), theme::n(t.total as u64), theme::n(t.last.splats as u64)));
+                }
                 self.splat_count = t.last.splats;
                 self.tm_limit = t.max;
                 self.stage = Stage::Viewing;
                 // Show the splats from the file (what cleanup edits), not the trainer's copy.
                 self.render.send(Req::Load(f.splats()));
-                self.toast(ctx, "Splats ready", format!("{} splats · making the 3D view", theme::splats(t.last.splats)), OK);
+                let title = if finished { "Splats ready" } else { "Training stopped · splats kept" };
+                self.toast(ctx, title, format!("{} splats · making the 3D view", theme::splats(t.last.splats)), OK);
                 let view = f.view.display().to_string();
                 self.run_tool(ctx, vec!["--export".into(), view], Step::Export);
             }
-            Ok(false) => {
-                self.say("Training cancelled.");
+            Ok(_) => {
+                self.say("Training cancelled before the first step.");
                 let _ = std::fs::remove_dir_all(&t.out);
                 if t.more {
                     self.render.send(Req::Load(f.splats()));

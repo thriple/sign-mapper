@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 pub enum Msg {
     Progress(memap_splat::Progress),
-    /// Training ended: Ok(true) finished, Ok(false) cancelled.
+    /// Training ended: Ok(true) finished, Ok(false) cancelled (`checkpoint.ply` in the run folder holds where it got to).
     Done(Result<bool, String>),
 }
 
@@ -31,7 +31,9 @@ impl Training {
                     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
                     let mut last = Instant::now() - Duration::from_secs(1);
                     let outcome = rt.block_on(memap_splat::train_with(&dataset, &out, &settings, &mut |p, splats| {
-                        if last.elapsed() > Duration::from_millis(300) || p.iter == p.total || p.loss.is_some() {
+                        let stop = flag.load(Ordering::Relaxed);
+                        // On a stop, the last step too: the window records where training got to.
+                        if stop || last.elapsed() > Duration::from_millis(300) || p.iter == p.total || p.loss.is_some() {
                             if last.elapsed() > Duration::from_millis(300) {
                                 let _ = render.send(Req::Set(splats.clone()));
                                 last = Instant::now();
@@ -39,7 +41,7 @@ impl Training {
                             let _ = tx.send(Msg::Progress(p));
                             wake();
                         }
-                        !flag.load(Ordering::Relaxed)
+                        !stop
                     }))?;
                     Ok(outcome == memap_splat::Outcome::Finished)
                 })();
