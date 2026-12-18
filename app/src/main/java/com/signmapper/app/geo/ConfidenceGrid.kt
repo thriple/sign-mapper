@@ -30,6 +30,8 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
 
     private val cells = HashMap<Long, Cell>()
     private val touched = HashSet<Cell>()
+    /** Cells showing a triangle now, kept as they change, so [warnings] doesn't walk every cell. */
+    private val warned = LinkedHashSet<Cell>()
     private val clearedAt = ArrayList<FloatArray>() // x, y, z, scan time: triangles just cleared
     private var frame = 0
 
@@ -73,6 +75,7 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
                 }
             }
             c.close = false
+            if (c.state == WARN) warned += c else warned -= c
         }
         touched.clear()
         frame++
@@ -97,12 +100,26 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
         return if (total == 0) -1f else c.sure.toFloat() / total
     }
 
-    /** Heatmap colours (ARGB, [color]) for [n] points (x, y, z triples in [xyz]), under one lock. */
-    @Synchronized
-    fun colors(xyz: FloatArray, n: Int): IntArray = IntArray(n) { i ->
-        val c = cells[key(floor(xyz[i * 3] / cell).toInt(), floor(xyz[i * 3 + 1] / cell).toInt(), floor(xyz[i * 3 + 2] / cell).toInt())]
-        val total = (c?.sure ?: 0) + (c?.unsure ?: 0)
-        color(if (c == null || total == 0) -1f else c.sure.toFloat() / total)
+    /**
+     * Heatmap colours (ARGB, [color]) for [n] points (x, y, z triples in [xyz]). Locks a chunk at a
+     * time: with hundreds of thousands of points one lock held tens of ms, and the scan screen's
+     * per-frame calls ([warnings], [justCleared]) waited for it, so long scans stuttered more and more.
+     */
+    fun colors(xyz: FloatArray, n: Int): IntArray {
+        val out = IntArray(n)
+        var start = 0
+        while (start < n) {
+            val end = minOf(n, start + CHUNK)
+            synchronized(this) {
+                for (i in start until end) {
+                    val c = cells[key(floor(xyz[i * 3] / cell).toInt(), floor(xyz[i * 3 + 1] / cell).toInt(), floor(xyz[i * 3 + 2] / cell).toInt())]
+                    val total = (c?.sure ?: 0) + (c?.unsure ?: 0)
+                    out[i] = color(if (c == null || total == 0) -1f else c.sure.toFloat() / total)
+                }
+            }
+            start = end
+        }
+        return out
     }
 
     /**
@@ -111,19 +128,22 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
      */
     @Synchronized
     fun preview(): Pair<FloatArray, IntArray> {
-        val xyz = ArrayList<Float>()
-        val argb = ArrayList<Int>()
+        // Plain arrays, grown as needed (boxed lists made garbage for every sample).
+        var xyz = FloatArray(3 * 1024)
+        var argb = IntArray(1024)
+        var n = 0
         for (c in cells.values) {
             val p = c.preview ?: continue
             val share = c.sure.toFloat() / (c.sure + c.unsure)
             if (share >= 0.45f || c.unsureFrames < 3) continue
             val color = color(share)
             for (i in 0 until minOf(c.previewN, PREVIEW)) {
-                xyz += p[i * 3]; xyz += p[i * 3 + 1]; xyz += p[i * 3 + 2]
-                argb += color
+                if (n == argb.size) { argb = argb.copyOf(n * 2); xyz = xyz.copyOf(n * 6) }
+                xyz[n * 3] = p[i * 3]; xyz[n * 3 + 1] = p[i * 3 + 1]; xyz[n * 3 + 2] = p[i * 3 + 2]
+                argb[n++] = color
             }
         }
-        return xyz.toFloatArray() to argb.toIntArray()
+        return xyz.copyOf(n * 3) to argb.copyOf(n)
     }
 
     /**
@@ -141,11 +161,12 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
     /** Centres (x, y, z triples) of the cells showing a warning triangle now. */
     @Synchronized
     fun warnings(): FloatArray {
-        val out = ArrayList<Float>()
-        for (c in cells.values) if (c.state == WARN) {
-            out += (c.ix + 0.5f) * cell; out += (c.iy + 0.5f) * cell; out += (c.iz + 0.5f) * cell
+        val out = FloatArray(warned.size * 3)
+        var i = 0
+        for (c in warned) {
+            out[i++] = (c.ix + 0.5f) * cell; out[i++] = (c.iy + 0.5f) * cell; out[i++] = (c.iz + 0.5f) * cell
         }
-        return out.toFloatArray()
+        return out
     }
 
     private fun key(ix: Int, iy: Int, iz: Int): Long {
@@ -166,6 +187,7 @@ class ConfidenceGrid(private val cell: Float = 0.2f) {
         const val LOOK_S = 3f
         const val PREVIEW = 6
         const val POP_S = 0.6f
+        private const val CHUNK = 16_384
 
         /** Heatmap colour (ARGB) for a [share] of sure depth: red under 10%, yellow ~25%, green from 45%. */
         fun color(share: Float): Int {

@@ -1009,3 +1009,16 @@ on this phone at either frame rate; the 640x480 option above is the remaining wa
 User on the 640x480 option: "No that would be silly." Not built. On this phone 12 MP stills can't
 run next to 1080p CPU images; the toggle stays (the scan falls back to no stills) until the user
 decides whether to remove it.
+
+## 2026-12-18: Lag that builds up during a scan
+
+User: "is there some way to stop the lag from building up on normal MeMap?" Found in the code (no
+new perf.csv yet), three costs that grow with the scan:
+- `ConfidenceGrid.warnings()` walked every cell, every 3rd frame, on the render thread. Now a set
+  of warned cells is kept up to date in `endFrame` (states only change there).
+- `ConfidenceGrid.colors()` held the grid's lock while colouring every point for the cloud copy;
+  the render thread's per-frame calls waited on it. Now it locks 16,384 points at a time.
+- The cloud copy and GPU upload ran every 10 frames whatever its size. Now every
+  10 x (1 + points / 150k) frames (about once a second at 300k+ points at 30 fps), and the
+  unsure-depth preview builds plain arrays instead of boxed lists (less garbage collection).
+Next if it still slows: read perf.csv from a long scan (work, depth, cloud ms; memory).

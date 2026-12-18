@@ -346,7 +346,10 @@ class ArRenderer(
 
     private fun drawCloud() {
         val acc = live.points
-        if (acc.version + live.confidence.version != cloudUploaded && !cloudBusy && frameNo % (10 * (if (live.fps >= 60) 2L else 1L)) == 0L) {
+        // Redone every 1/3 s, less often as the cloud grows (each copy and upload costs more): up to
+        // about once a second at 300k+ points, so long scans don't stutter more and more.
+        val every = 10L * (if (live.fps >= 60) 2L else 1L) * (1 + cloudCount / 150_000)
+        if (acc.version + live.confidence.version != cloudUploaded && !cloudBusy && frameNo % every == 0L) {
             cloudBusy = true
             val spare = cloudSpare
             cloudSpare = null
