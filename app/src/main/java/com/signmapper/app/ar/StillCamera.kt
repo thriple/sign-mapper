@@ -186,9 +186,18 @@ class StillCamera(
                 override fun onDisconnected(d: CameraDevice) { opening = false; d.close(); if (device === d) device = null }
                 override fun onError(d: CameraDevice, error: Int) {
                     opening = false
-                    d.close()
-                    if (device === d) device = null
-                    done("Camera error $error")
+                    val still = wanted
+                    runCatching { d.close() }
+                    closeCamera()
+                    if (enabled && error == CameraDevice.StateCallback.ERROR_CAMERA_DEVICE) {
+                        // The camera gave up with the JPEG output: carry on scanning without stills.
+                        enabled = false
+                        runCatching { session.pause() }
+                        done("The camera couldn't keep up with 12 MP stills (error $error): scanning without them")
+                        if (still) open(done)
+                    } else {
+                        done("Camera error $error")
+                    }
                 }
             }, handler), handler)
         } catch (e: Exception) {

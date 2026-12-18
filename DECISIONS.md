@@ -990,3 +990,13 @@ User picked three ideas from Spirula Studio (GPLv3: ideas only, no code taken).
 - The preview is drawn on the CPU as small quads in an egui mesh (at most 30,000 points, sorted back to front). `--prepare` writes `project/preview.ply` (fused points when there are any); older view folders fall back to `points(.fused).bin` / `colors(.fused).bin`.
 - Depth confidence bands (none, 1-59, 60-119, 120-199, 200+) are counted in `--prepare` from every second pixel of the depth frames; "Sure depth" is the 200+ share. Colours match the phone's heatmap.
 - Time estimate: this computer's measured steps per second from its last finished run; before that a guess by graphics card (software 0.5, RTX / Radeon RX / Arc 28, Apple 15, others 8 steps/s), shown as "roughly".
+
+## 2026-12-18: 12 MP stills at 30 fps
+
+User: with 12 MP stills on, "Camera error 4" and no image. Error 4 is the camera's fatal device error.
+Since the 60 fps change (build 48c15e8) the scanner asks for 1080p at 60 fps; the camera test that
+passed with the full-size JPEG ran at 30 fps (and a 640x480 CPU image). Stills scans now ask for 30
+fps only. If the camera still stops with the JPEG output (device error), it reopens without it and
+the scan carries on without stills, as it already did when the camera refused the output outright.
+Next fallback if 30 fps at 1080p fails too: a 640x480 CPU image with stills (the combination the
+camera test proved), at the cost of smaller keyframe photos; ask the user first.

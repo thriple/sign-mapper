@@ -179,7 +179,12 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
                 // 60 fps where the phone offers it at that size: each frame is then exposed for at most
                 // 1/60 s, so turning smears half as much, and tracking copes better with quick moves.
                 val filter = CameraConfigFilter(ns).setFacingDirection(CameraConfig.FacingDirection.BACK)
-                    .setTargetFps(java.util.EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30, CameraConfig.TargetFps.TARGET_FPS_60))
+                    // With 12 MP stills, 30 fps only: 1080p at 60 fps plus the full-size JPEG stream stopped
+                    // the camera on a Pixel 6 Pro ("Camera error 4").
+                    .setTargetFps(
+                        if (scan.stills) java.util.EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30)
+                        else java.util.EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30, CameraConfig.TargetFps.TARGET_FPS_60),
+                    )
                 val configs = ns.getSupportedCameraConfigs(filter)
                 val area = configs.maxOfOrNull { it.imageSize.width * it.imageSize.height }
                 val largest = configs.filter { it.imageSize.width * it.imageSize.height == area }
