@@ -136,6 +136,7 @@ class StillCamera(
         wanted = true
         if (opening || device != null) return
         opening = true
+        retryOpen = null
         try {
             val shared = session.sharedCamera
             val r = if (enabled) {
@@ -162,6 +163,7 @@ class StillCamera(
                             try {
                                 cs.setRepeatingRequest(builder.build(), null, handler)
                                 session.resume()
+                                tries = 0
                                 done(null)
                             } catch (e: Exception) {
                                 done("Couldn't start the camera: ${e.message ?: e.javaClass.simpleName}")
@@ -194,7 +196,8 @@ class StillCamera(
                         enabled = false
                         runCatching { session.pause() }
                         done("The camera couldn't keep up with 12 MP stills (error $error): scanning without them")
-                        if (still) open(done)
+                        // The camera service restarts after a device error: give it a moment.
+                        if (still) later(done)
                     } else {
                         done("Camera error $error")
                     }
@@ -202,8 +205,27 @@ class StillCamera(
             }, handler), handler)
         } catch (e: Exception) {
             opening = false
-            done("Couldn't open the camera: ${e.message ?: e.javaClass.simpleName}")
+            // Right after a camera error the camera service may still be restarting ("unknown device"):
+            // try again a few times before giving up.
+            if (tries < MAX_TRIES) {
+                done("Waiting for the camera…")
+                later(done)
+            } else {
+                done("Couldn't open the camera: ${e.message ?: e.javaClass.simpleName}")
+            }
         }
+    }
+
+    private var tries = 0
+    private var retryOpen: Runnable? = null
+
+    /** Opens again in a second (camera thread), unless the scan paused meanwhile. */
+    private fun later(done: (String?) -> Unit) {
+        tries++
+        retryOpen?.let { handler.removeCallbacks(it) }
+        val r = Runnable { if (wanted) open(done) }
+        retryOpen = r
+        handler.postDelayed(r, 1_000L)
     }
 
     /** Call after pausing ARCore. */
@@ -228,6 +250,8 @@ class StillCamera(
     companion object {
         /** One still per 2 s at most (~2.5 MB each). */
         private const val WINDOW_NS = 2_000_000_000L
+        /** Tries to open the camera after an error, a second apart. */
+        private const val MAX_TRIES = 5
         /** About 20 minutes of stills (~1.5 GB). */
         private const val MAX_STILLS = 600
     }

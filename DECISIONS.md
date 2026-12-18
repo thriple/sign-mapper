@@ -1000,3 +1000,8 @@ fps only. If the camera still stops with the JPEG output (device error), it reop
 the scan carries on without stills, as it already did when the camera refused the output outright.
 Next fallback if 30 fps at 1080p fails too: a 640x480 CPU image with stills (the combination the
 camera test proved), at the cost of smaller keyframe photos; ask the user first.
+
+Build 195 on the phone: still a device error at 30 fps, then "Unable to retrieve camera
+characteristics for unknown device 0" because the camera was reopened while its service restarted.
+Reopening now waits 1 s and tries up to 5 times. So 1080p CPU images plus the full-size JPEG fail
+on this phone at either frame rate; the 640x480 option above is the remaining way to get stills.
