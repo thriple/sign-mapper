@@ -997,7 +997,7 @@ fn estimate(steps: u32, speed: Option<f32>) -> String {
         } else if c.contains("rtx") || c.contains("radeon rx") || c.contains("arc a") {
             28.0
         } else if c.contains("apple") {
-            15.0
+            7.0 // Mac mini M4: 7.3 steps/s on Best with 1M splats (user, Dec 18)
         } else {
             8.0
         }

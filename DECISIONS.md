@@ -989,7 +989,7 @@ User picked three ideas from Spirula Studio (GPLv3: ideas only, no code taken).
 - The user's mockup puts the scan's points inside the Scan contents card, turning slowly, above the stats. An earlier try drew them with the GPU splat canvas above the cards; replaced, since the mockup wants a small preview and the GPU renderer is busy for training.
 - The preview is drawn on the CPU as small quads in an egui mesh (at most 30,000 points, sorted back to front). `--prepare` writes `project/preview.ply` (fused points when there are any); older view folders fall back to `points(.fused).bin` / `colors(.fused).bin`.
 - Depth confidence bands (none, 1-59, 60-119, 120-199, 200+) are counted in `--prepare` from every second pixel of the depth frames; "Sure depth" is the 200+ share. Colours match the phone's heatmap.
-- Time estimate: this computer's measured steps per second from its last finished run; before that a guess by graphics card (software 0.5, RTX / Radeon RX / Arc 28, Apple 15, others 8 steps/s), shown as "roughly".
+- Time estimate: this computer's measured steps per second from its last finished run; before that a guess by graphics card (software 0.5, RTX / Radeon RX / Arc 28, Apple 7, others 8 steps/s; Apple was 15 until the user's Mac mini M4 measured 7.3 on Best with 1M splats), shown as "roughly".
 
 ## 2026-12-18: 12 MP stills at 30 fps
 
