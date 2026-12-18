@@ -5,6 +5,8 @@
          photos also needs it granted. Voice typing is a separate app; saving to Pictures/ needs
          no permission on Android 10+. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- MeMapB: motion sensors above 200 Hz for the tracking log (ar/TrackLog.kt). -->
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <!-- Splat training runs as a background job with a progress notification. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

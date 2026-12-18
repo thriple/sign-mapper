@@ -1009,3 +1009,22 @@ on this phone at either frame rate; the 640x480 option above is the remaining wa
 User on the 640x480 option: "No that would be silly." Not built. On this phone 12 MP stills can't
 run next to 1080p CPU images; the toggle stays (the scan falls back to no stills) until the user
 decides whether to remove it.
+
+## 2026-12-18: MeMapB tracking log
+
+User asked whether a home-grown tracker could be calibrated for their phone by recording how ARCore
+does it, so the app could run the camera itself (12 MP stills can't run next to ARCore's 1080p).
+"let's branch this, bc the phone app right now is fine. Call it MeMapB". Plan: markers a measured
+width apart on a table, and a measured 10 or 20 ft apart on the floor, for baselining.
+
+- Branch `MeMapB`, app ID `com.signmapper.app.b`, name MeMapB, so it installs next to Memap.
+  Releases are tagged `memapb-N` and never marked latest; no desktop build.
+- Step 1, recording (`ar/TrackLog.kt`, `track/` in the scan folder and zip): raw gyro and
+  accelerometer (uncalibrated, with Android's bias estimate) as fast as allowed
+  (HIGH_SAMPLING_RATE_SENSORS); every frame (max ~30/s) as greyscale JPEG about 640 wide, box-averaged
+  from the CPU image's luma; ARCore's physical camera pose and scaled intrinsics per frame; Android's
+  lens calibration, distortion, lens pose and timestamp source. Frames are logged while tracking is
+  lost too, so the tracker sees gaps as they were.
+- Step 2, desktop: Basalt (BSD-3) rather than OpenVINS / ORB-SLAM3 (GPL-3) in case Memap is sold.
+  ARCore's path is the reference; marker distances check scale for both.
+- Step 3 (a scan mode without ARCore) only if step 2 drifts about as little as ARCore.

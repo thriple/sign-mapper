@@ -116,7 +116,7 @@ fun HomeScreen(
             runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrNull()
         }
         Row(verticalAlignment = Alignment.Bottom) {
-            Text("Memap", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            Text("MeMapB", style = MaterialTheme.typography.headlineMedium, color = Color.White)
             if (build != null) {
                 Spacer(Modifier.width(8.dp))
                 Text("build $build", style = MaterialTheme.typography.bodyMedium, color = Ui.Muted, modifier = Modifier.padding(bottom = 4.dp))

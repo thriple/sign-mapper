@@ -89,16 +89,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "build-${{ github.run_number }}" "memap-${{ github.run_number }}.apk"
+          gh release create "memapb-${{ github.run_number }}" "memap-${{ github.run_number }}.apk#memapb-${{ github.run_number }}.apk"
           --target "${{ github.sha }}"
-          --title "Memap build ${{ github.run_number }}"
-          --notes "Built from ${{ github.ref_name }} @ ${{ github.sha }}. Open this page on your phone, download the APK below and tap it to install."
-          --latest
+          --title "MeMapB build ${{ github.run_number }}"
+          --notes "Built from ${{ github.ref_name }} @ ${{ github.sha }}. MeMapB is the tracking test app; it installs next to Memap. Open this page on your phone, download the APK below and tap it to install."
+          --latest=false
 
   # Memap Desktop (desktop/) for Mac (Apple silicon) and Windows, with the splat trainer built for
   # each: manual runs only (the Rust build takes a while), attached to the release when there is one.
   desktop:
-    if: github.event_name == 'workflow_dispatch'
+    # MeMapB releases are phone-only.
+    if: false
     needs: build
     strategy:
       fail-fast: false

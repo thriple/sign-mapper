@@ -245,6 +245,8 @@ class ArRenderer(
 
         val camera = frame.camera
         reportTracking(camera)
+        // MeMapB: every frame while recording, tracking or not (ar/TrackLog.kt).
+        if (live.recording) live.track?.frame(frame, camera)
         if (camera.trackingState != TrackingState.TRACKING) return
         live.tick(frame.timestamp)
         if (!live.recording) return // camera only until the user taps Start

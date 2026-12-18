@@ -814,6 +814,14 @@ class ScanStore(context: Context) {
                 zip.write(Transforms.nerfstudio(frames + stills, "points.ply").toByteArray())
                 zip.closeEntry()
             }
+            // MeMapB: the tracking log (track/, ar/TrackLog.kt).
+            File(dir(id), "track").takeIf { it.isDirectory }?.let { t ->
+                t.walkTopDown().filter { it.isFile }.sortedBy { it.path }.forEach { f ->
+                    zip.putNextEntry(ZipEntry("track/" + f.relativeTo(t).invariantSeparatorsPath))
+                    f.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
             // The scan's photos with their marks drawn on (photos/<photoId>.jpg), for Memap Desktop.
             for (ph in load(id)?.photos.orEmpty()) {
                 val jpeg = runCatching { markedPhoto(ph.photoId) }.getOrNull() ?: continue

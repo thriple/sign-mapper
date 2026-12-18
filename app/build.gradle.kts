@@ -11,7 +11,8 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.signmapper.app"
+    // MeMapB (test branch): its own app ID, so it installs next to Memap.
+    applicationId = "com.signmapper.app.b"
     minSdk = 29
     targetSdk = 36
     versionCode = buildNumber

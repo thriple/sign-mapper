@@ -103,7 +103,12 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     fun start() {
         started = true
         recording = true
+        track?.start()
     }
+
+    /** MeMapB: raw sensors, small frames and ARCore's path for a home-grown tracker (track/, ar/TrackLog.kt). */
+    @Volatile var track: TrackLog? = null
+        private set
 
     /** Keyframes saved for splat training (also read by the render thread to stop at the cap). */
     var keyframeCount by mutableIntStateOf(0)
@@ -210,6 +215,10 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
                 } catch (e: Exception) {
                     90
                 }
+                runCatching {
+                    val size = ns.cameraConfig.imageSize
+                    track = TrackLog(activity, java.io.File(store.scanDir(scan.id), "track"), ns.cameraConfig.cameraId, size.width, size.height, fps)
+                }
                 if (scan.stills) stillCamera = StillCamera(activity, ns) { k, jpeg, length ->
                     val id = scan.id
                     AppState.io.launch { store.addStill(id, k, jpeg, length) }
@@ -221,6 +230,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
             }
         }
         val active = session ?: return null
+        if (recording) track?.start()
         stillCamera?.let { cam ->
             // The camera opens in the background; ARCore resumes once it has.
             val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -238,6 +248,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     fun pause() {
         session?.pause()
         stillCamera?.closeCamera()
+        track?.stop()
         perf.pause()
         // A finished scan was saved (and cleaned) already; saving again would undo the cleaning.
         if (!finished) savePoints()
@@ -260,6 +271,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         }
         savePoints()
         save()
+        track?.let { t -> AppState.io.launch { t.close() } }
         // After the saves above (same queue): refine the camera path (SLAM: ICP, places seen again,
         // markers), then drop points seen in only one frame or seen through by the keyframes'
         // depth, then fuse all depth frames into smoother surface points (TSDF). Splat training
@@ -287,6 +299,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
         session = null
         s?.close()
         stillCamera?.release()
+        track?.let { t -> AppState.io.launch { t.close() } }
     }
 
     // ----- pins and photos (UI thread) -----
