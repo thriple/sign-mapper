@@ -92,8 +92,8 @@ mod tests {
     fn frames_cover_the_path() {
         let p = Pose { pos: [0.0; 3], yaw: 0.0, pitch: 0.0, lens: 24.0 };
         let mut c = Cam::new("c".into(), p);
-        c.toggle_key(0.0, p, 0.01);
-        c.toggle_key(2.0, p, 0.01);
+        c.set_key(0.0, p, 0.01);
+        c.set_key(2.0, p, 0.01);
         let t = frame_times(&c, 30);
         assert_eq!(t.len(), 61);
         assert_eq!(*t.last().unwrap(), 2.0);
@@ -111,10 +111,10 @@ mod tests {
         let crate::gpu::Reply::Loaded { center, radius, .. } = r.rx.recv().unwrap() else { panic!("not loaded") };
         let v = crate::cams::View::around(center, radius);
         let mut c = Cam::new("c".into(), v.pose);
-        c.toggle_key(0.0, v.pose, 0.01);
+        c.set_key(0.0, v.pose, 0.01);
         let mut v2 = v;
         v2.orbit(0.8, 0.1);
-        c.toggle_key(1.0, v2.pose, 0.01);
+        c.set_key(1.0, v2.pose, 0.01);
         let (tx, rx) = channel();
         export(c, Settings { width: 640, height: 360, fps: 24 }, out.clone().into(), r.sender(), tx, || {});
         loop {

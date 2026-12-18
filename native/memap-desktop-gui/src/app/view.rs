@@ -109,7 +109,7 @@ impl App {
             let hint = match (self.mode, self.through) {
                 (Mode::Brush, _) => "Paint to delete · Alt brings back · [ ] size · right-drag to look · Ctrl Z undo".into(),
                 (Mode::Crop, _) => "Drag a dot to move that side · drag elsewhere to turn · Ctrl Z undo".into(),
-                (_, Some(i)) => format!("Viewing {} · I sets or removes a keyframe at {} · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
+                (_, Some(i)) => format!("Viewing {} · I sets a keyframe at {} (or updates the one there) · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
                 _ => "Drag to turn · right-drag to look · wheel to zoom · WASD QE to fly · Shift faster".into(),
             };
             let galley = painter.layout_no_wrap(hint, FontId::monospace(11.0), MUTED);
@@ -223,120 +223,6 @@ impl App {
         }
     }
 
-    /// Timeline: camera, play, time, smoothing and speed, the track with keyframes, and the folded log.
-    fn timeline(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("TIMELINE").size(12.0).color(MUTED).extra_letter_spacing(1.6));
-            ui.add_space(8.0);
-            let name = self.cams.get(self.tl_cam).map_or("No camera".to_string(), |c| c.name.clone());
-            let mut pick = None;
-            egui::ComboBox::from_id_salt("tl-cam").selected_text(name).width(150.0).show_ui(ui, |ui| {
-                for (i, c) in self.cams.iter().enumerate() {
-                    if ui.selectable_label(i == self.tl_cam, &c.name).clicked() {
-                        pick = Some(i);
-                    }
-                }
-                if ui.selectable_label(false, egui::RichText::new("Add camera…").color(OK)).clicked() {
-                    pick = Some(usize::MAX);
-                }
-            });
-            match pick {
-                Some(usize::MAX) => {
-                    self.new_name = format!("Camera {}", self.cams.len() + 1);
-                    self.new_lens = self.view.pose.lens;
-                    self.modal = Modal::AddCamera;
-                }
-                Some(i) => {
-                    self.tl_cam = i;
-                    if self.through.is_some() {
-                        self.view_through(Some(i));
-                    }
-                }
-                None => {}
-            }
-            let len = self.cams.get(self.tl_cam).map_or(0.0, Cam::length);
-            let play = if self.playing { "⏸" } else { "▶" };
-            if ui.add_enabled(len > 0.0, egui::Button::new(play).min_size(vec2(32.0, 26.0))).on_hover_text(if self.playing { "Pause (Space)" } else { "Play (Space)" }).clicked() {
-                self.toggle_play();
-            }
-            ui.label(egui::RichText::new(format!("{} / {}", theme::clock(self.t), theme::clock(len))).monospace().color(MUTED));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(c) = self.cams.get_mut(self.tl_cam) {
-                    let current = SPEEDS.iter().position(|s| (*s - c.speed).abs() < 1e-3).unwrap_or(1);
-                    let picked = seg(ui, &["2×", "1×", "0.5×"], 2 - current);
-                    let speed = SPEEDS[2 - picked];
-                    let mut changed = speed != c.speed;
-                    c.speed = speed;
-                    ui.label(egui::RichText::new("Speed").color(MUTED));
-                    ui.add_space(10.0);
-                    changed |= ui.add(egui::Slider::new(&mut c.smoothing, 0.0..=1.0).show_value(false)).on_hover_text("Path smoothing").changed();
-                    ui.label(egui::RichText::new("Smoothing").color(MUTED));
-                    if changed {
-                        self.camera_changed();
-                    }
-                }
-            });
-        });
-        // Track.
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click_and_drag());
-        let p = ui.painter_at(rect);
-        p.rect_filled(rect, CornerRadius::same(8), BUTTON);
-        let cam = self.cams.get(self.tl_cam);
-        let len = cam.map_or(0.0, Cam::length);
-        let span = (len.max(self.t).max(5.0) * 1.1).ceil();
-        let x_of = |t: f32| rect.left() + 12.0 + (rect.width() - 24.0) * t / span;
-        let step = if span > 60.0 { 10.0 } else if span > 20.0 { 5.0 } else { 1.0 };
-        let mut t = 0.0;
-        while t <= span {
-            let x = x_of(t);
-            p.vline(x, rect.y_range(), Stroke::new(1.0, Color32::from_rgb(0x1c, 0x22, 0x27)));
-            p.text(pos2(x + 4.0, rect.top() + 3.0), Align2::LEFT_TOP, theme::clock(t), FontId::monospace(9.0), Color32::from_rgb(0x4b, 0x54, 0x5b));
-            t += step;
-        }
-        match cam {
-            None => {
-                p.text(rect.center(), Align2::CENTER_CENTER, "Add a camera, then press I to set keyframes", FontId::proportional(11.0), MUTED);
-            }
-            Some(c) if c.keys.is_empty() => {
-                p.text(rect.center(), Align2::CENTER_CENTER, format!("View {} (View menu or 1), then press I", c.name), FontId::proportional(11.0), MUTED);
-            }
-            Some(c) => {
-                for k in &c.keys {
-                    let at = pos2(x_of(k.t), rect.top() + 25.0);
-                    let d = 6.0;
-                    p.add(egui::Shape::convex_polygon(vec![at + vec2(0.0, -d), at + vec2(d, 0.0), at + vec2(0.0, d), at + vec2(-d, 0.0)], OK, Stroke::NONE));
-                }
-            }
-        }
-        let x = x_of(self.t);
-        p.vline(x, rect.y_range(), Stroke::new(2.0, GLOW));
-        if (resp.dragged() || resp.clicked())
-            && let Some(q) = resp.interact_pointer_pos()
-        {
-            self.t = ((q.x - rect.left() - 12.0) / (rect.width() - 24.0) * span).clamp(0.0, span);
-            self.playing = false;
-            self.follow_path();
-        }
-        // Folded log.
-        ui.add_space(4.0);
-        let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
-        let k = ctx.animate_bool_with_time(Id::new("log-open"), self.log_open, 0.15);
-        let a = pos2(row.left() + 8.0, row.center().y);
-        let rot = egui::emath::Rot2::from_angle(k * std::f32::consts::FRAC_PI_2);
-        let tri = [vec2(-3.0, -4.0), vec2(4.0, 0.0), vec2(-3.0, 4.0)].map(|v| a + rot * v);
-        ui.painter().add(egui::Shape::convex_polygon(tri.to_vec(), MUTED, Stroke::NONE));
-        let last = self.log.last().cloned().unwrap_or_default();
-        ui.painter().text(pos2(row.left() + 20.0, row.center().y), Align2::LEFT_CENTER, elide(&last, 140), FontId::monospace(11.0), FAINT);
-        if resp.on_hover_text(if self.log_open { "Hide the log" } else { "Show the log" }).clicked() {
-            self.log_open = !self.log_open;
-        }
-        if self.log_open {
-            log_lines(ui, &self.log, 140.0);
-        }
-        ui.add_space(6.0);
-    }
-
     /// Training: Steps, Splats, Elapsed, Left.
     fn training_stats(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         ui.add_space(10.0);
@@ -382,7 +268,7 @@ impl App {
         ui.add_space(6.0);
     }
 
-    fn toggle_play(&mut self) {
+    pub(super) fn toggle_play(&mut self) {
         let Some(c) = self.cams.get(self.tl_cam) else { return };
         if c.length() <= 0.0 {
             return;
@@ -399,7 +285,7 @@ impl App {
     }
 
     /// Looking through the timeline's camera: put the view where its path is at the current time.
-    fn follow_path(&mut self) {
+    pub(super) fn follow_path(&mut self) {
         if let Some(i) = self.through
             && i == self.tl_cam
             && let Some(c) = self.cams.get(i)
@@ -409,25 +295,31 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
+        self.sync_clean_history();
         if self.modal != Modal::None || ctx.egui_wants_keyboard_input() {
             return;
         }
         let (i, one, space, save, esc) = ctx.input(|i| {
-            (i.key_pressed(Key::I), i.key_pressed(Key::Num1), i.key_pressed(Key::Space), i.modifiers.command && i.key_pressed(Key::S), i.key_pressed(Key::Escape))
+            (i.key_pressed(Key::I), i.key_pressed(Key::Num1), i.key_pressed(Key::Space), shortcut(i, Key::S, false), i.key_pressed(Key::Escape))
         });
         // Cleanup: Ctrl Z undo, Ctrl Shift Z or Ctrl Y redo, C / B / F pick a tool (again: Orbit).
         let (undo, redo, crop, brush, filter) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             (
-                cmd && !i.modifiers.shift && i.key_pressed(Key::Z),
-                cmd && (i.modifiers.shift && i.key_pressed(Key::Z) || i.key_pressed(Key::Y)),
+                shortcut(i, Key::Z, false),
+                shortcut(i, Key::Z, true) || shortcut(i, Key::Y, false),
                 !cmd && i.key_pressed(Key::C),
                 !cmd && i.key_pressed(Key::B),
                 !cmd && i.key_pressed(Key::F),
             )
         });
         if undo || redo {
-            self.undo(ctx, redo);
+            self.undo_any(ctx, redo);
+        }
+        // Timeline keys (arrows, Home/End, [ ] and Delete) when no cleanup tool is open: the brush
+        // uses [ ] for its size.
+        if self.mode == Mode::Orbit && self.stage == Stage::Viewing && self.timeline_keys(ctx) {
+            return; // Esc cleared the keyframe selection
         }
         for (pressed, m) in [(crop, Mode::Crop), (brush, Mode::Brush), (filter, Mode::Filter)] {
             if pressed {
@@ -459,21 +351,7 @@ impl App {
         if i {
             match self.through {
                 None => self.toast(ctx, "Keyframes go on a camera", "Pick one in View (or press 1), then I", MUTED),
-                Some(c) => {
-                    let pose = self.view.pose;
-                    let t = self.t;
-                    let cam = &mut self.cams[c];
-                    let set = cam.toggle_key(t, pose, 0.08);
-                    let (label, sub) = (if set { "Keyframe set" } else { "Keyframe removed" }, format!("{} · {}", cam.name, theme::clock(t)));
-                    if set && cam.keys.len() >= 2 {
-                        // Next keyframe a couple of seconds on, so the path grows by pressing I as you go.
-                        self.t = cam.length() + 2.0;
-                    } else if set {
-                        self.t = t + 2.0;
-                    }
-                    self.camera_changed();
-                    self.toast(ctx, label, sub, OK);
-                }
+                Some(c) => self.set_keyframe(ctx, c),
             }
         }
     }
@@ -759,7 +637,14 @@ impl eframe::App for App {
     }
 }
 
-fn elide(s: &str, n: usize) -> String {
+/// Ctrl (Cmd on a Mac) + `key` pressed this frame, with or without Shift. Reads the modifiers held
+/// when the key went down: a quick Ctrl Z can press and release Ctrl within one frame, so the
+/// frame's modifiers (as they are at its end) would miss it.
+fn shortcut(i: &egui::InputState, key: Key, shift: bool) -> bool {
+    i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.command && modifiers.shift == shift))
+}
+
+pub(super) fn elide(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { s.chars().take(n - 1).collect::<String>() + "…" }
 }
 

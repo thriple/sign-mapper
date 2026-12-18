@@ -180,6 +180,11 @@ impl Edits {
         self.open = false;
     }
 
+    /// Steps that can be undone.
+    pub fn steps(&self) -> usize {
+        self.undo.len()
+    }
+
     pub fn undo(&mut self) -> bool {
         self.open = false;
         let Some(c) = self.undo.pop() else { return false };

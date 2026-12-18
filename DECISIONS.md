@@ -1029,3 +1029,26 @@ User: "ideally it would be one file output that includes photos if there are any
 export now writes only `<scan name>.html` (photos embedded) and `splats.ply`; `index.html` and
 `photos/` are no longer written and old copies are removed on export. Reverses the 2-file layout
 above (index.html linking photos/). The Swing window's "Open 3D view" opens the newest .html.
+
+## 2026-12-18: Timeline (desktop window)
+
+User: "Keyframes aren't draggable and setting a keyframe moves the playhead", then "Do phases 1 and
+2, and #12 from 3" of the plan. Changes the 2026-12-17 camera rule above (I set or removed a key
+and moved the time 2 s on).
+- I sets a keyframe at the playhead, or updates the one within 0.08 s; the playhead stays. Keys
+  are removed with Delete / Backspace or the right-click menu.
+- Keyframes: click selects (and moves the playhead there), Shift-click adds or removes, Ctrl-drag
+  on the track selects a range; dragging moves the selection together, snapping to 0.1 s (Shift:
+  free); keys stop 0.05 s short of keys that aren't moving, so the order never changes.
+- Right-click a keyframe: Update to this view (when looking through its camera), Duplicate at
+  playhead, Time (exact), Delete.
+- Steady scale: fitted once per camera (Fit button or double-click the ruler), then kept; wheel
+  zooms about the pointer, Shift-wheel or middle-drag scrolls; the ruler's steps adapt (0.1 s to
+  5 min). The playhead has a handle in the ruler and snaps to keys within 8 px (Shift: free).
+- Keys (Orbit tool only, since the brush uses [ ]): Left/Right step 1/30 s (Shift: 1 s),
+  Home/End, [ ] previous/next keyframe, Delete, Esc clears the selection.
+- Undo: Ctrl Z / Ctrl Shift Z undo timeline and cleanup changes in the order they were made (one
+  history of which tool each step belongs to; timeline steps keep the camera's keys before the
+  change). Ctrl shortcuts now read the modifiers held when the key went down: a quick Ctrl Z under
+  test (Ctrl up within the frame) was missed, cleanup undo included.
+- Not built (phase 3): ease per keyframe, ripple edit.

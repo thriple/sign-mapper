@@ -1,4 +1,4 @@
-//! A view folder: the shared 3D view (index.html, splats.ply, …) with its `project/` folder, which
+//! A view folder: the shared 3D view (<scan name>.html, splats.ply, …) with its `project/` folder, which
 //! holds the prepared scan, `stats.json` (what preparing found), `project.json` (training runs; the
 //! same file the Kotlin side's Train more reads), `cameras.json` and `loss.json` (photo error by step).
 

@@ -119,6 +119,8 @@ pub struct App {
     free: Option<View>,
     /// The Timeline's (and Export video's) camera.
     tl_cam: usize,
+    /// Timeline selection, zoom, drags and the shared undo order (app/timeline.rs).
+    tl: timeline::Tl,
     t: f32,
     playing: bool,
     log_open: bool,
@@ -189,6 +191,7 @@ impl App {
             last_cam: None,
             free: None,
             tl_cam: 0,
+            tl: Default::default(),
             t: 0.0,
             playing: false,
             log_open: false,
@@ -1179,4 +1182,5 @@ fn rounded_outline(r: Rect, rad: f32) -> Vec<Pos2> {
 
 mod clean;
 mod points;
+mod timeline;
 mod view;

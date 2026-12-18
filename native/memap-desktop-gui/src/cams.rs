@@ -145,16 +145,70 @@ impl Cam {
         self.keys.iter().position(|k| (k.t - t).abs() <= tol)
     }
 
-    /// Sets or removes the keyframe at `t`: returns true when set.
-    pub fn toggle_key(&mut self, t: f32, pose: Pose, tol: f32) -> bool {
+    /// Sets the keyframe at `t` to `pose`: updates the one within `tol`, else adds one. Returns its
+    /// index and whether it was an update.
+    pub fn set_key(&mut self, t: f32, pose: Pose, tol: f32) -> (usize, bool) {
         if let Some(i) = self.key_near(t, tol) {
-            self.keys.remove(i);
-            false
+            self.keys[i].pose = pose;
+            (i, true)
         } else {
-            self.keys.push(Key { t, pose });
-            self.keys.sort_by(|a, b| a.t.total_cmp(&b.t));
-            true
+            let t = t.max(0.0);
+            let i = self.keys.partition_point(|k| k.t < t);
+            self.keys.insert(i, Key { t, pose });
+            (i, false)
         }
+    }
+
+    /// Key times.
+    pub fn times(&self) -> Vec<f32> {
+        self.keys.iter().map(|k| k.t).collect()
+    }
+
+    /// Moves the keys `sel` (indices) together to `orig[i] + dt`, `orig` being every key's time when
+    /// the move began. They stop at 0 s and [`MIN_GAP`] short of keys that aren't moving, so the
+    /// order (and the indices) never change. Returns the `dt` used.
+    pub fn move_keys(&mut self, orig: &[f32], sel: &[usize], dt: f32) -> f32 {
+        let (lo, hi) = move_range(orig, sel);
+        let dt = dt.clamp(lo, hi.max(lo));
+        for (i, k) in self.keys.iter_mut().enumerate() {
+            if let Some(t) = orig.get(i) {
+                k.t = if sel.contains(&i) { t + dt } else { *t };
+            }
+        }
+        dt
+    }
+
+    /// Sets key `i`'s time, kept between its neighbours.
+    pub fn set_time(&mut self, i: usize, t: f32) {
+        let orig = self.times();
+        if i < orig.len() {
+            self.move_keys(&orig, &[i], t - orig[i]);
+        }
+    }
+
+    /// Removes the keys `sel`.
+    pub fn remove_keys(&mut self, sel: &[usize]) {
+        let mut i = 0;
+        self.keys.retain(|_| {
+            let keep = !sel.contains(&i);
+            i += 1;
+            keep
+        });
+    }
+
+    /// A copy of key `i` at `t`, unless a key is already within `tol` there. Returns its index.
+    pub fn duplicate_at(&mut self, i: usize, t: f32, tol: f32) -> Option<usize> {
+        let pose = self.keys.get(i)?.pose;
+        if self.key_near(t, tol).is_some() {
+            return None;
+        }
+        Some(self.set_key(t, pose, tol).0)
+    }
+
+    /// The keys from `t0` to `t1` (either order).
+    pub fn keys_between(&self, t0: f32, t1: f32) -> Vec<usize> {
+        let (a, b) = (t0.min(t1), t0.max(t1));
+        (0..self.keys.len()).filter(|&i| self.keys[i].t >= a && self.keys[i].t <= b).collect()
     }
 
     /// The pose at `t` seconds (speed 1): a cubic Bezier through the keyframes, the handles a third
@@ -194,6 +248,27 @@ impl Cam {
     }
 }
 
+/// Closest two keyframes may get when one is moved (seconds).
+pub const MIN_GAP: f32 = 0.05;
+
+/// How far keys `sel` may move together (min, max seconds): not below 0 s, and not within
+/// [`MIN_GAP`] of a key that isn't moving.
+pub fn move_range(times: &[f32], sel: &[usize]) -> (f32, f32) {
+    let (mut lo, mut hi) = (f32::NEG_INFINITY, f32::INFINITY);
+    for &i in sel {
+        let Some(&t) = times.get(i) else { continue };
+        let prev = (0..i).rev().find(|j| !sel.contains(j)).map(|j| times[j] + MIN_GAP).unwrap_or(0.0);
+        lo = lo.max(prev - t);
+        if let Some(j) = (i + 1..times.len()).find(|j| !sel.contains(j)) {
+            hi = hi.min(times[j] - MIN_GAP - t);
+        }
+    }
+    if lo == f32::NEG_INFINITY {
+        lo = 0.0;
+    }
+    (lo.min(0.0), hi.max(0.0))
+}
+
 fn wrap(a: f32) -> f32 {
     let tau = std::f32::consts::TAU;
     (a + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI
@@ -210,15 +285,55 @@ mod tests {
     #[test]
     fn path_passes_through_keys_and_wraps_angles() {
         let mut c = Cam::new("Camera 1".into(), pose(0.0, 0.0));
-        assert!(c.toggle_key(0.0, pose(0.0, 3.0), 0.05));
-        assert!(c.toggle_key(2.0, pose(2.0, -3.0), 0.05));
-        assert!(c.toggle_key(4.0, pose(4.0, -2.5), 0.05));
+        assert_eq!(c.set_key(0.0, pose(0.0, 3.0), 0.05), (0, false));
+        assert_eq!(c.set_key(4.0, pose(4.0, -2.5), 0.05), (1, false));
+        assert_eq!(c.set_key(2.0, pose(2.0, -3.0), 0.05), (1, false));
         assert_eq!(c.at(2.0).pos, [2.0, 0.0, 0.0]);
         // 3.0 to -3.0 goes the short way, through pi.
         let mid = c.at(1.0).yaw;
         assert!(mid > 3.0 || mid < -3.0, "{mid}");
-        assert!(!c.toggle_key(2.02, pose(0.0, 0.0), 0.05));
-        assert_eq!(c.keys.len(), 2);
+        // Near an existing key: updates it, nothing added.
+        assert_eq!(c.set_key(2.02, pose(9.0, 0.0), 0.05), (1, true));
+        assert_eq!(c.keys.len(), 3);
+        assert_eq!(c.keys[1].pose.pos[0], 9.0);
+        assert_eq!(c.keys[1].t, 2.0);
+    }
+
+    #[test]
+    fn moving_keys_keeps_order() {
+        let mut c = Cam::new("Camera 1".into(), pose(0.0, 0.0));
+        for t in [0.0, 2.0, 4.0, 6.0] {
+            c.set_key(t, pose(t, 0.0), 0.05);
+        }
+        let orig = c.times();
+        // One key stops short of its neighbour.
+        let dt = c.move_keys(&orig, &[1], 5.0);
+        assert!((dt - (2.0 - MIN_GAP)).abs() < 1e-5);
+        assert!((c.keys[1].t - (4.0 - MIN_GAP)).abs() < 1e-5);
+        // Two together: stop at 0 s and at the next unselected key.
+        let dt = c.move_keys(&orig, &[1, 2], -9.0);
+        assert!((dt + (2.0 - MIN_GAP)).abs() < 1e-5, "{dt}");
+        let dt = c.move_keys(&orig, &[2, 3], 50.0);
+        assert_eq!(dt, 50.0); // nothing after the last key
+        assert_eq!(c.times(), vec![0.0, 2.0, 54.0, 56.0]);
+        let dt = c.move_keys(&orig, &[0, 1], -1.0);
+        assert_eq!(dt, 0.0); // the first key is at 0 s already
+        c.set_time(0, 3.0);
+        assert!((c.keys[0].t - (2.0 - MIN_GAP)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn remove_duplicate_and_box() {
+        let mut c = Cam::new("Camera 1".into(), pose(0.0, 0.0));
+        for t in [0.0, 1.0, 2.0, 3.0] {
+            c.set_key(t, pose(t, 0.0), 0.05);
+        }
+        assert_eq!(c.keys_between(2.5, 0.5), vec![1, 2]);
+        c.remove_keys(&[1, 2]);
+        assert_eq!(c.times(), vec![0.0, 3.0]);
+        assert_eq!(c.duplicate_at(1, 1.5, 0.05), Some(1));
+        assert_eq!(c.keys[1].pose.pos[0], 3.0);
+        assert_eq!(c.duplicate_at(0, 1.52, 0.05), None);
     }
 
     #[test]
