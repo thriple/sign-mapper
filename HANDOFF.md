@@ -18,6 +18,8 @@ _Last updated: 2026-12-17_
 - Scan 28 on Windows: Preparing should finish now; is photo alignment still slow (about 1 minute expected for 3,600 pairs)?
 - Still open from before: the 0.7× zoom in the desktop window; lens distortion (focal scale about 0.963 on every scan).
 
+**Stretch limit** (2026-12-18, DECISIONS.md): trainer setting `stretch-limit` (off by default) stops needle splats; tested on scan 6 with limit 8 (needles gone, same photo score, softer edges). Waiting on the user: turn it on by default, or offer it as a switch.
+
 **Ideas parked** (2026-12-18, user said "not now"): a "Flatten" Train more mode (no growth; push each splat's thinnest axis toward zero and match its facing to the scan depth, as 2DGS / PGSR / DN-Splatter do) for flat walls; a "solid cubes" floater filter like splat-transform `filterFloaters` in the cleanup tools.
 
 **Sky in the desktop window** (2026-12-18, DECISIONS.md): Outdoor scans with `project/sky.jpg` now show the sky sphere behind the splats (live training, viewing, video export); View menu "Sky" turns it off (`gpu.rs` `Sky`, `Folder::sky`). Checked here with a synthetic sky picture; if the user's Outdoor scan says "No sky in this scan" on the Ready card, the problem is the sky detection (Far.kt), not the drawing.

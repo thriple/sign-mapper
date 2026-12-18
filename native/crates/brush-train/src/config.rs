@@ -121,6 +121,16 @@ pub struct TrainConfig {
     #[arg(long, help_heading = "Training options", default_value = "0.1")]
     pub depth_weight: f32,
 
+    /// (Memap) Stretch limit: splats longer than this many times their width are pulled back
+    /// (loss on log(longest / shortest axis) beyond log(limit)), so few-view areas don't grow
+    /// needles. 0 turns it off.
+    #[arg(long, help_heading = "Training options", default_value = "0.0")]
+    pub stretch_limit: f32,
+
+    /// (Memap) Weight of the stretch limit's loss.
+    #[arg(long, help_heading = "Training options", default_value = "0.1")]
+    pub stretch_weight: f32,
+
     /// Base background color (R,G,B) used during training.
     #[arg(
         long,

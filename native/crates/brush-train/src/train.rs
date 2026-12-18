@@ -424,6 +424,14 @@ impl SplatTrainer {
                 let d = depth_loss(&splats, &camera, depth).await;
                 loss = loss + d.mul_scalar(self.config.depth_weight * DEPTH_EVERY as f32);
             }
+            // (Memap) Stretch limit: mean over splats of how far log(longest / shortest) goes past
+            // log(limit). Works on the log scales directly, so it is cheap.
+            if self.config.stretch_limit > 1.0 {
+                let ls = splats.log_scales();
+                let excess = ls.clone().max_dim(1) - ls.min_dim(1);
+                let over = burn::tensor::activation::relu(excess.sub_scalar(self.config.stretch_limit.ln()));
+                loss = loss + over.mean().mul_scalar(self.config.stretch_weight);
+            }
             if let Some(row) = &color_row {
                 loss = loss + row.clone().powi_scalar(2).sum().mul_scalar(VIEW_COLOR_REG);
             }

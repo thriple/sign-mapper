@@ -1081,3 +1081,16 @@ the splats don't fully cover). Exported videos get it too (same draw). The Ready
 background" switch and a new "Sky" check in the View menu set scan.json's `sky`, which the next HTML
 export follows. Checked here with a test picture: the -Z marker lands where the camera says.
 Still not used in training.
+
+## 2026-12-18: Stretch limit (trainer setting, off for now)
+
+User: trained surfaces always get spikes, and Train more after a cleanup grows big ones. Spikes are
+splats stretched along the view direction where few photos see them: nothing in the photo loss
+holds them back. Brush had no limit, so the trainer has `stretch-limit` (0 = off) and
+`stretch-weight` (0.1): a loss of mean(relu(log(longest / shortest axis) − log(limit))) over the
+splats, on the log scales (cheap, no extra render).
+
+Test on scan 6 (2,000 steps, 480 px, every 8th photo held out, 300k max): limit 8 vs off.
+Splats over 8× long 29.9% → 1.7%, over 20× 4.3% → 0%; held-out PSNR 19.00 → 18.93, SSIM 0.624 →
+0.621 (about the same). From an outside angle the needles on the wall edges and floor are gone;
+those areas look softer and puffier instead. Off by default until the user decides how to offer it.
