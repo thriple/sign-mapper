@@ -501,7 +501,7 @@ impl App {
                 }
                 (Step::Inputs, Ok(())) => self.start_training(ctx, None),
                 (Step::Export, Ok(())) => {
-                    self.toast(ctx, "3D view saved", "index.html and splats.ply in the view's folder", OK);
+                    self.toast(ctx, "3D view saved", "One .html file to share (photos inside), and splats.ply, in the view's folder", OK);
                 }
                 (step, Err(e)) => {
                     if cancelled {

@@ -1022,3 +1022,10 @@ new perf.csv yet), three costs that grow with the scan:
   10 x (1 + points / 150k) frames (about once a second at 300k+ points at 30 fps), and the
   unsure-depth preview builds plain arrays instead of boxed lists (less garbage collection).
 Next if it still slows: read perf.csv from a long scan (work, depth, cloud ms; memory).
+
+## 2026-12-18: One HTML file per view
+
+User: "ideally it would be one file output that includes photos if there are any". Memap Desktop's
+export now writes only `<scan name>.html` (photos embedded) and `splats.ply`; `index.html` and
+`photos/` are no longer written and old copies are removed on export. Reverses the 2-file layout
+above (index.html linking photos/). The Swing window's "Open 3D view" opens the newest .html.

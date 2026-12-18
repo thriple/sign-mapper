@@ -18,6 +18,8 @@ _Last updated: 2026-12-17_
 - Scan 28 on Windows: Preparing should finish now; is photo alignment still slow (about 1 minute expected for 3,600 pairs)?
 - Still open from before: the 0.7× zoom in the desktop window; lens distortion (focal scale about 0.963 on every scan).
 
+**One HTML per view** (2026-12-18): desktop export writes only `<scan name>.html` (photos inside) and `splats.ply`; no `index.html` / `photos/`.
+
 **Lag that builds up during a scan** (2026-12-18, DECISIONS.md "Lag that builds up"): three costs grew with the scan. (1) The scan screen's warning triangles walked every 20 cm depth cell every 3rd frame on the render thread; now only the warned cells are kept. (2) That call, and the green pops, waited on a lock the point-cloud copy held while colouring every point (tens of ms at 300k+); now the colouring locks 16k points at a time. (3) The whole cloud was copied and re-uploaded every 1/3 s; now less often as it grows (about once a second at 300k+), and the unsure-depth preview no longer boxes every sample. Untested on the phone: ask whether a long scan still slows down, and for its zip (perf.csv: work ms and cloud ms over time).
 
 **MeMapB** (2026-12-18): a separate test app on branch `MeMapB` (app ID `com.signmapper.app.b`, releases `memapb-N`) that records raw motion sensors, small frames and ARCore's path, to try a home-grown tracker calibrated for the user's phone. See HANDOFF.md on that branch. Don't merge it into Memap.

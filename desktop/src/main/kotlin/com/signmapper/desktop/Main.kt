@@ -155,7 +155,7 @@ private class Window : JFrame("Memap Desktop") {
 
         go.addActionListener { start() }
         cancel.addActionListener { cancelled = true; cancel.isEnabled = false; log("Cancelling…") }
-        openView.addActionListener { result?.let { open(File(it, "index.html")) } }
+        openView.addActionListener { result?.let { Pipeline.viewPage(it)?.let(::open) } }
         showFolder.addActionListener { result?.let { open(it) } }
         trainMore.addActionListener { trainMore() }
 

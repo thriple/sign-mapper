@@ -276,17 +276,9 @@ class Pipeline(
             SplatPack.pack(bytes) { x, y, z -> region.contains(x, y, z) && centreKey(x, y, z) !in hidden }
         }
 
-        val photoDir = File(out, "photos")
-        val folderPhotos = ArrayList<ExportPhoto>()
-        val embeddedPhotos = ArrayList<ExportPhoto>()
-        for ((i, ph) in info.photos.withIndex()) {
-            val src = scan.photoFile(ph.id)
-            val name = "photo_%02d.jpg".format(i + 1)
-            if (src != null) { photoDir.mkdirs(); src.copyTo(File(photoDir, name), overwrite = true) }
-            folderPhotos += ExportPhoto(ph.x, ph.y, ph.z, null, if (src != null) "photos/$name" else null)
-            embeddedPhotos += ExportPhoto(ph.x, ph.y, ph.z, src?.readBytes())
-        }
-        if (info.photos.isNotEmpty() && !photoDir.exists()) log("This zip has no photo pictures (saved before the phone added them, build 95): photo spots only")
+        // One file to share: the photos go inside the page (no index.html or photos/ folder next to it).
+        val embeddedPhotos = info.photos.map { ph -> ExportPhoto(ph.x, ph.y, ph.z, scan.photoFile(ph.id)?.readBytes()) }
+        if (info.photos.isNotEmpty() && embeddedPhotos.all { it.jpeg == null }) log("This zip has no photo pictures (saved before the phone added them, build 95): photo spots only")
         val pins = info.pins.map { p ->
             val label = listOfNotNull(p.inches?.let { Measure.formatInches(it) }, p.note.takeIf { it.isNotBlank() }).joinToString(" · ")
             ExportPin(p.x, p.y, p.z, label, p.color)
@@ -296,10 +288,12 @@ class Pipeline(
         val template = resource("viewer/viewer.html")
         val vert = if (packed != null) resource("splat/splat.vert") else ""
         val frag = if (packed != null) resource("splat/splat.frag") else ""
-        fun page(photos: List<ExportPhoto>) =
-            HtmlExport.build(template, info.name, pts, colors, pins, markers, photos, angle, packed, vert, frag, scan.sky())
-        File(out, "index.html").writeText(page(folderPhotos))
-        File(out, "${safeName(info.name)}.html").writeText(page(embeddedPhotos))
+        File(out, "${safeName(info.name)}.html").writeText(
+            HtmlExport.build(template, info.name, pts, colors, pins, markers, embeddedPhotos, angle, packed, vert, frag, scan.sky()),
+        )
+        // Older versions also wrote these; they would be stale copies now.
+        File(out, "index.html").delete()
+        File(out, "photos").takeIf { it.isDirectory }?.deleteRecursively()
         if (splats != null && splats.canonicalFile != File(out, "splats.ply").canonicalFile) splats.copyTo(File(out, "splats.ply"), overwrite = true)
         log("${packed?.count ?: 0} splats in the view")
     }
@@ -587,6 +581,9 @@ class Pipeline(
         }
 
         /** [name] without the characters Windows and macOS don't allow in file names. */
+        /** The shared 3D view in a view folder: the newest .html (named after the scan). */
+        fun viewPage(dir: File): File? = dir.listFiles { f -> f.isFile && f.name.endsWith(".html") }?.maxByOrNull { it.lastModified() }
+
         fun safeName(name: String): String = name.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]+"""), "-").trim(' ', '.').ifEmpty { "Scan" }
 
         /** [parent]/[name], or "[name] 2", "[name] 3"... if taken. */
