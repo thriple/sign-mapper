@@ -1028,3 +1028,7 @@ width apart on a table, and a measured 10 or 20 ft apart on the floor, for basel
 - Step 2, desktop: Basalt (BSD-3) rather than OpenVINS / ORB-SLAM3 (GPL-3) in case Memap is sold.
   ARCore's path is the reference; marker distances check scale for both.
 - Step 3 (a scan mode without ARCore) only if step 2 drifts about as little as ARCore.
+- Depth too (user: "we should also be training depth"): without ARCore there is no depth, so the
+  log also keeps, at each depth frame Memap takes (2-4 a second), ARCore's raw depth with confidence,
+  ARCore's smoothed full depth, and the colour image at ~640 wide, matched by timestamp (depth.csv).
+  Raw confident depth is the answer key; smoothed depth is ARCore's own guess, kept to compare with.

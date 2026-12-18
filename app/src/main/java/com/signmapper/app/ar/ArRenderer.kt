@@ -632,6 +632,8 @@ class ArRenderer(
             val pose = camera.pose
             val q = pose.rotationQuaternion
             val img = KeyframeRecorder.copyDepth(depth, conf, camera)
+            // MeMapB: the same depth with ARCore's smoothed depth and the colour image, for depth training.
+            live.track?.depth(frame, camera, img, conf, sampler?.image)
             live.addDepthFrame(floatArrayOf(pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3]), now, img)
             // Turning it into points took 30-120 ms on the render thread (perf.csv, scan 15), so that
             // runs on a worker. Only the colours are read here, while the camera image is open: the

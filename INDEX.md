@@ -99,4 +99,4 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | `app/src/main/res/xml/file_paths.xml` | Folders the FileProvider may share. |
 | `app/src/main/res/drawable-nodpi/ic_launcher_art.png`, `drawable/ic_launcher_background.xml`, `mipmap-anydpi-v26/ic_launcher.xml` | App icon (adaptive: artwork over a navy background). |
 
-**MeMapB tracking log (MeMapB branch only):** `app/.../ar/TrackLog.kt` (imu.csv, cam/, frames.csv, info.json in the scan's `track/`), hooked in `LiveScan` (start/stop/close), `ArRenderer.onDrawFrame` (every frame while recording), `ScanStore.exportZip` (track/ in the zip). App ID `com.signmapper.app.b`; releases `memapb-N`.
+**MeMapB tracking log (MeMapB branch only):** `app/.../ar/TrackLog.kt` (imu.csv, cam/, frames.csv, depth/, rgb/, depth.csv, info.json in the scan's `track/`), hooked in `LiveScan` (start/stop/close), `ArRenderer.onDrawFrame` (every frame while recording), `ScanStore.exportZip` (track/ in the zip). App ID `com.signmapper.app.b`; releases `memapb-N`.

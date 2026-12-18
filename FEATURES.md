@@ -134,4 +134,4 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - Label size control per photo.
 - Joining scans into one combined map (the user prefers groups; the Linked view already shows marker-linked scans together).
 - Apple Quick Look format (USDZ) for iPhones; see DECISIONS.md.
-- [ ] **MeMapB tracking log** (MeMapB branch only, untested on the phone): scans also record raw motion sensors, small greyscale frames and ARCore's path (track/ in the zip), to test a home-grown tracker calibrated for one phone.
+- [ ] **MeMapB tracking log** (MeMapB branch only, untested on the phone): scans also record raw motion sensors, small greyscale frames, ARCore's path, and ARCore's depth with colour images (track/ in the zip), to test a home-grown tracker calibrated for one phone.

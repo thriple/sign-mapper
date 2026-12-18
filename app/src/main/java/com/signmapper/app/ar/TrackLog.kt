@@ -33,6 +33,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * - cam/<t_ns>.jpg: every camera frame (at most ~30 a second), greyscale, scaled down to about 640 wide.
  * - frames.csv: per frame its timestamps, ARCore's camera pose (physical camera, not display-rotated),
  *   intrinsics for the small image, exposure and tracking state: the teacher to compare against.
+ * - depth/<t_ns>.raw.depth and .dense.depth, rgb/<t_ns>.jpg, depth.csv: for training a depth model
+ *   with ARCore as the teacher. Each time Memap takes a depth frame (2-4 a second): ARCore's raw depth
+ *   with its confidence, ARCore's smoothed full depth (its confidence bytes are the raw one's), and the
+ *   camera image in colour at the small size. Files are geo/DepthImage's format (PointClean.kt).
  * - info.json: phone, camera calibration from Android (lens intrinsics, distortion, lens pose),
  *   timestamp source, the sensors used, and counts.
  * Timestamps: frames carry ARCore's frame.timestamp and the camera's own (androidCameraTimestamp);
@@ -46,6 +50,11 @@ class TrackLog(context: Context, private val dir: File, cameraId: String, privat
     private val camDir = File(dir, "cam").apply { mkdirs() }
     private val imu: BufferedWriter = File(dir, "imu.csv").bufferedWriter()
     private val frames: BufferedWriter = File(dir, "frames.csv").bufferedWriter()
+    private val depthDir = File(dir, "depth").apply { mkdirs() }
+    private val rgbDir = File(dir, "rgb").apply { mkdirs() }
+    private val depths: BufferedWriter = File(dir, "depth.csv").bufferedWriter()
+    @Volatile var depthSaved = 0
+        private set
 
     /** Scale down by a whole number to about 640 wide (1920 -> 640). */
     private val step = maxOf(1, cpuW / 640)
@@ -81,6 +90,7 @@ class TrackLog(context: Context, private val dir: File, cameraId: String, privat
     init {
         imu.write("t_ns,sensor,x,y,z,bias_x,bias_y,bias_z\n")
         frames.write("t_ns,camera_ns,file,tx,ty,tz,qx,qy,qz,qw,fx,fy,cx,cy,exposure_ns,tracking\n")
+        depths.write("t_ns,raw,dense,rgb,tx,ty,tz,qx,qy,qz,qw,rgb_fx,rgb_fy,rgb_cx,rgb_cy\n")
         writeInfo(context, cameraId, fps)
     }
 
@@ -155,6 +165,84 @@ class TrackLog(context: Context, private val dir: File, cameraId: String, privat
         }
     }
 
+    /**
+     * Render thread, when Memap takes a depth frame: [raw] is ARCore's raw depth (already copied),
+     * [conf] its open confidence image, [shared] the camera image if one is open this frame.
+     */
+    fun depth(frame: Frame, camera: Camera, raw: com.signmapper.app.geo.DepthImage, conf: android.media.Image, shared: android.media.Image?) {
+        if (closed || pending.get() >= POOL) return
+        val ns = frame.timestamp
+        val dense = try {
+            frame.acquireDepthImage16Bits().use { KeyframeRecorder.copyDepth(it, conf, camera) }
+        } catch (e: Exception) { null }
+        val image = shared ?: try { frame.acquireCameraImage() } catch (e: Exception) { null }
+        val nv21 = try {
+            image?.takeIf { it.width == cpuW && it.height == cpuH }?.let { ArRenderer.yuvToNv21(it) }
+        } finally {
+            if (shared == null) image?.close()
+        }
+        val pose = camera.pose
+        val q = pose.rotationQuaternion
+        val intr = camera.imageIntrinsics
+        val f = intr.focalLength
+        val c = intr.principalPoint
+        val s = step.toFloat()
+        val line = String.format(
+            Locale.US, "%d,depth/%d.raw.depth,%s,%s,%.5f,%.5f,%.5f,%.6f,%.6f,%.6f,%.6f,%.3f,%.3f,%.3f,%.3f\n",
+            ns, ns, if (dense != null) "depth/$ns.dense.depth" else "", if (nv21 != null) "rgb/$ns.jpg" else "",
+            pose.tx(), pose.ty(), pose.tz(), q[0], q[1], q[2], q[3],
+            f[0] / s, f[1] / s, (c[0] + 0.5f) / s - 0.5f, (c[1] + 0.5f) / s - 0.5f,
+        )
+        pending.incrementAndGet()
+        try { worker.execute {
+            try {
+                if (!closed) {
+                    File(depthDir, "$ns.raw.depth").writeBytes(raw.toBytes())
+                    dense?.let { File(depthDir, "$ns.dense.depth").writeBytes(it.toBytes()) }
+                    nv21?.let { File(rgbDir, "$ns.jpg").outputStream().use { out -> colorJpeg(it, out) } }
+                    synchronized(depths) { depths.write(line) }
+                    depthSaved++
+                }
+            } catch (e: Exception) {
+                // a lost depth sample is fine
+            } finally {
+                pending.decrementAndGet()
+            }
+        } } catch (e: java.util.concurrent.RejectedExecutionException) {
+            pending.decrementAndGet()
+        }
+    }
+
+    /** The full NV21 camera image at the small size, in colour (worker thread). */
+    private val small = ByteArray(outW * outH * 3 / 2)
+
+    private fun colorJpeg(full: ByteArray, out: java.io.OutputStream) {
+        val n = step * step
+        for (y in 0 until outH) {
+            val y0 = y * step
+            for (x in 0 until outW) {
+                val x0 = x * step
+                var sum = 0
+                for (dy in 0 until step) {
+                    val r = (y0 + dy) * cpuW + x0
+                    for (dx in 0 until step) sum += full[r + dx].toInt() and 0xFF
+                }
+                small[y * outW + x] = (sum / n).toByte()
+            }
+        }
+        // Chroma: the nearest source sample (V, U pairs at half resolution).
+        for (cy in 0 until outH / 2) {
+            val src = cpuW * cpuH + ((cy * step).coerceAtMost(cpuH / 2 - 1)) * cpuW
+            val dst = outW * outH + cy * outW
+            for (cx in 0 until outW / 2) {
+                val sx = (cx * step).coerceAtMost(cpuW / 2 - 1) * 2
+                small[dst + cx * 2] = full[src + sx]
+                small[dst + cx * 2 + 1] = full[src + sx + 1]
+            }
+        }
+        YuvImage(small, ImageFormat.NV21, outW, outH, null).compressToJpeg(Rect(0, 0, outW, outH), JPEG_QUALITY, out)
+    }
+
     /** Box-averages [step]×[step] blocks into a greyscale JPEG (NV21 with grey chroma). */
     private val nv21 = ByteArray(outW * outH * 3 / 2).also { java.util.Arrays.fill(it, outW * outH, it.size, 128.toByte()) }
 
@@ -187,10 +275,11 @@ class TrackLog(context: Context, private val dir: File, cameraId: String, privat
             imuThread.quitSafely()
         }
         runCatching { synchronized(frames) { frames.close() } }
+        runCatching { synchronized(depths) { depths.close() } }
         runCatching {
             val f = File(dir, "info.json")
             val o = JSONObject(f.readText())
-            o.put("framesSaved", saved).put("framesDropped", dropped)
+            o.put("framesSaved", saved).put("framesDropped", dropped).put("depthSaved", depthSaved)
             f.writeText(o.toString(2))
         }
     }
