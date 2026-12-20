@@ -138,7 +138,7 @@ jobs:
       # different features and compile them twice).
       - name: Build splat trainer and window
         working-directory: native
-        run: cargo build --profile desktop -p memap-splat --bin memap-splat-train -p memap-desktop-gui
+        run: cargo build --profile desktop -p memap-splat -p memap-desktop-gui --bin memap-splat-train --bin memap-desktop-gui
 
       - name: Build app
         run: gradle -p desktop installDist --stacktrace
