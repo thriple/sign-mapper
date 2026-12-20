@@ -145,6 +145,37 @@ jobs:
       - name: Build app
         run: gradle -p desktop installDist --stacktrace
 
+      # Learned feature matching for photo alignment (LearnedMatch.kt): ALIKED + LightGlue as ONNX,
+      # Apache-2.0, pinned to one revision and checked. ONNX Runtime's jar carries every platform's
+      # native library: only this one's is kept.
+      - name: Learned matching models
+        run: |
+          lib=desktop/build/install/memap-desktop/lib
+          mkdir -p "$lib/models"
+          rev=1c577acef500bd9654d8d4d6b97ff7633eda4254
+          for f in aliked-n16rot-top2k-640.onnx lightglue_for_aliked.onnx; do
+            curl -sSfL --retry 4 -o "$lib/models/$f" "https://huggingface.co/bukuroo/ALIKED-LightGlue-ONNX/resolve/$rev/$f"
+          done
+          python3 - "$lib" "${{ matrix.platform }}" <<'PY'
+          import hashlib, sys, zipfile, glob, os
+          lib, platform = sys.argv[1], sys.argv[2]
+          want = {"aliked-n16rot-top2k-640.onnx": "d62b44a5a7b923c60f5351d641e0199bb03fbff49c82eca7de34ec87df0f08eb",
+                  "lightglue_for_aliked.onnx": "33fffedd24f39f25b139fb66f9090481d276799cef7b0ea56eb6bc0986987c38"}
+          for name, sha in want.items():
+              got = hashlib.sha256(open(os.path.join(lib, "models", name), "rb").read()).hexdigest()
+              assert got == sha, f"{name}: {got}"
+          keep = "osx-aarch64/" if platform == "mac" else "win-x64/"
+          jar = glob.glob(os.path.join(lib, "onnxruntime-*.jar"))[0]
+          with zipfile.ZipFile(jar) as src, zipfile.ZipFile(jar + ".tmp", "w", zipfile.ZIP_DEFLATED) as dst:
+              for e in src.infolist():
+                  n = e.filename
+                  if n.startswith("ai/onnxruntime/native/") and (keep not in n and n != "ai/onnxruntime/native/" or ".dSYM" in n):
+                      continue
+                  dst.writestr(e, src.read(n))
+          os.replace(jar + ".tmp", jar)
+          print("models checked;", jar, os.path.getsize(jar) // 1_000_000, "MB")
+          PY
+
       # The trainer and the window go next to the app's jar, where the app looks for them. The
       # runtime keeps bin/java (jpackage strips it by default): the window runs the scan steps with it.
       - name: Package

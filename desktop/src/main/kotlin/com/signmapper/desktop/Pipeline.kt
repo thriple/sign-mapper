@@ -347,7 +347,8 @@ class Pipeline(
         // Then so their photos agree with each other (no double images in the splats).
         log("Aligning the keyframes' photos")
         refineProgress(0.5f)
-        ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log) { refineProgress(0.5f + 0.48f * it) }?.let { p ->
+        val learned = LearnedMatch.open(dir, log)
+        ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log, { refineProgress(0.5f + 0.48f * it) }, learned).also { learned?.close() }?.let { p ->
             log("Photos aligned: mismatch %.1f px to %.1f px over %d keyframe pairs (focal length x%.3f)".format(p.beforePx, p.afterPx, p.pairs, p.focalScale))
             stats.put("photoBeforePx", p.beforePx.toDouble()).put("photoAfterPx", p.afterPx.toDouble())
         }

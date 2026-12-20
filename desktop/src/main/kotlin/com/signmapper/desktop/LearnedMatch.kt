@@ -1,0 +1,184 @@
+package com.signmapper.desktop
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import com.signmapper.app.export.KeyframeInfo
+import com.signmapper.app.geo.PhotoAlign
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import java.io.File
+import java.nio.FloatBuffer
+import javax.imageio.ImageIO
+
+/**
+ * Learned feature matching for photo alignment (DECISIONS.md "Learned matching"): ALIKED keypoints
+ * and LightGlue matching, as ONNX models run by ONNX Runtime (CoreML on a Mac where it can, else the
+ * CPU). Asked only for keyframe pairs ORB matched poorly, within a time limit; any failure turns it
+ * off for the rest of the run and photo alignment carries on with ORB alone.
+ */
+class LearnedMatch private constructor(
+    private val dir: File,
+    private val env: OrtEnvironment,
+    private val detector: OrtSession,
+    private val matcher: OrtSession,
+    private val log: (String) -> Unit,
+) : PhotoAlign.Learned, AutoCloseable {
+    private class Feats(val kpts: FloatArray, val desc: FloatArray, val n: Int, val wFrac: Float)
+
+    private val cache = HashMap<String, Feats?>()
+    private val limitMs = (System.getProperty("memap.learnedMinutes")?.toDoubleOrNull() ?: LIMIT_MINUTES) * 60_000
+    private var started = 0L
+    private var detectMs = 0L
+    private var matchMs = 0L
+    private var pairs = 0
+    private var off = false
+
+    override fun matches(a: KeyframeInfo, b: KeyframeInfo): FloatArray? {
+        if (off) return null
+        if (started == 0L) started = System.currentTimeMillis()
+        if (System.currentTimeMillis() - started > limitMs) {
+            off = true
+            log("Learned matching: time limit reached after $pairs pairs")
+            return null
+        }
+        return try {
+            val fa = feats(a) ?: return FloatArray(0)
+            val fb = feats(b) ?: return FloatArray(0)
+            val t = System.currentTimeMillis()
+            val out = match(fa, fb)
+            matchMs += System.currentTimeMillis() - t
+            pairs++
+            out
+        } catch (e: Throwable) {
+            off = true
+            log("Learned matching stopped: ${e.message ?: e}")
+            null
+        }
+    }
+
+    /** Matched points in fractions of the width: model coordinates are -1..1 across the padded square. */
+    private fun match(fa: Feats, fb: Feats): FloatArray {
+        val inputs = mapOf(
+            "kpts0" to tensor(fa.kpts, longArrayOf(1, fa.n.toLong(), 2)),
+            "kpts1" to tensor(fb.kpts, longArrayOf(1, fb.n.toLong(), 2)),
+            "desc0" to tensor(fa.desc, longArrayOf(1, fa.n.toLong(), DESC.toLong())),
+            "desc1" to tensor(fb.desc, longArrayOf(1, fb.n.toLong(), DESC.toLong())),
+        )
+        try {
+            matcher.run(inputs).use { r ->
+                @Suppress("UNCHECKED_CAST")
+                val m = r.get(0).value as Array<LongArray>
+                val out = FloatArray(m.size * 4)
+                for ((k, row) in m.withIndex()) {
+                    val i = row[0].toInt(); val j = row[1].toInt()
+                    out[4 * k] = (fa.kpts[2 * i] + 1) / 2 * fa.wFrac
+                    out[4 * k + 1] = (fa.kpts[2 * i + 1] + 1) / 2 * fa.wFrac
+                    out[4 * k + 2] = (fb.kpts[2 * j] + 1) / 2 * fb.wFrac
+                    out[4 * k + 3] = (fb.kpts[2 * j + 1] + 1) / 2 * fb.wFrac
+                }
+                return out
+            }
+        } finally {
+            inputs.values.forEach { it.close() }
+        }
+    }
+
+    /** The keyframe's best [TOP] keypoints and descriptors (cached), or null if its picture won't load. */
+    private fun feats(k: KeyframeInfo): Feats? = cache.getOrPut(k.file) {
+        val t = System.currentTimeMillis()
+        val src = ImageIO.read(File(dir, k.file)) ?: return@getOrPut null
+        // Scaled so the long side is SIZE, top-left in a SIZE×SIZE square (the model's input).
+        val s = SIZE.toDouble() / maxOf(src.width, src.height)
+        val w = maxOf(1, (src.width * s).toInt()); val h = maxOf(1, (src.height * s).toInt())
+        val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
+        img.createGraphics().apply {
+            setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+            drawImage(src, 0, 0, w, h, null)
+            dispose()
+        }
+        val px = img.getRGB(0, 0, w, h, null, 0, w)
+        val chw = FloatArray(3 * SIZE * SIZE)
+        for (y in 0 until h) for (x in 0 until w) {
+            val c = px[y * w + x]
+            val o = y * SIZE + x
+            chw[o] = (c shr 16 and 255) / 255f
+            chw[SIZE * SIZE + o] = (c shr 8 and 255) / 255f
+            chw[2 * SIZE * SIZE + o] = (c and 255) / 255f
+        }
+        val image = tensor(chw, longArrayOf(1, 3, SIZE.toLong(), SIZE.toLong()))
+        val feats = image.use {
+            detector.run(mapOf("image" to it)).use { r ->
+                @Suppress("UNCHECKED_CAST")
+                val kp = r.get(0).value as Array<FloatArray>
+                @Suppress("UNCHECKED_CAST")
+                val ds = r.get(1).value as Array<FloatArray>
+                val sc = r.get(2).value as FloatArray
+                val best = sc.indices.sortedByDescending { sc[it] }.take(TOP)
+                val kpts = FloatArray(best.size * 2)
+                val desc = FloatArray(best.size * DESC)
+                for ((n, i) in best.withIndex()) {
+                    kpts[2 * n] = kp[i][0]; kpts[2 * n + 1] = kp[i][1]
+                    System.arraycopy(ds[i], 0, desc, n * DESC, DESC)
+                }
+                // The square is SIZE wide; the picture is w wide: fraction of width = square fraction × SIZE / w.
+                Feats(kpts, desc, best.size, SIZE.toFloat() / w)
+            }
+        }
+        detectMs += System.currentTimeMillis() - t
+        feats
+    }
+
+    private fun tensor(data: FloatArray, shape: LongArray) = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), shape)
+
+    override fun close() {
+        if (cache.isNotEmpty() || pairs > 0) {
+            log("Learned matching: %d pictures (%.2f s each), %d pairs (%.2f s each)".format(
+                cache.size, detectMs / 1000.0 / maxOf(1, cache.size), pairs, matchMs / 1000.0 / maxOf(1, pairs)))
+        }
+        runCatching { detector.close() }
+        runCatching { matcher.close() }
+    }
+
+    companion object {
+        const val DETECTOR = "aliked-n16rot-top2k-640.onnx"
+        const val MATCHER = "lightglue_for_aliked.onnx"
+        private const val SIZE = 640
+        private const val TOP = 1000
+        private const val DESC = 128
+        private const val LIMIT_MINUTES = 10.0
+
+        /** The models folder: `-Dmemap.models=`, else `models` next to the app's jar. */
+        fun modelsDir(): File? {
+            System.getProperty("memap.models")?.let { return File(it).takeIf { f -> File(f, MATCHER).isFile } }
+            val jar = runCatching { File(LearnedMatch::class.java.protectionDomain.codeSource.location.toURI()) }.getOrNull()
+            return jar?.parentFile?.let { File(it, "models") }?.takeIf { File(it, DETECTOR).isFile && File(it, MATCHER).isFile }
+        }
+
+        /** Ready to match keyframes in [dir], or null (no models, or ONNX Runtime won't start: logged). */
+        fun open(dir: File, log: (String) -> Unit): LearnedMatch? {
+            if (System.getProperty("memap.learned") == "off") return null
+            val models = modelsDir() ?: run { log("Learned matching: no models found, using ORB only"); return null }
+            return try {
+                val env = OrtEnvironment.getEnvironment()
+                var how = "CPU"
+                fun options() = OrtSession.SessionOptions().apply {
+                    setIntraOpNumThreads(Runtime.getRuntime().availableProcessors())
+                    setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    val mac = System.getProperty("os.name").lowercase().contains("mac")
+                    if (mac && System.getProperty("memap.coreml") != "off") {
+                        runCatching { addCoreML() }.onSuccess { how = "CoreML + CPU" }
+                    }
+                }
+                val detector = env.createSession(File(models, DETECTOR).path, options())
+                val matcher = env.createSession(File(models, MATCHER).path, options())
+                log("Learned matching: ALIKED + LightGlue on $how")
+                LearnedMatch(dir, env, detector, matcher, log)
+            } catch (e: Throwable) {
+                log("Learned matching unavailable: ${e.message ?: e}")
+                null
+            }
+        }
+    }
+}

@@ -9,6 +9,8 @@ repositories { mavenCentral() }
 
 dependencies {
     implementation("org.json:json:20240303")
+    // Learned feature matching for photo alignment (LearnedMatch.kt); CoreML on the Mac.
+    implementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
     testImplementation("junit:junit:4.13.2")
 }
 

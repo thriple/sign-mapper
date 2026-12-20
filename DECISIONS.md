@@ -1115,7 +1115,7 @@ independent SIFT check between keyframes 4-10 apart, each run's own lens applied
 Same k1 on all three scans, and the focal length returns to ARCore's: the "shorter focal" was the lens.
 `-Dmemap.k1=off` holds k1 at 0 for comparisons.
 
-## 2026-12-20: Learned matching (ALIKED + LightGlue) measured, not built
+## 2026-12-20: Learned matching (ALIKED + LightGlue) in Memap Desktop's photo alignment
 
 User asked about FastSfM (Python/PyTorch/CUDA feature matching for COLMAP) "on the desktop app".
 FastSfM itself needs Python, PyTorch and an NVIDIA GPU (no Mac), so only its matcher is a
@@ -1126,3 +1126,20 @@ OpenCV ORB as a stand-in for Orb.kt: 3 apart median 117 vs 809, 10 apart 10 vs 7
 8 of 8 pairs, LightGlue 3 of 8), 25 apart 9 vs 12. On this container's 4 CPU cores: 3.3 s per
 image and 3.3 s per pair, far too slow for photo alignment's ~3,800 pairs on the CPU; would need the
 Mac's / Windows GPU through ONNX Runtime, fewer partners and probably the 640 px model.
+
+Built (user: "Build it"), desktop only:
+- **Settings from tests**: the 640 px detector beat the 1280 px one (more verified matches, 0.5 s vs
+  3.3 s per picture on 4 cores), and only the best 1,000 of its 2,000 keypoints go to LightGlue (0.5 s
+  vs 1.9 s per pair, still about 5x ORB's matches).
+- **Where** (`PhotoAlign.Learned`, `desktop/LearnedMatch.kt`): after ORB, LightGlue is asked only for
+  the pairs ORB matched poorly (under 50 matches), each keyframe's closest partners first, so a time
+  limit (10 minutes, `-Dmemap.learnedMinutes`) still covers every keyframe. Its matches go through
+  the same epipolar gate and patch tracking as ORB's; a pair keeps whichever source gave more.
+  Any error turns it off for the run (ORB carries on); `-Dmemap.learned=off` skips it.
+- **Runtime**: ONNX Runtime 1.32 (Java), CoreML plus CPU on the Mac (`-Dmemap.coreml=off` for CPU
+  only), CPU on Windows. Release builds download the two models (pinned revision, SHA-256 checked)
+  into `lib/models` and strip the other platforms' natives from the jar (56 MB to 13 MB Mac / 7 MB
+  Windows). The log line "Learned matching: N pictures (x s each), M pairs (y s each)" gives the speed.
+- **Scan 31, CPU here (time limit hit after 979 of 2,743 weak pairs)**: matched pairs 1,554 ->
+  1,977, 744 pairs improved; independent SIFT check median 0.48 -> 0.45 px, p90 0.88 -> 0.77.
+  Untested on the user's Mac (speed with CoreML unknown).

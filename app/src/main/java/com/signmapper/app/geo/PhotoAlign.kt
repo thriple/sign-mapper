@@ -83,9 +83,18 @@ object PhotoAlign {
     private fun toLinear(c: Float) = if (c <= 0.04045f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
     private fun toSrgb(l: Float) = if (l <= 0.0031308f) l * 12.92f else (1.055 * Math.pow(l.toDouble(), 1 / 2.4) - 0.055).toFloat()
 
+    /**
+     * A second source of matches (Memap Desktop: ALIKED + LightGlue), asked for keyframe pairs ORB
+     * matched poorly. Returns matched points as x1, y1, x2, y2, … in fractions of each picture's
+     * width (any order), or null for none (e.g. out of time). Called from one thread.
+     */
+    fun interface Learned {
+        fun matches(a: KeyframeInfo, b: KeyframeInfo): FloatArray?
+    }
+
     fun run(
         frames: List<KeyframeInfo>, gray: (KeyframeInfo) -> Gray?, log: (String) -> Unit = {},
-        progress: (Float) -> Unit = {},
+        progress: (Float) -> Unit = {}, learned: Learned? = null,
     ): Result? {
         val n = frames.size
         if (n < 3) return null
@@ -111,12 +120,42 @@ object PhotoAlign {
         }
         val x0 = DoubleArray(SHARED + 6 * n).also { it[3] = storedK1(frames) }
         val done = java.util.concurrent.atomic.AtomicInteger()
-        val pairs = chosen.toList().parallelStream().map { key ->
+        val orbShare = if (learned != null) 0.25f else 0.5f
+        val keys = chosen.toList()
+        val orb = keys.parallelStream().map { key ->
             val i = (key / n).toInt(); val j = (key % n).toInt()
             matchPair(i, j, imgs[i]!!, imgs[j]!!, feats[i], feats[j], model, x0)
-                .also { progress(0.1f + 0.5f * done.incrementAndGet() / chosen.size) }
-        }.collect(java.util.stream.Collectors.toList()).filterNotNull()
-        log("Photo alignment: ${chosen.size} keyframe pairs tried, ${pairs.size} matched")
+                .also { progress(0.1f + orbShare * done.incrementAndGet() / chosen.size) }
+        }.collect(java.util.stream.Collectors.toList())
+        val byKey = HashMap<Long, Pair>()
+        keys.forEachIndexed { k, key -> orb[k]?.let { byKey[key] = it } }
+        log("Photo alignment: ${chosen.size} keyframe pairs tried, ${byKey.size} matched")
+        if (learned != null) {
+            // The pairs ORB matched poorly, each keyframe's closest partners first (so a time limit
+            // still covers every keyframe), then the learned matches go through the same checks.
+            val weak = keys.filter { (byKey[it]?.n ?: 0) < MAX_MATCHES / 2 }
+            fun rank(key: Long): Int {
+                val i = (key / n).toInt(); val j = (key % n).toInt()
+                val ci = axisCos(r0[i], r0[j])
+                return minOf(
+                    (0 until n).count { it != i && axisCos(r0[i], r0[it]) > ci },
+                    (0 until n).count { it != j && axisCos(r0[j], r0[it]) > ci },
+                )
+            }
+            val order = weak.map { it to rank(it) }.sortedBy { it.second }.map { it.first }
+            var better = 0; var asked = 0
+            for ((k, key) in order.withIndex()) {
+                val i = (key / n).toInt(); val j = (key % n).toInt()
+                val m = learned.matches(frames[i], frames[j]) ?: break
+                asked++
+                learnedPair(i, j, imgs[i]!!, imgs[j]!!, m, model, x0)?.let { p ->
+                    if (p.n > (byKey[key]?.n ?: 0)) { byKey[key] = p; better++ }
+                }
+                progress(0.1f + orbShare + 0.25f * (k + 1) / order.size)
+            }
+            log("Photo alignment: learned matching on $asked of ${order.size} weak pairs, $better improved; ${byKey.size} pairs matched")
+        }
+        val pairs = byKey.values.toList()
         if (pairs.size < n / 2) { log("Photo alignment: only ${pairs.size} keyframe pairs matched, left as they are"); return null }
         return fit(frames, scale, pairs, log) { progress(0.6f + 0.4f * it) }
     }
@@ -366,6 +405,34 @@ object PhotoAlign {
             val r = refine(a, b, f.x.toInt(), f.y.toInt(), g.x.toDouble(), g.y.toDouble()) ?: continue
             p1 += f.x.toDouble(); p1 += f.y.toDouble(); p2 += r[0]; p2 += r[1]
         }
+        return finish(i, j, p1, p2)
+    }
+
+    /**
+     * Learned matches ([m]: x1, y1, x2, y2 in fractions of the width) between keyframes i and j,
+     * kept when near the line the current poses predict and refined in j by patch tracking, as
+     * ORB's are. Null if too few.
+     */
+    private fun learnedPair(i: Int, j: Int, a: Gray, b: Gray, m: FloatArray, model: Model, x: DoubleArray): Pair? {
+        if (m.size / 4 < MIN_MATCHES) return null
+        val f = model.fundamental(x, i, j)
+        val p1 = ArrayList<Double>(); val p2 = ArrayList<Double>()
+        for (k in 0 until m.size / 4) {
+            val u1 = (m[4 * k] * a.width).toDouble(); val v1 = (m[4 * k + 1] * a.width).toDouble()
+            val u2 = (m[4 * k + 2] * b.width).toDouble(); val v2 = (m[4 * k + 3] * b.width).toDouble()
+            val la = f[0] * u1 + f[1] * v1 + f[2]; val lb = f[3] * u1 + f[4] * v1 + f[5]; val lc = f[6] * u1 + f[7] * v1 + f[8]
+            val a2 = f[0] * u2 + f[3] * v2 + f[6]; val b2 = f[1] * u2 + f[4] * v2 + f[7]
+            val num = u2 * la + v2 * lb + lc
+            if (num * num > GUIDE_PX * GUIDE_PX * (la * la + lb * lb + a2 * a2 + b2 * b2)) continue
+            val ax = u1.toInt(); val ay = v1.toInt()
+            val rr = refine(a, b, ax, ay, u2, v2) ?: continue
+            p1 += ax.toDouble(); p1 += ay.toDouble(); p2 += rr[0]; p2 += rr[1]
+        }
+        return finish(i, j, p1, p2)
+    }
+
+    /** A pair from refined matches: null under [MIN_MATCHES], at most [MAX_MATCHES] (a fixed random choice). */
+    private fun finish(i: Int, j: Int, p1: List<Double>, p2: List<Double>): Pair? {
         val pair = Pair(i, j, p1.toDoubleArray(), p2.toDoubleArray())
         if (pair.n < MIN_MATCHES) return null
         if (pair.n > MAX_MATCHES) {
