@@ -177,19 +177,23 @@ class LearnedMatch private constructor(
         /**
          * Folders holding NVIDIA's CUDA and cuDNN libraries on Windows, for the PATH of the scan steps:
          * the CUDA installer sets CUDA_PATH (its DLLs in bin, or bin\x64 from CUDA 13), but cuDNN's
-         * installer puts its own under Program Files\NVIDIA\CUDNN\v9.x\bin\<CUDA version> without
-         * adding them to the PATH. Newest first.
+         * installer puts its own somewhere under Program Files\NVIDIA\CUDNN\v9.x\bin (a folder per
+         * CUDA version, sometimes with x64 inside) without adding them to the PATH. Found by the DLL
+         * each needs, CUDA 13's cuDNN first, newest first.
          */
         fun cudaDirs(): List<String> {
-            val out = ArrayList<File>()
-            System.getenv("CUDA_PATH")?.let { File(it, "bin") }?.let { b -> out += listOf(File(b, "x64"), b) }
-            val pf = System.getenv("ProgramFiles") ?: "C:\\Program Files"
-            File(pf, "NVIDIA\\CUDNN").listFiles()?.filter { it.name.startsWith("v9") }?.sortedByDescending { it.name }?.forEach { v ->
-                val bin = File(v, "bin")
-                out += bin.listFiles()?.filter { it.isDirectory && it.name.startsWith("13") }?.sortedByDescending { it.name }.orEmpty()
-                out += bin
+            fun holding(root: File, dll: String, depth: Int = 3): List<File> {
+                if (depth < 0 || !root.isDirectory) return emptyList()
+                val here = if (File(root, dll).isFile) listOf(root) else emptyList()
+                val below = root.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.name }?.flatMap { holding(it, dll, depth - 1) }.orEmpty()
+                return here + below
             }
-            return out.filter { f -> f.listFiles()?.any { it.name.endsWith(".dll", ignoreCase = true) } == true }.map { it.path }.distinct()
+            val cuda = System.getenv("CUDA_PATH")?.let { holding(File(it, "bin"), "cublas64_13.dll", 1) }.orEmpty()
+            val pf = System.getenv("ProgramFiles") ?: "C:\\Program Files"
+            val cudnn = File(pf, "NVIDIA\\CUDNN").listFiles()?.filter { it.name.startsWith("v9") }?.sortedByDescending { it.name }
+                ?.flatMap { holding(File(it, "bin"), "cudnn64_9.dll") }.orEmpty()
+                .sortedByDescending { d -> d.path.split('\\', '/').any { it.startsWith("13") } }
+            return (cuda + cudnn).map { it.path }.distinct()
         }
 
         /** Ready to match keyframes in [dir], or null (no models, or ONNX Runtime won't start: logged). */
@@ -218,6 +222,7 @@ class LearnedMatch private constructor(
                 val (pair, how) = if (cuda) {
                     runCatching { sessions(true) to "CUDA" }.getOrElse { e ->
                         log("Learned matching: CUDA unavailable (${e.message?.lineSequence()?.firstOrNull() ?: e}); needs CUDA 13 and cuDNN 9")
+                        log("Learned matching: CUDA folders found: ${cudaDirs().ifEmpty { listOf("none") }.joinToString("; ")}")
                         sessions(false) to "CPU"
                     }
                 } else sessions(false) to (if (mac) "CoreML + CPU" else "CPU")

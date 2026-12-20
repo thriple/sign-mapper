@@ -1157,8 +1157,11 @@ Built (user: "Build it"), desktop only:
 - **CUDA on Windows (user: "i already have CUDA installed")**: the Windows build ships ONNX Runtime's
   CUDA package (`onnxruntime_gpu`, picked in `desktop/build.gradle.kts` when Gradle runs on Windows;
   about 150 MB more in the zip). It needs NVIDIA's CUDA 13 (cublas64_13) and cuDNN 9 libraries; the
-  launcher puts `CUDA_PATH\bin(\x64)` and cuDNN's `Program Files\NVIDIA\CUDNN\v9.x\bin\13.x`
-  folders on the PATH of the scan steps (cuDNN's installer doesn't). A blank picture is run through
+  launcher puts the folders holding `cublas64_13.dll` (under `CUDA_PATH\bin`) and `cudnn64_9.dll`
+  (under `Program Files\NVIDIA\CUDNN\v9.x\bin`, CUDA 13's first) on the PATH of the scan steps
+  (cuDNN's installer doesn't). Build 236 looked only in `bin\13.x` and missed cuDNN 9.29, which on
+  the user's PC keeps its DLLs a level deeper; now found by searching for the DLL, and a failure logs
+  the folders found. A blank picture is run through
   the detector at start, so a CUDA problem falls back to the CPU there (logged with the reason) rather
   than mid-run. `-Dmemap.cuda=off` skips it. DirectML (any GPU, no NVIDIA libraries) has no Java
   package; a Rust/wgpu port would cover both platforms but is much more work. Checked here: with the
