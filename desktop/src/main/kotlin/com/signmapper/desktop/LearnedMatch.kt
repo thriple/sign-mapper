@@ -57,6 +57,9 @@ class LearnedMatch private constructor(
         }
     }
 
+    override fun timeUsed(): Float =
+        if (started == 0L) 0f else ((System.currentTimeMillis() - started) / limitMs).toFloat().coerceIn(0f, 1f)
+
     /** Matched points in fractions of the width: model coordinates are -1..1 across the padded square. */
     private fun match(fa: Feats, fb: Feats): FloatArray {
         val inputs = mapOf(
@@ -156,6 +159,14 @@ class LearnedMatch private constructor(
             return jar?.parentFile?.let { File(it, "models") }?.takeIf { File(it, DETECTOR).isFile && File(it, MATCHER).isFile }
         }
 
+        /**
+         * Half the logical cores (one per physical core on most machines): extra threads add little
+         * speed to these models but run every core flat out for minutes, which overheats some PCs.
+         * `-Dmemap.learnedThreads=` overrides.
+         */
+        private fun threads() = System.getProperty("memap.learnedThreads")?.toIntOrNull()?.coerceAtLeast(1)
+            ?: maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
+
         /** Ready to match keyframes in [dir], or null (no models, or ONNX Runtime won't start: logged). */
         fun open(dir: File, log: (String) -> Unit): LearnedMatch? {
             if (System.getProperty("memap.learned") == "off") return null
@@ -164,7 +175,7 @@ class LearnedMatch private constructor(
                 val env = OrtEnvironment.getEnvironment()
                 var how = "CPU"
                 fun options() = OrtSession.SessionOptions().apply {
-                    setIntraOpNumThreads(Runtime.getRuntime().availableProcessors())
+                    setIntraOpNumThreads(threads())
                     setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                     val mac = System.getProperty("os.name").lowercase().contains("mac")
                     if (mac && System.getProperty("memap.coreml") != "off") {
@@ -173,7 +184,7 @@ class LearnedMatch private constructor(
                 }
                 val detector = env.createSession(File(models, DETECTOR).path, options())
                 val matcher = env.createSession(File(models, MATCHER).path, options())
-                log("Learned matching: ALIKED + LightGlue on $how")
+                log("Learned matching: ALIKED + LightGlue on $how, ${threads()} threads")
                 LearnedMatch(dir, env, detector, matcher, log)
             } catch (e: Throwable) {
                 log("Learned matching unavailable: ${e.message ?: e}")

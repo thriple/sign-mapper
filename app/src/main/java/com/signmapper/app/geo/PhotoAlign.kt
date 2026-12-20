@@ -90,6 +90,9 @@ object PhotoAlign {
      */
     fun interface Learned {
         fun matches(a: KeyframeInfo, b: KeyframeInfo): FloatArray?
+
+        /** The share of its time limit used so far (0..1), so progress keeps pace when the limit cuts it short. */
+        fun timeUsed(): Float = 0f
     }
 
     fun run(
@@ -151,7 +154,7 @@ object PhotoAlign {
                 learnedPair(i, j, imgs[i]!!, imgs[j]!!, m, model, x0)?.let { p ->
                     if (p.n > (byKey[key]?.n ?: 0)) { byKey[key] = p; better++ }
                 }
-                progress(0.1f + orbShare + 0.25f * (k + 1) / order.size)
+                progress(0.1f + orbShare + 0.25f * maxOf((k + 1f) / order.size, learned.timeUsed()).coerceAtMost(1f))
             }
             log("Photo alignment: learned matching on $asked of ${order.size} weak pairs, $better improved; ${byKey.size} pairs matched")
         }

@@ -1148,6 +1148,12 @@ Built (user: "Build it"), desktop only:
   Windows). The log line "Learned matching: N pictures (x s each), M pairs (y s each)" gives the speed.
 - **Scan 31, CPU here (time limit hit after 979 of 2,743 weak pairs)**: matched pairs 1,554 ->
   1,977, 744 pairs improved; independent SIFT check median 0.48 -> 0.45 px, p90 0.88 -> 0.77.
+- **Half the cores, progress by time (build 232)**: on the user's Windows PC (i7-5820K, 6 cores /
+  12 threads) build 231 ran all 12 threads flat out for the full 10 minutes: 93 °C of a 95 °C limit
+  and heat warnings, and the time left counted up because progress followed pairs done, not the time
+  limit. Now ONNX Runtime gets half the logical cores (`-Dmemap.learnedThreads=` overrides) and
+  progress takes whichever is further along: pairs done or the share of the time limit used. The real
+  fix on Windows is the GPU (DirectML or CUDA execution provider), not built yet.
   Untested on the user's Mac (speed with CoreML unknown).
 - **Scan 31 training comparison** (2,000 steps, 480 px, every 8th photo held out, CLI trainer):
   before (no lens fix, ORB only) held-out PSNR 17.76 / SSIM 0.509; after (lens fix + LightGlue)
