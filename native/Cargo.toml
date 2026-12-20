@@ -146,6 +146,12 @@ lto = "thin"
 # Memap: smaller library in the APK.
 strip = true
 
+# Memap Desktop (trainer and window): no link-time optimisation, which only shrinks the binary and
+# cost minutes of every desktop build; the training work runs on the GPU either way.
+[profile.desktop]
+inherits = "release"
+lto = false
+
 [workspace.lints.rust]
 future_incompatible = { level = "warn", priority = -1 }
 nonstandard_style = { level = "warn", priority = -1 }

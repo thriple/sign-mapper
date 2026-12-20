@@ -134,13 +134,11 @@ jobs:
         with:
           workspaces: native
 
-      - name: Build splat trainer
+      # One command for both, so the Brush crates they share compile once (two commands turn on
+      # different features and compile them twice).
+      - name: Build splat trainer and window
         working-directory: native
-        run: cargo build --release -p memap-splat --bin memap-splat-train
-
-      - name: Build window
-        working-directory: native
-        run: cargo build --release -p memap-desktop-gui
+        run: cargo build --profile desktop -p memap-splat --bin memap-splat-train -p memap-desktop-gui
 
       - name: Build app
         run: gradle -p desktop installDist --stacktrace
@@ -181,7 +179,7 @@ jobs:
       - name: Package
         run: |
           lib=desktop/build/install/memap-desktop/lib
-          cp "native/target/release/${{ matrix.exe }}" "native/target/release/${{ matrix.gui }}" "$lib/"
+          cp "native/target/desktop/${{ matrix.exe }}" "native/target/desktop/${{ matrix.gui }}" "$lib/"
           args=(--input "$lib" --main-jar memap-desktop.jar --main-class com.signmapper.desktop.MainKt
                 --jlink-options "--strip-debug --no-man-pages --no-header-files"
                 --name "Memap Desktop" --app-version "1.0.${{ github.run_number }}" --dest dist)

@@ -1177,3 +1177,12 @@ only waiting (a retry's exponential backoff, up to hours, after a hot phone or A
 or an earlier "while charging" request), so it waited too. Now `SplatJobs.schedule` replaces a
 request that isn't running (appends only to a running worker, which reads the queue itself), and
 retries back off linearly by 1 minute. Opening the app also reschedules, so the update unsticks it.
+
+## 2026-12-20: Faster desktop builds
+
+User: "is there anything we can do to speed up windows builds?" Build 231's Windows job: Rust cache
+hit (only the workspace crates compiled), but the trainer and the window were two `cargo build`
+commands of about 15 minutes each, and the second compiled every Brush crate again (different
+features). Now one command builds both, with a `desktop` profile (release without link-time
+optimisation, which was there to shrink the phone's library). The first build after the change
+compiles everything once, because the new profile has an empty cache.
