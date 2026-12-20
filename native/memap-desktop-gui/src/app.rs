@@ -81,6 +81,8 @@ pub struct App {
     progress: f32,
     /// When Preparing started, for its elapsed time and estimate.
     prep_started: Instant,
+    /// Preparing's (seconds elapsed, progress) over the last minute, for the estimate's speed.
+    prep_seen: Vec<(f32, f32)>,
     tool: Option<(tool::Job, Receiver<tool::Msg>, Step)>,
     error: Option<String>,
     shown_ready: Option<f64>,
@@ -167,6 +169,7 @@ impl App {
             log_at: Vec::new(),
             progress: 0.0,
             prep_started: Instant::now(),
+            prep_seen: Vec::new(),
             tool: None,
             error: None,
             shown_ready: None,
@@ -267,6 +270,7 @@ impl App {
             self.log_at.clear();
             self.progress = 0.0;
             self.prep_started = Instant::now();
+            self.prep_seen.clear();
             self.stage = Stage::Preparing;
             self.shown_ready = None;
             self.points = None;
@@ -695,7 +699,11 @@ impl App {
             bar(ui, self.progress, GLOW);
             let elapsed = self.prep_started.elapsed().as_secs_f32();
             let mut timing = format!("{:.0}%  ·  {} elapsed", self.progress * 100.0, theme::clock(elapsed));
-            if let Some(left) = time_left(self.progress, elapsed) {
+            if self.prep_seen.last().is_none_or(|&(_, p)| p != self.progress) {
+                self.prep_seen.push((elapsed, self.progress));
+            }
+            self.prep_seen.retain(|&(t, _)| t >= elapsed - 60.0);
+            if let Some(left) = time_left(self.progress, elapsed, &self.prep_seen) {
                 timing += &format!("  ·  about {} left", theme::clock(left));
             }
             ui.label(egui::RichText::new(timing).size(12.0).color(MUTED));
@@ -1134,8 +1142,18 @@ fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
 }
 
 /// Time left at the pace so far, once there's enough to go on (10% and 5 s); rounded to 5 s.
-fn time_left(progress: f32, elapsed: f32) -> Option<f32> {
-    (progress >= 0.1 && progress < 1.0 && elapsed >= 5.0).then(|| (elapsed * (1.0 - progress) / progress / 5.0).ceil() * 5.0)
+/// Seconds left (rounded up to 5) at the speed of the last minute ([seen]: seconds elapsed and
+/// progress), or the whole run's average speed before there are 10 s of samples. The steps vary in
+/// speed (learned matching is slower than what comes before it), so the average alone kept rising.
+fn time_left(progress: f32, elapsed: f32, seen: &[(f32, f32)]) -> Option<f32> {
+    if !(progress >= 0.1 && progress < 1.0 && elapsed >= 5.0) {
+        return None;
+    }
+    let speed = match seen.first() {
+        Some(&(t0, p0)) if elapsed - t0 >= 10.0 => (progress - p0) / (elapsed - t0),
+        _ => progress / elapsed,
+    };
+    (speed > 0.0).then(|| ((1.0 - progress) / speed / 5.0).ceil() * 5.0)
 }
 
 fn bar(ui: &mut Ui, frac: f32, color: Color32) {
@@ -1270,3 +1288,20 @@ mod clean;
 mod points;
 mod timeline;
 mod view;
+
+#[cfg(test)]
+mod tests {
+    use super::time_left;
+
+    #[test]
+    fn time_left_follows_the_last_minute() {
+        // 50% in the first 60 s, then 1% a minute: the average says 60 s, the last minute says ~49 min.
+        let seen = [(60.0, 0.50), (120.0, 0.51)];
+        let left = time_left(0.51, 120.0, &seen).unwrap();
+        assert!((2900.0..=2950.0).contains(&left), "{left}");
+        // Fewer than 10 s of samples: the run's average.
+        assert_eq!(time_left(0.5, 60.0, &[(55.0, 0.49)]), Some(60.0));
+        // Nothing moved in the last minute: no estimate rather than a wrong one.
+        assert_eq!(time_left(0.5, 120.0, &[(60.0, 0.5)]), None);
+    }
+}
