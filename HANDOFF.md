@@ -24,6 +24,8 @@ _Last updated: 2026-12-17_
 
 **Learned matching** (2026-12-20, DECISIONS.md): Memap Desktop's photo alignment also asks ALIKED + LightGlue (ONNX Runtime, CoreML on the Mac) for the pairs ORB matched poorly, within 10 minutes. Scan 31: 27% more pairs matched, p90 mismatch 0.88 -> 0.77 px. Ask the user for the "Learned matching: … s each" log line from the Mac to see CoreML's speed. Training check on scan 31 (2,000 steps): held-out PSNR 17.76 -> 17.89, SSIM 0.509 -> 0.558.
 
+**Stuck at "Splats queued"** (2026-12-20, DECISIONS.md): new training now replaces a waiting WorkManager request instead of queuing behind it; retries back off 1 min linearly. Unconfirmed cause; ask the user if it recurs.
+
 **Stretch limit** (2026-12-18, DECISIONS.md): trainer setting `stretch-limit` (off by default) stops needle splats; tested on scan 6 with limit 8 (needles gone, same photo score, softer edges). Waiting on the user: turn it on by default, or offer it as a switch.
 
 **Ideas parked** (2026-12-18, user said "not now"): a "Flatten" Train more mode (no growth; push each splat's thinnest axis toward zero and match its facing to the scan depth, as 2DGS / PGSR / DN-Splatter do) for flat walls; a "solid cubes" floater filter like splat-transform `filterFloaters` in the cleanup tools.

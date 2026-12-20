@@ -1153,3 +1153,12 @@ Built (user: "Build it"), desktop only:
   before (no lens fix, ORB only) held-out PSNR 17.76 / SSIM 0.509; after (lens fix + LightGlue)
   17.89 / 0.558. Rock edges visibly crisper in the held-out views. Short run only; a full-length
   training on the user's Mac is the real test.
+
+## 2026-12-20: Splat training stuck at "Splats queued"
+
+User (build 228): a scan sat at "Splats queued" for over 10 minutes, without "only while
+plugged in". Cause, most likely: new training was *appended* behind a WorkManager request that was
+only waiting (a retry's exponential backoff, up to hours, after a hot phone or Android stopping it,
+or an earlier "while charging" request), so it waited too. Now `SplatJobs.schedule` replaces a
+request that isn't running (appends only to a running worker, which reads the queue itself), and
+retries back off linearly by 1 minute. Opening the app also reschedules, so the update unsticks it.

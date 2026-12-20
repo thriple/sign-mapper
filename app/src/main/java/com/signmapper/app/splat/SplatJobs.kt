@@ -2,15 +2,18 @@ package com.signmapper.app.splat
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.signmapper.app.data.ScanStore
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 enum class SplatState { QUEUED, TRAINING, PAUSED, DONE, FAILED }
 
@@ -285,8 +288,16 @@ object SplatJobs {
 
     private fun schedule(context: Context) {
         val constraints = Constraints.Builder().setRequiresCharging(onlyWhileCharging).build()
-        val request = OneTimeWorkRequestBuilder<SplatWorker>().setConstraints(constraints).build()
+        // A retry (hot phone, stopped by Android) comes back within a minute or two, not hours.
+        val request = OneTimeWorkRequestBuilder<SplatWorker>().setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 1, TimeUnit.MINUTES).build()
+        val wm = WorkManager.getInstance(context)
         // A running worker picks up new scans from the queue; an appended one just finds the queue empty.
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        // One that is only waiting (a retry's backoff, or for charging that's no longer wanted) is
+        // replaced: appended work would wait behind it, and the scan would sit at "queued".
+        val running = current != null || runCatching {
+            wm.getWorkInfosForUniqueWork(WORK_NAME).get().any { it.state == WorkInfo.State.RUNNING }
+        }.getOrDefault(true)
+        wm.enqueueUniqueWork(WORK_NAME, if (running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE, request)
     }
 }
