@@ -67,6 +67,11 @@ private fun launchWindow(): Boolean {
         val pb = ProcessBuilder(gui.path).inheritIO()
         pb.environment()["MEMAP_JAVA"] = java.path
         pb.environment()["MEMAP_CLASSPATH"] = System.getProperty("java.class.path")
+        if (windows) LearnedMatch.cudaDirs().takeIf { it.isNotEmpty() }?.let { dirs ->
+            val env = pb.environment()
+            val key = env.keys.firstOrNull { it.equals("PATH", ignoreCase = true) } ?: "PATH"
+            env[key] = (dirs + listOfNotNull(env[key])).joinToString(File.pathSeparator)
+        }
         pb.start()
     }.isSuccess
 }

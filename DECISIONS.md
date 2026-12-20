@@ -1153,7 +1153,16 @@ Built (user: "Build it"), desktop only:
   and heat warnings, and the time left counted up because progress followed pairs done, not the time
   limit. Now ONNX Runtime gets half the logical cores (`-Dmemap.learnedThreads=` overrides) and
   progress takes whichever is further along: pairs done or the share of the time limit used. The real
-  fix on Windows is the GPU (DirectML or CUDA execution provider), not built yet.
+  fix on Windows is the GPU.
+- **CUDA on Windows (user: "i already have CUDA installed")**: the Windows build ships ONNX Runtime's
+  CUDA package (`onnxruntime_gpu`, picked in `desktop/build.gradle.kts` when Gradle runs on Windows;
+  about 150 MB more in the zip). It needs NVIDIA's CUDA 13 (cublas64_13) and cuDNN 9 libraries; the
+  launcher puts `CUDA_PATH\bin(\x64)` and cuDNN's `Program Files\NVIDIA\CUDNN\v9.x\bin\13.x`
+  folders on the PATH of the scan steps (cuDNN's installer doesn't). A blank picture is run through
+  the detector at start, so a CUDA problem falls back to the CPU there (logged with the reason) rather
+  than mid-run. `-Dmemap.cuda=off` skips it. DirectML (any GPU, no NVIDIA libraries) has no Java
+  package; a Rust/wgpu port would cover both platforms but is much more work. Checked here: with the
+  CUDA package and no CUDA libraries it falls back to the CPU; the CUDA path itself is untested.
   Untested on the user's Mac (speed with CoreML unknown).
 - **Scan 31 training comparison** (2,000 steps, 480 px, every 8th photo held out, CLI trainer):
   before (no lens fix, ORB only) held-out PSNR 17.76 / SSIM 0.509; after (lens fix + LightGlue)

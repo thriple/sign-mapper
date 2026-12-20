@@ -13,8 +13,8 @@ import javax.imageio.ImageIO
 
 /**
  * Learned feature matching for photo alignment (DECISIONS.md "Learned matching"): ALIKED keypoints
- * and LightGlue matching, as ONNX models run by ONNX Runtime (CoreML on a Mac where it can, else the
- * CPU). Asked only for keyframe pairs ORB matched poorly, within a time limit; any failure turns it
+ * and LightGlue matching, as ONNX models run by ONNX Runtime (CoreML on a Mac, CUDA on Windows where
+ * it can, else the CPU). Asked only for keyframe pairs ORB matched poorly, within a time limit; any failure turns it
  * off for the rest of the run and photo alignment carries on with ORB alone.
  */
 class LearnedMatch private constructor(
@@ -167,25 +167,62 @@ class LearnedMatch private constructor(
         private fun threads() = System.getProperty("memap.learnedThreads")?.toIntOrNull()?.coerceAtLeast(1)
             ?: maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
 
+        /** One blank picture through the detector, so a CUDA problem shows here, not mid-run. */
+        private fun warmUp(env: OrtEnvironment, detector: OrtSession) {
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(FloatArray(3 * SIZE * SIZE)), longArrayOf(1, 3, SIZE.toLong(), SIZE.toLong())).use {
+                detector.run(mapOf("image" to it)).close()
+            }
+        }
+
+        /**
+         * Folders holding NVIDIA's CUDA and cuDNN libraries on Windows, for the PATH of the scan steps:
+         * the CUDA installer sets CUDA_PATH (its DLLs in bin, or bin\x64 from CUDA 13), but cuDNN's
+         * installer puts its own under Program Files\NVIDIA\CUDNN\v9.x\bin\<CUDA version> without
+         * adding them to the PATH. Newest first.
+         */
+        fun cudaDirs(): List<String> {
+            val out = ArrayList<File>()
+            System.getenv("CUDA_PATH")?.let { File(it, "bin") }?.let { b -> out += listOf(File(b, "x64"), b) }
+            val pf = System.getenv("ProgramFiles") ?: "C:\\Program Files"
+            File(pf, "NVIDIA\\CUDNN").listFiles()?.filter { it.name.startsWith("v9") }?.sortedByDescending { it.name }?.forEach { v ->
+                val bin = File(v, "bin")
+                out += bin.listFiles()?.filter { it.isDirectory && it.name.startsWith("13") }?.sortedByDescending { it.name }.orEmpty()
+                out += bin
+            }
+            return out.filter { f -> f.listFiles()?.any { it.name.endsWith(".dll", ignoreCase = true) } == true }.map { it.path }.distinct()
+        }
+
         /** Ready to match keyframes in [dir], or null (no models, or ONNX Runtime won't start: logged). */
         fun open(dir: File, log: (String) -> Unit): LearnedMatch? {
             if (System.getProperty("memap.learned") == "off") return null
             val models = modelsDir() ?: run { log("Learned matching: no models found, using ORB only"); return null }
             return try {
                 val env = OrtEnvironment.getEnvironment()
-                var how = "CPU"
-                fun options() = OrtSession.SessionOptions().apply {
+                val mac = System.getProperty("os.name").lowercase().contains("mac")
+                val cuda = !mac && System.getProperty("memap.cuda") != "off" &&
+                    OrtEnvironment.getAvailableProviders().contains(ai.onnxruntime.OrtProvider.CUDA)
+                fun options(gpu: Boolean) = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(threads())
                     setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                    val mac = System.getProperty("os.name").lowercase().contains("mac")
-                    if (mac && System.getProperty("memap.coreml") != "off") {
-                        runCatching { addCoreML() }.onSuccess { how = "CoreML + CPU" }
-                    }
+                    if (mac && System.getProperty("memap.coreml") != "off") runCatching { addCoreML() }
+                    if (gpu) addCUDA(0)
                 }
-                val detector = env.createSession(File(models, DETECTOR).path, options())
-                val matcher = env.createSession(File(models, MATCHER).path, options())
-                log("Learned matching: ALIKED + LightGlue on $how, ${threads()} threads")
-                LearnedMatch(dir, env, detector, matcher, log)
+                fun sessions(gpu: Boolean): kotlin.Pair<OrtSession, OrtSession> {
+                    val d = env.createSession(File(models, DETECTOR).path, options(gpu))
+                    val m = runCatching { env.createSession(File(models, MATCHER).path, options(gpu)) }
+                        .getOrElse { d.close(); throw it }
+                    if (gpu) runCatching { warmUp(env, d) }.onFailure { d.close(); m.close(); throw it }
+                    return d to m
+                }
+                // CUDA needs NVIDIA's CUDA 13 and cuDNN 9 libraries on the PATH (cudaDirs); without them it falls back to the CPU.
+                val (pair, how) = if (cuda) {
+                    runCatching { sessions(true) to "CUDA" }.getOrElse { e ->
+                        log("Learned matching: CUDA unavailable (${e.message?.lineSequence()?.firstOrNull() ?: e}); needs CUDA 13 and cuDNN 9")
+                        sessions(false) to "CPU"
+                    }
+                } else sessions(false) to (if (mac) "CoreML + CPU" else "CPU")
+                log("Learned matching: ALIKED + LightGlue on $how, ${threads()} CPU threads")
+                LearnedMatch(dir, env, pair.first, pair.second, log)
             } catch (e: Throwable) {
                 log("Learned matching unavailable: ${e.message ?: e}")
                 null

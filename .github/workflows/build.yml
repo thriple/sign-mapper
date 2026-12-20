@@ -147,7 +147,7 @@ jobs:
 
       # Learned feature matching for photo alignment (LearnedMatch.kt): ALIKED + LightGlue as ONNX,
       # Apache-2.0, pinned to one revision and checked. ONNX Runtime's jar carries every platform's
-      # native library: only this one's is kept.
+      # native library: only this one's is kept (Windows: the CUDA build, about 150 MB).
       - name: Learned matching models
         run: |
           lib=desktop/build/install/memap-desktop/lib
@@ -165,7 +165,7 @@ jobs:
               got = hashlib.sha256(open(os.path.join(lib, "models", name), "rb").read()).hexdigest()
               assert got == sha, f"{name}: {got}"
           keep = "osx-aarch64/" if platform == "mac" else "win-x64/"
-          jar = glob.glob(os.path.join(lib, "onnxruntime-*.jar"))[0]
+          jar = glob.glob(os.path.join(lib, "onnxruntime*.jar"))[0]
           with zipfile.ZipFile(jar) as src, zipfile.ZipFile(jar + ".tmp", "w", zipfile.ZIP_DEFLATED) as dst:
               for e in src.infolist():
                   n = e.filename
