@@ -42,4 +42,15 @@ class TransformsTest {
         val lit = KeyframeInfo(f.file, f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness, 0.025f)
         assertTrue(Transforms.nerfstudio(listOf(lit), null).contains("\"exposure\": 0.025,"))
     }
+
+    @Test
+    fun lensTermIsPerFrameAndTheFileParses() {
+        val f = frame(floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 1f))
+        val lens = KeyframeInfo(f.file, f.pose, floatArrayOf(1500f, 1501f, 960f, 540f, 0.03f), f.width, f.height, f.timestampNs, f.sharpness)
+        // org.json refuses duplicate keys, as the trainer does (build 221's bug: k1 twice at the top).
+        val o = org.json.JSONObject(Transforms.nerfstudio(listOf(lens, lens), null))
+        assertTrue(o.getDouble("k1") == 0.0)
+        val frames = o.getJSONArray("frames")
+        assertTrue(Math.abs(frames.getJSONObject(1).getDouble("k1") - 0.03) < 1e-6)
+    }
 }

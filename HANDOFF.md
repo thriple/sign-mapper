@@ -18,6 +18,8 @@ _Last updated: 2026-12-17_
 - Scan 28 on Windows: Preparing should finish now; is photo alignment still slow (about 1 minute expected for 3,600 pairs)?
 - Still open from before: the 0.7× zoom in the desktop window; lens distortion (focal scale about 0.963 on every scan).
 
+**Training was broken in builds 221-224** (duplicate `k1` in transforms.json; fixed in the build after 224). Tell the user to skip those builds for training.
+
 **Lens distortion** (2026-12-20, DECISIONS.md): photo alignment solves the phone lens's k1 (about 0.03 on the Pixel 6 Pro) with the poses; keyframes.json carries it as intrinsics[4], transforms.json per frame, so the trainer renders through the lens. SIFT check: 12% less mismatch on Front of Shop, 19% less at the 90th percentile on scan 6. Scan 31 (newest, with depth): 30% less mismatch. Not yet trained both ways to compare splats. 
 
 **Learned matching** (2026-12-20, DECISIONS.md): Memap Desktop's photo alignment also asks ALIKED + LightGlue (ONNX Runtime, CoreML on the Mac) for the pairs ORB matched poorly, within 10 minutes. Scan 31: 27% more pairs matched, p90 mismatch 0.88 -> 0.77 px. Ask the user for the "Learned matching: … s each" log line from the Mac to see CoreML's speed.

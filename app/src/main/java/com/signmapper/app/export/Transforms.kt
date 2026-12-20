@@ -40,8 +40,9 @@ object Transforms {
     fun nerfstudio(frames: List<KeyframeInfo>, plyFile: String?, depths: List<String?>? = null): String {
         val sb = StringBuilder("{\n  \"camera_model\": \"OPENCV\",\n")
         frames.firstOrNull()?.let { f ->
-            sb.append(intrinsicsJson(f, "  ")).append(",\n")
+            sb.append(intrinsicsJson(f, "  ", lens = false)).append(",\n")
         }
+        // Top-level lens terms are 0; a frame's own k1 (photo alignment) overrides it.
         sb.append("  \"k1\": 0, \"k2\": 0, \"p1\": 0, \"p2\": 0,\n")
         if (plyFile != null) sb.append("  \"ply_file_path\": \"").append(plyFile).append("\",\n")
         sb.append("  \"frames\": [")
@@ -63,8 +64,8 @@ object Transforms {
     }
 
     /** fl_x, fl_y, cx, cy, w, h, and k1 when photo alignment solved one (intrinsics[4]). */
-    private fun intrinsicsJson(f: KeyframeInfo, indent: String) =
+    private fun intrinsicsJson(f: KeyframeInfo, indent: String, lens: Boolean = true) =
         "$indent\"fl_x\": ${f.intrinsics[0]}, \"fl_y\": ${f.intrinsics[1]}, " +
             "\"cx\": ${f.intrinsics[2]}, \"cy\": ${f.intrinsics[3]}, \"w\": ${f.width}, \"h\": ${f.height}" +
-            (f.intrinsics.getOrNull(4)?.takeIf { it != 0f }?.let { ", \"k1\": $it" } ?: "")
+            (f.intrinsics.getOrNull(4)?.takeIf { lens && it != 0f }?.let { ", \"k1\": $it" } ?: "")
 }

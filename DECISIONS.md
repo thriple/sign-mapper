@@ -1115,6 +1115,12 @@ independent SIFT check between keyframes 4-10 apart, each run's own lens applied
 Same k1 on all three scans, and the focal length returns to ARCore's: the "shorter focal" was the lens.
 `-Dmemap.k1=off` holds k1 at 0 for comparisons.
 
+**Bug in builds 221-224, fixed in the next build**: the top level of transforms.json took the first
+frame's intrinsics including its k1, next to the fixed `"k1": 0`, so the trainer refused the file
+("duplicate field `k1`") for every photo-aligned scan, on the phone and the desktop. The top level
+now leaves k1 out; `TransformsTest.lensTermIsPerFrameAndTheFileParses` parses it with org.json, which
+refuses duplicate keys like the trainer. My measurements had checked photo alignment, not training.
+
 ## 2026-12-20: Learned matching (ALIKED + LightGlue) in Memap Desktop's photo alignment
 
 User asked about FastSfM (Python/PyTorch/CUDA feature matching for COLMAP) "on the desktop app".
