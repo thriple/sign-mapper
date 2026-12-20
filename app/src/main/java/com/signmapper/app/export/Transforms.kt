@@ -62,7 +62,9 @@ object Transforms {
         return sb.toString()
     }
 
+    /** fl_x, fl_y, cx, cy, w, h, and k1 when photo alignment solved one (intrinsics[4]). */
     private fun intrinsicsJson(f: KeyframeInfo, indent: String) =
         "$indent\"fl_x\": ${f.intrinsics[0]}, \"fl_y\": ${f.intrinsics[1]}, " +
-            "\"cx\": ${f.intrinsics[2]}, \"cy\": ${f.intrinsics[3]}, \"w\": ${f.width}, \"h\": ${f.height}"
+            "\"cx\": ${f.intrinsics[2]}, \"cy\": ${f.intrinsics[3]}, \"w\": ${f.width}, \"h\": ${f.height}" +
+            (f.intrinsics.getOrNull(4)?.takeIf { it != 0f }?.let { ", \"k1\": $it" } ?: "")
 }

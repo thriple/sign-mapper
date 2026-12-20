@@ -35,6 +35,7 @@ object DepthMaps {
         val h = max(1, (kf.height * s).roundToInt())
         val fx = kf.intrinsics[0] * s; val fy = kf.intrinsics[1] * s
         val cx = kf.intrinsics[2] * s; val cy = kf.intrinsics[3] * s
+        val k1 = kf.intrinsics.getOrElse(4) { 0f }
         // World to camera: R^T (p - t), OpenGL camera (looks down -Z, +Y up).
         val m = Transforms.matrix(kf.pose)
         val tx = kf.pose[0]; val ty = kf.pose[1]; val tz = kf.pose[2]
@@ -45,8 +46,11 @@ object DepthMaps {
             if (zc < 0.05f) continue
             val xc = m[0][0] * dx + m[1][0] * dy + m[2][0] * dz
             val yc = m[0][1] * dx + m[1][1] * dy + m[2][1] * dz
-            val u = fx * xc / zc + cx
-            val v = cy - fy * yc / zc
+            // Through the lens as the trainer sees it (OpenCV k1, from photo alignment).
+            val xn = xc / zc; val yn = -yc / zc
+            val d = 1 + k1 * (xn * xn + yn * yn)
+            val u = fx * xn * d + cx
+            val v = cy + fy * yn * d
             val r = max(0.5f, fx * cell * 0.6f / zc)
             val x0 = max(0, (u - r).toInt()); val x1 = min(w - 1, ceil(u + r).toInt() - 1)
             val y0 = max(0, (v - r).toInt()); val y1 = min(h - 1, ceil(v + r).toInt() - 1)

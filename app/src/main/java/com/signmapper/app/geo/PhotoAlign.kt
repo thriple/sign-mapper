@@ -10,8 +10,8 @@ import kotlin.math.sqrt
  * Keyframe poses adjusted so their photos agree with each other, for splats without ghosting
  * (the "3D film without the glasses" look). Features are matched between keyframes that look the
  * same way (ORB, then refined to a fraction of a pixel), and every keyframe's 6-DoF pose plus a
- * shared focal-length scale and image-centre shift are solved so each match lies on the line
- * where the other photo's pose says it must (Sampson epipolar error, robust, with priors that
+ * shared focal-length scale, image-centre shift and lens distortion (one radial term, OpenCV's
+ * k1) are solved so each match lies on the line where the other photo's pose says it must (Sampson epipolar error, robust, with priors that
  * keep the changes small). Pure Kotlin, no Android.
  */
 object PhotoAlign {
@@ -29,6 +29,11 @@ object PhotoAlign {
     private const val MOVE_SIGMA = 0.02 / 0.5
     private const val FOCAL_SIGMA = 0.01
     private const val CENTRE_SIGMA = 20.0 // px at WIDTH
+    /** Lens term prior; `-Dmemap.k1=off` holds it at 0 (for comparisons). */
+    private val K1_SIGMA = if (System.getProperty("memap.k1") == "off") 1e-9 else 0.1
+    /** Shared parameters: focal scale, centre x, centre y, k1; then 6 per keyframe. */
+    private const val SHARED = 4
+    private const val BLOCK = SHARED + 12
 
     class Result(
         val poses: List<FloatArray>,
@@ -38,6 +43,8 @@ object PhotoAlign {
         val beforePx: Double,
         val afterPx: Double,
         val focalScale: Double,
+        /** Lens distortion solved (OpenCV k1 on normalised coordinates; negative is barrel). */
+        val k1: Double,
         val medianTurnDeg: Double,
         val medianMoveCm: Double,
     )
@@ -102,7 +109,7 @@ object PhotoAlign {
                 chosen += minOf(i, j).toLong() * n + maxOf(i, j)
             }
         }
-        val x0 = DoubleArray(3 + 6 * n)
+        val x0 = DoubleArray(SHARED + 6 * n).also { it[3] = storedK1(frames) }
         val done = java.util.concurrent.atomic.AtomicInteger()
         val pairs = chosen.toList().parallelStream().map { key ->
             val i = (key / n).toInt(); val j = (key % n).toInt()
@@ -128,7 +135,8 @@ object PhotoAlign {
     ): Result? {
         val n = frames.size
         val model = model(frames, scale)
-        val x0 = DoubleArray(3 + 6 * n)
+        // An earlier run's lens term is the starting point (k1 is absolute, so runs don't compound).
+        val x0 = DoubleArray(SHARED + 6 * n).also { it[3] = storedK1(frames) }
         val before = medianError(pairs, model, x0, frames, scale)
         val x = x0.copyOf()
         solve(pairs, model, x, 25) { progress(0.5f * it) }
@@ -139,22 +147,44 @@ object PhotoAlign {
         val after = medianError(kept, model, x, frames, scale)
         if (after >= before * 0.95) { log("Photo alignment: no gain (%.1f px), left as they are".format(before)); return null }
 
-        val turns = DoubleArray(n) { i -> Math.toDegrees(norm(x, 3 + 6 * i)) }
-        val moves = DoubleArray(n) { i -> 100 * norm(x, 6 + 6 * i) }
+        val turns = DoubleArray(n) { i -> Math.toDegrees(norm(x, SHARED + 6 * i)) }
+        val moves = DoubleArray(n) { i -> 100 * norm(x, SHARED + 3 + 6 * i) }
         val poses = List(n) { i -> glPose(model.rotation(x, i), model.centre(x, i)) }
+        // fx, fy, cx, cy, then k1 (Transforms writes it for the trainer's OpenCV camera).
         val intrinsics = List(n) { i ->
-            val k = frames[i].intrinsics.copyOf()
+            val k = frames[i].intrinsics.copyOf(5)
             k[0] = (k[0] * (1 + x[0])).toFloat(); k[1] = (k[1] * (1 + x[0])).toFloat()
             k[2] = (k[2] + x[1] / scale[i]).toFloat(); k[3] = (k[3] + x[2] / scale[i]).toFloat()
+            k[4] = x[3].toFloat()
             k
         }
-        return Result(poses, intrinsics, kept.size, before, after, 1 + x[0], turns.sorted()[n / 2], moves.sorted()[n / 2])
+        log("Photo alignment: focal x%.3f, lens k1 %.3f".format(1 + x[0], x[3]))
+        return Result(poses, intrinsics, kept.size, before, after, 1 + x[0], x[3], turns.sorted()[n / 2], moves.sorted()[n / 2])
     }
 
-    /** The poses and intrinsics for a parameter vector: shared focal scale and centre shift, then 6 per keyframe. */
+    /** The k1 an earlier photo alignment stored with the keyframes (intrinsics[4]), else 0. */
+    private fun storedK1(frames: List<KeyframeInfo>) = frames.map { it.intrinsics.getOrElse(4) { 0f }.toDouble() }.average()
+
+    /** The poses and intrinsics for a parameter vector: shared focal scale, centre shift and k1, then 6 per keyframe. */
     private class Model(val n: Int, val k0: Array<DoubleArray>, val r0: Array<DoubleArray>, val c0: Array<DoubleArray>) {
-        fun rotation(x: DoubleArray, i: Int): DoubleArray = mul(r0[i], rotvec(x[3 + 6 * i], x[4 + 6 * i], x[5 + 6 * i]))
-        fun centre(x: DoubleArray, i: Int) = DoubleArray(3) { c0[i][it] + x[6 + 6 * i + it] }
+        fun rotation(x: DoubleArray, i: Int): DoubleArray = mul(r0[i], rotvec(x[SHARED + 6 * i], x[SHARED + 1 + 6 * i], x[SHARED + 2 + 6 * i]))
+        fun centre(x: DoubleArray, i: Int) = DoubleArray(3) { c0[i][it] + x[SHARED + 3 + 6 * i + it] }
+        /**
+         * Pixel ([u], [v]) of keyframe [i] (at the matching width) with the lens distortion taken
+         * out: OpenCV's x_d = x_u (1 + k1 r_u²) inverted by fixed-point steps, into [out] at [at].
+         */
+        fun undistort(x: DoubleArray, i: Int, u: Double, v: Double, out: DoubleArray, at: Int) {
+            val k = k0[i]
+            val fx = k[0] * (1 + x[0]); val fy = k[1] * (1 + x[0]); val cx = k[2] + x[1]; val cy = k[3] + x[2]
+            val k1 = x[3]
+            val xd = (u - cx) / fx; val yd = (v - cy) / fy
+            var xu = xd; var yu = yd
+            repeat(4) {
+                val f = 1 + k1 * (xu * xu + yu * yu)
+                xu = xd / f; yu = yd / f
+            }
+            out[at] = cx + fx * xu; out[at + 1] = cy + fy * yu
+        }
         /** Fundamental matrix taking pixels of i to lines in j. */
         fun fundamental(x: DoubleArray, i: Int, j: Int): DoubleArray {
             val ri = rotation(x, i); val rj = rotation(x, j)
@@ -178,8 +208,11 @@ object PhotoAlign {
     /** Signed Sampson errors of a pair's matches, in pixels at the matching width. */
     private fun errors(p: Pair, model: Model, x: DoubleArray, out: DoubleArray = DoubleArray(p.n)): DoubleArray {
         val f = model.fundamental(x, p.i, p.j)
+        val q = DoubleArray(4)
         for (k in 0 until p.n) {
-            val u1 = p.p1[2 * k]; val v1 = p.p1[2 * k + 1]; val u2 = p.p2[2 * k]; val v2 = p.p2[2 * k + 1]
+            model.undistort(x, p.i, p.p1[2 * k], p.p1[2 * k + 1], q, 0)
+            model.undistort(x, p.j, p.p2[2 * k], p.p2[2 * k + 1], q, 2)
+            val u1 = q[0]; val v1 = q[1]; val u2 = q[2]; val v2 = q[3]
             val a = f[0] * u1 + f[1] * v1 + f[2]; val b = f[3] * u1 + f[4] * v1 + f[5]; val c = f[6] * u1 + f[7] * v1 + f[8]
             val a2 = f[0] * u2 + f[3] * v2 + f[6]; val b2 = f[1] * u2 + f[4] * v2 + f[7]
             val num = u2 * a + v2 * b + c
@@ -214,7 +247,8 @@ object PhotoAlign {
             when {
                 k == 0 -> 1 / (FOCAL_SIGMA * FOCAL_SIGMA)
                 k < 3 -> 1 / (CENTRE_SIGMA * CENTRE_SIGMA)
-                (k - 3) % 6 < 3 -> 1 / (ROT_SIGMA * ROT_SIGMA)
+                k == 3 -> 1 / (K1_SIGMA * K1_SIGMA)
+                (k - SHARED) % 6 < 3 -> 1 / (ROT_SIGMA * ROT_SIGMA)
                 else -> 1 / (MOVE_SIGMA * MOVE_SIGMA)
             }
         }
@@ -232,9 +266,9 @@ object PhotoAlign {
             val blocks = pairs.parallelStream().map { p -> block(p, model, x) }.collect(java.util.stream.Collectors.toList())
             for ((p, blk) in pairs.zip(blocks)) {
                 val idx = indices(p)
-                for (a in 0 until 15) {
-                    g[idx[a]] += blk[225 + a]
-                    for (b in 0 until 15) h[idx[a] * m + idx[b]] += blk[a * 15 + b]
+                for (a in 0 until BLOCK) {
+                    g[idx[a]] += blk[BLOCK * BLOCK + a]
+                    for (b in 0 until BLOCK) h[idx[a] * m + idx[b]] += blk[a * BLOCK + b]
                 }
             }
             for (k in 0 until m) { h[k * m + k] += prior[k]; g[k] += prior[k] * x[k] }
@@ -261,23 +295,23 @@ object PhotoAlign {
 
     private fun huber(r: Double): Double = if (abs(r) <= HUBER_PX) 0.5 * r * r else HUBER_PX * (abs(r) - 0.5 * HUBER_PX)
 
-    private fun indices(p: Pair) = IntArray(15) { a ->
+    private fun indices(p: Pair) = IntArray(BLOCK) { a ->
         when {
-            a < 3 -> a
-            a < 9 -> 3 + 6 * p.i + (a - 3)
-            else -> 3 + 6 * p.j + (a - 9)
+            a < SHARED -> a
+            a < SHARED + 6 -> SHARED + 6 * p.i + (a - SHARED)
+            else -> SHARED + 6 * p.j + (a - SHARED - 6)
         }
     }
 
-    /** A pair's 15×15 share of JᵀWJ, then its 15 of JᵀWr (IRLS Huber weights). */
+    /** A pair's BLOCK×BLOCK share of JᵀWJ, then its BLOCK of JᵀWr (IRLS Huber weights). */
     private fun block(p: Pair, model: Model, x: DoubleArray): DoubleArray {
         val idx = indices(p)
         val r = errors(p, model, x)
         val cnt = p.n
-        val jac = Array(15) { DoubleArray(cnt) }
+        val jac = Array(BLOCK) { DoubleArray(cnt) }
         val v = x.copyOf()
         val tmp = DoubleArray(cnt)
-        for (a in 0 until 15) {
+        for (a in 0 until BLOCK) {
             val k = idx[a]
             val eps = if (k in 1..2) 1e-3 else 1e-6
             v[k] = x[k] + eps
@@ -285,16 +319,16 @@ object PhotoAlign {
             for (q in 0 until cnt) jac[a][q] = (tmp[q] - r[q]) / eps
             v[k] = x[k]
         }
-        val out = DoubleArray(225 + 15)
+        val out = DoubleArray(BLOCK * BLOCK + BLOCK)
         for (q in 0 until cnt) {
             val w = if (abs(r[q]) <= HUBER_PX) 1.0 else HUBER_PX / abs(r[q])
-            for (a in 0 until 15) {
+            for (a in 0 until BLOCK) {
                 val ja = jac[a][q] * w
-                out[225 + a] += ja * r[q]
-                for (b in a until 15) out[a * 15 + b] += ja * jac[b][q]
+                out[BLOCK * BLOCK + a] += ja * r[q]
+                for (b in a until BLOCK) out[a * BLOCK + b] += ja * jac[b][q]
             }
         }
-        for (a in 0 until 15) for (b in 0 until a) out[a * 15 + b] = out[b * 15 + a]
+        for (a in 0 until BLOCK) for (b in 0 until a) out[a * BLOCK + b] = out[b * BLOCK + a]
         return out
     }
 

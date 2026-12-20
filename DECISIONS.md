@@ -801,7 +801,7 @@ before you put on the 3d glasses"; then "What would it take to get the matching 
   ARCore's focal length; fixing it at ARCore's value leaves more mismatch (tree 1.07 px median, p90
   3.3 vs 2.9). Likely uncorrected barrel distortion in the CPU images, which a pinhole camera
   absorbs as a shorter focal length. Kept free (it is what the trainer's pinhole camera needs);
-  modelling distortion is an open option.
+  modelling distortion is an open option (done 2026-12-20: "Lens distortion in photo alignment").
 - **Where**: Memap Desktop's refine, after edge alignment (edge alignment kept; photo alignment
   then mostly overrides it for the photos). Moves keyframes about 0.5-1.5 degrees and 1-7 cm
   median; the points are not moved. 12 MP stills follow their nearest keyframe's change as before
@@ -1094,3 +1094,21 @@ Test on scan 6 (2,000 steps, 480 px, every 8th photo held out, 300k max): limit 
 Splats over 8× long 29.9% → 1.7%, over 20× 4.3% → 0%; held-out PSNR 19.00 → 18.93, SSIM 0.624 →
 0.621 (about the same). From an outside angle the needles on the wall edges and floor are gone;
 those areas look softer and puffier instead. Off by default until the user decides how to offer it.
+
+## 2026-12-20: Lens distortion in photo alignment
+
+User: "let's add the lens distortion fix" (after EPO, which solves a radial term per camera). Photo
+alignment now also solves one shared radial distortion term, OpenCV's k1 on normalised
+coordinates: matches are undistorted (fixed-point inverse of x_d = x_u (1 + k1 r²)) before the
+Sampson error; prior sigma 0.1. k1 is stored as a fifth intrinsics value in keyframes.json, written
+per frame into transforms.json (`"k1"`, the file was already `OPENCV`), so Brush trains through the
+lens (its RadialTangential8 camera, same formula); DepthMaps projects the same way. 12 MP stills keep
+their own intrinsics and no k1. A later run starts from the stored k1 (absolute, doesn't compound).
+
+Measured (pre-build-83 zips; photo alignment run directly on the prepared keyframes, then an
+independent SIFT check between keyframes 4-10 apart, each run's own lens applied):
+- Front of Shop: focal x0.969 -> x1.000 with k1 0.033; its own mismatch 0.88 -> 0.75 px; SIFT median
+  0.97 -> 0.85 px, p90 2.58 -> 2.50; cameras moved less (0.9 vs 1.5 degrees median).
+- Scan 6: focal x0.974 -> x1.009 with k1 0.031; SIFT median 1.41 -> 1.35 px, p90 4.93 -> 4.00.
+Same k1 on both scans, and the focal length returns to ARCore's: the "shorter focal" was the lens.
+`-Dmemap.k1=off` holds k1 at 0 for comparisons.
