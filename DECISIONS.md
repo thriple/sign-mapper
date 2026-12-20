@@ -1149,3 +1149,7 @@ Built (user: "Build it"), desktop only:
 - **Scan 31, CPU here (time limit hit after 979 of 2,743 weak pairs)**: matched pairs 1,554 ->
   1,977, 744 pairs improved; independent SIFT check median 0.48 -> 0.45 px, p90 0.88 -> 0.77.
   Untested on the user's Mac (speed with CoreML unknown).
+- **Scan 31 training comparison** (2,000 steps, 480 px, every 8th photo held out, CLI trainer):
+  before (no lens fix, ORB only) held-out PSNR 17.76 / SSIM 0.509; after (lens fix + LightGlue)
+  17.89 / 0.558. Rock edges visibly crisper in the held-out views. Short run only; a full-length
+  training on the user's Mac is the real test.

@@ -22,7 +22,7 @@ _Last updated: 2026-12-17_
 
 **Lens distortion** (2026-12-20, DECISIONS.md): photo alignment solves the phone lens's k1 (about 0.03 on the Pixel 6 Pro) with the poses; keyframes.json carries it as intrinsics[4], transforms.json per frame, so the trainer renders through the lens. SIFT check: 12% less mismatch on Front of Shop, 19% less at the 90th percentile on scan 6. Scan 31 (newest, with depth): 30% less mismatch. Not yet trained both ways to compare splats. 
 
-**Learned matching** (2026-12-20, DECISIONS.md): Memap Desktop's photo alignment also asks ALIKED + LightGlue (ONNX Runtime, CoreML on the Mac) for the pairs ORB matched poorly, within 10 minutes. Scan 31: 27% more pairs matched, p90 mismatch 0.88 -> 0.77 px. Ask the user for the "Learned matching: … s each" log line from the Mac to see CoreML's speed.
+**Learned matching** (2026-12-20, DECISIONS.md): Memap Desktop's photo alignment also asks ALIKED + LightGlue (ONNX Runtime, CoreML on the Mac) for the pairs ORB matched poorly, within 10 minutes. Scan 31: 27% more pairs matched, p90 mismatch 0.88 -> 0.77 px. Ask the user for the "Learned matching: … s each" log line from the Mac to see CoreML's speed. Training check on scan 31 (2,000 steps): held-out PSNR 17.76 -> 17.89, SSIM 0.509 -> 0.558.
 
 **Stretch limit** (2026-12-18, DECISIONS.md): trainer setting `stretch-limit` (off by default) stops needle splats; tested on scan 6 with limit 8 (needles gone, same photo score, softer edges). Waiting on the user: turn it on by default, or offer it as a switch.
 
