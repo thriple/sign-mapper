@@ -1110,5 +1110,19 @@ independent SIFT check between keyframes 4-10 apart, each run's own lens applied
 - Front of Shop: focal x0.969 -> x1.000 with k1 0.033; its own mismatch 0.88 -> 0.75 px; SIFT median
   0.97 -> 0.85 px, p90 2.58 -> 2.50; cameras moved less (0.9 vs 1.5 degrees median).
 - Scan 6: focal x0.974 -> x1.009 with k1 0.031; SIFT median 1.41 -> 1.35 px, p90 4.93 -> 4.00.
-Same k1 on both scans, and the focal length returns to ARCore's: the "shorter focal" was the lens.
+- Scan 31 (Dec 18, outdoor, with depth, full desktop prepare): focal x0.983 -> x1.002 with k1 0.030;
+  SIFT median 0.68 -> 0.48 px, p90 1.16 -> 0.88.
+Same k1 on all three scans, and the focal length returns to ARCore's: the "shorter focal" was the lens.
 `-Dmemap.k1=off` holds k1 at 0 for comparisons.
+
+## 2026-12-20: Learned matching (ALIKED + LightGlue) measured, not built
+
+User asked about FastSfM (Python/PyTorch/CUDA feature matching for COLMAP) "on the desktop app".
+FastSfM itself needs Python, PyTorch and an NVIDIA GPU (no Mac), so only its matcher is a
+candidate: ALIKED keypoints + LightGlue matching, available as ONNX (Hugging Face
+`bukuroo/ALIKED-LightGlue-ONNX`, Apache-2.0, 13 MB + 46 MB), which ONNX Runtime runs on the Mac and
+Windows. Test on scan 31 (8 random keyframe pairs per gap, RANSAC-verified matches at 1280 px), vs
+OpenCV ORB as a stand-in for Orb.kt: 3 apart median 117 vs 809, 10 apart 10 vs 74 (ORB under 30 on
+8 of 8 pairs, LightGlue 3 of 8), 25 apart 9 vs 12. On this container's 4 CPU cores: 3.3 s per
+image and 3.3 s per pair, far too slow for photo alignment's ~3,800 pairs on the CPU; would need the
+Mac's / Windows GPU through ONNX Runtime, fewer partners and probably the 640 px model.

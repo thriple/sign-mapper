@@ -18,7 +18,7 @@ _Last updated: 2026-12-17_
 - Scan 28 on Windows: Preparing should finish now; is photo alignment still slow (about 1 minute expected for 3,600 pairs)?
 - Still open from before: the 0.7× zoom in the desktop window; lens distortion (focal scale about 0.963 on every scan).
 
-**Lens distortion** (2026-12-20, DECISIONS.md): photo alignment solves the phone lens's k1 (about 0.03 on the Pixel 6 Pro) with the poses; keyframes.json carries it as intrinsics[4], transforms.json per frame, so the trainer renders through the lens. SIFT check: 12% less mismatch on Front of Shop, 19% less at the 90th percentile on scan 6. Not yet trained both ways to compare splats.
+**Lens distortion** (2026-12-20, DECISIONS.md): photo alignment solves the phone lens's k1 (about 0.03 on the Pixel 6 Pro) with the poses; keyframes.json carries it as intrinsics[4], transforms.json per frame, so the trainer renders through the lens. SIFT check: 12% less mismatch on Front of Shop, 19% less at the 90th percentile on scan 6. Scan 31 (newest, with depth): 30% less mismatch. Not yet trained both ways to compare splats. LightGlue matching measured (DECISIONS.md), not built; waiting on the user.
 
 **Stretch limit** (2026-12-18, DECISIONS.md): trainer setting `stretch-limit` (off by default) stops needle splats; tested on scan 6 with limit 8 (needles gone, same photo score, softer edges). Waiting on the user: turn it on by default, or offer it as a switch.
 
