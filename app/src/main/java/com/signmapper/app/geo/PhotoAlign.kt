@@ -123,7 +123,11 @@ object PhotoAlign {
         }
         val x0 = DoubleArray(SHARED + 6 * n).also { it[3] = storedK1(frames) }
         val done = java.util.concurrent.atomic.AtomicInteger()
-        val orbShare = if (learned != null) 0.25f else 0.5f
+        // Shares of the progress bar by time: learned matching can run for its whole time limit,
+        // far longer than ORB or the fit, so a time-left estimate from the bar's speed holds.
+        val orbShare = if (learned != null) 0.05f else 0.5f
+        val learnedShare = 0.75f
+        val fitFrom = if (learned != null) 0.1f + orbShare + learnedShare else 0.6f
         val keys = chosen.toList()
         val orb = keys.parallelStream().map { key ->
             val i = (key / n).toInt(); val j = (key % n).toInt()
@@ -154,13 +158,13 @@ object PhotoAlign {
                 learnedPair(i, j, imgs[i]!!, imgs[j]!!, m, model, x0)?.let { p ->
                     if (p.n > (byKey[key]?.n ?: 0)) { byKey[key] = p; better++ }
                 }
-                progress(0.1f + orbShare + 0.25f * maxOf((k + 1f) / order.size, learned.timeUsed()).coerceAtMost(1f))
+                progress(0.1f + orbShare + learnedShare * maxOf((k + 1f) / order.size, learned.timeUsed()).coerceAtMost(1f))
             }
             log("Photo alignment: learned matching on $asked of ${order.size} weak pairs, $better improved; ${byKey.size} pairs matched")
         }
         val pairs = byKey.values.toList()
         if (pairs.size < n / 2) { log("Photo alignment: only ${pairs.size} keyframe pairs matched, left as they are"); return null }
-        return fit(frames, scale, pairs, log) { progress(0.6f + 0.4f * it) }
+        return fit(frames, scale, pairs, log) { progress(fitFrom + (1 - fitFrom) * it) }
     }
 
     private fun model(frames: List<KeyframeInfo>, scale: DoubleArray) = Model(
