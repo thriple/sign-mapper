@@ -1214,3 +1214,8 @@ to the sky sphere.
   `keyframes/*.depth`, which this needs; views prepared before this build must be made again from
   the zip. On the Platform scan 183 of 257 pictures got a mask; a look at the masks showed the white
   sky covered and rock, walls and sea untouched.
+  Training comparison here (1,500 steps, 320 px): the share of the masked sky that the trained
+  splats cover (each picture's opacity, worked out on the CPU from 13 pictures) fell from 0.87
+  unmasked to 0.64 masked, with the rest of the picture as covered as before (0.84 → 0.92).
+  Raising Brush's alpha loss weight from 0.1 to 0.5 changed nothing (0.64), so it stays at 0.1.
+  A full-length run on the user's computer is the real test.
