@@ -1,15 +1,11 @@
 # Memap Desktop: the tool bar's unfinished tools
 
-Plan (2026-12-21) for the four tool bar buttons that show "coming later" in the window
-(`native/memap-desktop-gui/src/app/view.rs`, `TOOLS`): Pan, Measure, Pen plane, Repair holes.
-Build order: Pan, Measure, the local-training core, Pen plane, Repair holes.
+Plan (2026-12-21) for the tool bar buttons that show "coming later" in the window
+(`native/memap-desktop-gui/src/app/view.rs`, `TOOLS`): Measure, Pen plane, Repair holes.
+Build order: Measure, the local-training core, Pen plane, Repair holes. The Pan button stays a hint
+(its tip says middle-drag or Shift-drag; user: "We already have panning with Shift+drag").
 
-## 1. Pan ✋
-
-Selecting it makes left-drag pan (as middle-drag and Shift-drag already do). New `Mode::Pan`; the
-canvas's drag handling picks pan for the left button in that mode. Key: H.
-
-## 2. Measure 📏
+## 1. Measure 📏
 
 - **Use**: click a point on the splats, click a second: a line with its length. More lines can be
   added; drag an end to move it, Delete removes the selected line, Ctrl Z undoes (the cleanup
@@ -26,7 +22,7 @@ canvas's drag handling picks pan for the left button in that mode. Key: H.
 - **Accuracy**: scans are in metres from ARCore; expect a couple of cm on clear surfaces, more on
   fuzzy ones. Check on scan 11 against a known size (desk, door).
 
-## 3. Local training core (shared by Pen plane and Repair holes)
+## 2. Local training core (shared by Pen plane and Repair holes)
 
 The user marks where a surface should be; the window seeds splats there and trains only that area.
 
@@ -50,7 +46,7 @@ The user marks where a surface should be; the window seeds splats there and trai
 - **Check**: on scan 11, delete a patch of wall with the brush, mark it, train: PSNR on held-out views
   of that area back near the original, and no change elsewhere (splats outside unchanged).
 
-## 4. Pen plane ✏ (user's description)
+## 3. Pen plane ✏ (user's description)
 
 "Draw connected points around a hole (minimum 3 points); when the shape is closed the app runs a
 localized training based on anything that could possibly be in that shape. The user thinks a surface
@@ -63,7 +59,7 @@ should be there and wants splats to fill it."
 - Closing shows the filled shape and a "Fill" button (with the step count), which runs the core.
   Key: P.
 
-## 5. Repair holes 🔧
+## 4. Repair holes 🔧
 
 Same core, a different way to mark the region, plus a view of where holes are.
 
