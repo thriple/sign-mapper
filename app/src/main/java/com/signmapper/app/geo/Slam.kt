@@ -36,7 +36,12 @@ class SlamView(
  * links that disagree with everything else are dropped. The result is a correction for any moment
  * of the scan ([Result.at]), so points, pins, photos and markers can follow. Pure Kotlin.
  */
-class Slam(private val thorough: Boolean = false, private val log: (String) -> Unit = {}) {
+class Slam(
+    private val thorough: Boolean = false,
+    private val log: (String) -> Unit = {},
+    /** 0..1 as the work goes (from several threads); each phase has a share of it ([Share]). */
+    private val progress: (Float) -> Unit = {},
+) {
 
     class Result(
         private val times: FloatArray,
@@ -102,7 +107,7 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
         var icp = 0
         val steps = if (thorough) intArrayOf(1, 2, 4) else intArrayOf(1, 2)
         val odometry = nodes.indices.flatMap { b -> steps.filter { b - it >= 0 }.map { Triple(b - it, b, g.relative(b - it, b)) } }
-        for ((k, r) in alignAll(nodes, odometry).withIndex()) {
+        for ((k, r) in alignAll(nodes, odometry, Share.ODOMETRY).withIndex()) {
             val (a, b, guess) = odometry[k]
             if (r == null || !accept(r, guess, 0.10, 0.09, 0.6, 0.02)) continue
             g.edge(a, b, r.rel, r.info)
@@ -133,10 +138,13 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
         g.optimize()
         // Loop closures from views that are near each other now; again once the graph has settled.
         var nearbyLoops = 0
-        repeat(if (thorough) 2 else 1) {
-            nearbyLoops += nearbyLoops(nodes, g)
+        val rounds = if (thorough) 2 else 1
+        repeat(rounds) { i ->
+            val each = (Share.NEARBY.endInclusive - Share.NEARBY.start) / rounds
+            nearbyLoops += nearbyLoops(nodes, g, Share.NEARBY.start + i * each..Share.NEARBY.start + (i + 1) * each)
             g.optimize()
         }
+        progress(1f)
         val active = g.edges.count { it.robust && it.active }
         val dropped = g.edges.count { it.robust && !it.active }
         log("SLAM: $pictureLoops picture loops, $nearbyLoops nearby loops, $markerLinks marker links; $active kept, $dropped dropped as disagreeing")
@@ -179,13 +187,30 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
     }
 
     /** ICP for every (target, source, guess), on all cores; results in the same order. */
-    private fun alignAll(nodes: List<Node>, pairs: List<Triple<Int, Int, Rel4>>): Array<Icp.Result?> {
+    private fun alignAll(nodes: List<Node>, pairs: List<Triple<Int, Int, Rel4>>, share: ClosedFloatingPointRange<Float>): Array<Icp.Result?> {
         val out = arrayOfNulls<Icp.Result>(pairs.size)
+        val tick = ticker(share, pairs.size)
         java.util.stream.IntStream.range(0, pairs.size).parallel().forEach { k ->
             val (a, b, guess) = pairs[k]
             out[k] = runCatching { align(nodes[a], nodes[b], guess) }.getOrNull()
+            tick()
         }
         return out
+    }
+
+    /** Reports [share] filling as [count] pieces of work finish (on any thread). */
+    private fun ticker(share: ClosedFloatingPointRange<Float>, count: Int): () -> Unit {
+        val done = java.util.concurrent.atomic.AtomicInteger()
+        progress(share.start)
+        return { progress(share.start + (share.endInclusive - share.start) * done.incrementAndGet() / maxOf(1, count)) }
+    }
+
+    /** Each phase's share of the progress, from timing a thorough run (scan 11; the last 9% is the final solve). */
+    private object Share {
+        val ODOMETRY = 0f..0.26f
+        val PICTURES = 0.26f..0.54f
+        val PICTURE_LOOPS = 0.54f..0.61f
+        val NEARBY = 0.61f..0.91f
     }
 
     private fun align(a: Node, b: Node, init: Rel4): Icp.Result? {
@@ -203,7 +228,7 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
     }
 
     /** Views now within reach of an earlier one, facing the same way: ICP decides if they overlap. */
-    private fun nearbyLoops(nodes: List<Node>, g: PoseGraph): Int {
+    private fun nearbyLoops(nodes: List<Node>, g: PoseGraph, share: ClosedFloatingPointRange<Float>): Int {
         val forward = nodes.map { n ->
             // Viewing direction on the floor plane, turned by the current heading.
             val r = Level.tilt(n.view.pose)
@@ -234,7 +259,7 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
             }
         }
         var added = 0
-        for ((k, r) in alignAll(nodes, tries).withIndex()) {
+        for ((k, r) in alignAll(nodes, tries, share).withIndex()) {
             val (a, b, guess) = tries[k]
             if (r == null || !accept(r, guess, 0.3, 0.17, 0.6, 0.015)) continue
             g.edge(a, b, r.rel, r.info, robust = true)
@@ -250,8 +275,10 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
         // Pictures are read and their features found on all cores.
         val keyNodes = nodes.filter { it.view.image != null && it.view.intrinsics != null }
         val found = arrayOfNulls<KeyLook>(keyNodes.size)
+        val read = ticker(Share.PICTURES, keyNodes.size)
         java.util.stream.IntStream.range(0, keyNodes.size).parallel().forEach { j ->
             found[j] = runCatching { look(keyNodes[j]) }.getOrNull()
+            read()
         }
         val looks = found.filterNotNull()
         log("SLAM: ${looks.size} pictures read")
@@ -276,6 +303,7 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
         // Matching, RANSAC and the ICP check, on all cores.
         val results = arrayOfNulls<Icp.Result>(tries.size)
         val guesses = arrayOfNulls<Rel4>(tries.size)
+        val tick = ticker(Share.PICTURE_LOOPS, tries.size)
         java.util.stream.IntStream.range(0, tries.size).parallel().forEach { k ->
             val (a, b) = tries[k]
             runCatching {
@@ -283,6 +311,7 @@ class Slam(private val thorough: Boolean = false, private val log: (String) -> U
                 guesses[k] = rel
                 results[k] = align(nodes[a.node], nodes[b.node], rel)
             }
+            tick()
         }
         var added = 0
         for (k in tries.indices) {

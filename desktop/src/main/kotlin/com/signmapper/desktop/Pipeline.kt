@@ -335,7 +335,7 @@ class Pipeline(
         log("Refining the scan (SLAM)")
         val learnedLikely = System.getProperty("memap.learned") != "off" && LearnedMatch.modelsDir() != null
         refineSteps(learnedLikely)
-        val r = ScanRefine.refine(dir, info.sightings, info.clockStartNs, thorough = true, gray = { grayPicture(it) }, log = log)
+        val r = ScanRefine.refine(dir, info.sightings, info.clockStartNs, thorough = true, gray = { grayPicture(it) }, log = log) { refineProgress(0.3f * it) }
         if (r == null) {
             log("No depth frames in this zip (scan made before build 83): using the phone's points")
             return

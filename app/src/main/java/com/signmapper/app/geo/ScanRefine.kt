@@ -25,7 +25,7 @@ object ScanRefine {
      */
     fun refine(
         dir: File, sightings: List<Sighting>, clockStartNs: Long, thorough: Boolean,
-        gray: (File) -> Gray?, log: (String) -> Unit = {},
+        gray: (File) -> Gray?, log: (String) -> Unit = {}, progress: (Float) -> Unit = {},
     ): Slam.Result? {
         val frames = depthFrames(dir, "depth/frames.bin").filter { it.first.exists() }
         if (frames.size < 3) return null
@@ -51,7 +51,7 @@ object ScanRefine {
                 image = { gray(img) }, fullWidth = k.width, intrinsics = k.intrinsics,
             )
         }
-        val result = Slam(thorough, log).run(views, sightings) ?: return null
+        val result = Slam(thorough, log, progress).run(views, sightings) ?: return null
 
         // Keep what the scan started from, once.
         File(dir, "depth/frames.bin").copyIfMissing(File(dir, "depth/frames.raw.bin"))
