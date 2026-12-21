@@ -20,7 +20,7 @@ class ProjectTest {
     }
 
     @Test
-    fun projectLeavesOutDepthAndRawCopies() {
+    fun projectKeepsKeyframeDepthButLeavesOutRawCopies() {
         val work = Files.createTempDirectory("work").toFile()
         for (name in listOf("scan.json", "keyframes.json", "keyframes.raw.json", "points.full.bin", "keyframes/k1.jpg", "keyframes/k1.depth",
             "depth/frames.bin", "splat/frames/k1.jpg", "splat/splats.ply", "transforms.json", "memap-splat-train", "splats.ply")) {
@@ -28,7 +28,7 @@ class ProjectTest {
         }
         val dir = Files.createTempDirectory("keep").toFile()
         Pipeline.keepProject(work, dir)
-        for (kept in listOf("scan.json", "keyframes.json", "keyframes/k1.jpg", "splat/frames/k1.jpg", "transforms.json")) assertTrue(kept, File(dir, kept).exists())
-        for (left in listOf("keyframes.raw.json", "points.full.bin", "keyframes/k1.depth", "depth/frames.bin", "splat/splats.ply", "memap-splat-train", "splats.ply")) assertFalse(left, File(dir, left).exists())
+        for (kept in listOf("scan.json", "keyframes.json", "keyframes/k1.jpg", "keyframes/k1.depth", "splat/frames/k1.jpg", "transforms.json")) assertTrue(kept, File(dir, kept).exists())
+        for (left in listOf("keyframes.raw.json", "points.full.bin", "depth/frames.bin", "splat/splats.ply", "memap-splat-train", "splats.ply")) assertFalse(left, File(dir, left).exists())
     }
 }
