@@ -7,6 +7,8 @@ import com.signmapper.app.export.HtmlExport
 import com.signmapper.app.export.DepthMaps
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
+import com.signmapper.app.geo.DepthImage
+import com.signmapper.app.geo.Far
 import com.signmapper.app.geo.FlatFaces
 import com.signmapper.app.geo.Gray
 import com.signmapper.app.geo.Rgb
@@ -479,6 +481,9 @@ class Pipeline(
             ColorMatch.frameGains(pts, colors, f.pose, kk, w, h, px)
         }.toList()
         val gains = ColorMatch.normalise(raw) { frames[it].exposure > 0f }
+        // Outdoor scans with a sky: blown-out sky is left transparent (PNG alpha) so it isn't trained into white splats.
+        val sky = ScanRefine.maxDepthMm(dir) == DepthImage.OUTDOOR_MM && File(dir, "sky.jpg").exists()
+        val masked = java.util.concurrent.atomic.AtomicInteger()
         val out = File(dir, "splat/frames").apply { mkdirs() }
         return frames.indices.toList().parallelStream().map { i ->
             val f = frames[i]
@@ -486,19 +491,32 @@ class Pipeline(
             val g = gains[i]
             val w = img.width; val h = img.height
             val px = img.getRGB(0, 0, w, h, null, 0, w)
+            val blown = if (sky) File(dir, f.file.removeSuffix(".jpg") + ".depth").takeIf { it.exists() }?.let { df ->
+                val d = runCatching { DepthImage.fromBytes(df.readBytes()) }.getOrNull() ?: return@let null
+                val sx = w.toFloat() / f.width; val sy = h.toFloat() / f.height
+                Far.blownSky(px, w, h, floatArrayOf(f.intrinsics[0] * sx, f.intrinsics[1] * sy, f.intrinsics[2] * sx, f.intrinsics[3] * sy), f.pose, d)
+            } else null
             for (j in px.indices) {
                 val c = px[j]
                 val r = ((c shr 16 and 255) * g[0]).toInt().coerceIn(0, 255)
                 val gr = ((c shr 8 and 255) * g[1]).toInt().coerceIn(0, 255)
                 val b = ((c and 255) * g[2]).toInt().coerceIn(0, 255)
-                px[j] = (r shl 16) or (gr shl 8) or b
+                // Masked: black and transparent (the trainer reads colour as premultiplied by alpha).
+                px[j] = if (blown?.get(j) == true) 0 else (0xFF shl 24) or (r shl 16) or (gr shl 8) or b
             }
-            val dst = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
-            dst.setRGB(0, 0, w, h, px, 0, w)
-            val name = File(f.file).name
-            writeJpeg(dst, File(out, name), 0.92f)
+            val stem = File(f.file).name.removeSuffix(".jpg")
+            val name = if (blown != null) {
+                masked.incrementAndGet()
+                val dst = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+                dst.setRGB(0, 0, w, h, px, 0, w)
+                "$stem.png".also { ImageIO.write(dst, "png", File(out, it)) }
+            } else {
+                val dst = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
+                dst.setRGB(0, 0, w, h, px, 0, w)
+                "$stem.jpg".also { writeJpeg(dst, File(out, it), 0.92f) }
+            }
             KeyframeInfo("splat/frames/$name", f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness, f.exposure)
-        }.toList()
+        }.toList().also { if (sky) log("Blown-out sky left transparent in ${masked.get()} of ${frames.size} pictures") }
     }
 
     /** A keyframe picture in grey at about [width] px wide (decoded at a half or less, which is quick). */
@@ -573,12 +591,13 @@ class Pipeline(
         /**
          * Copies the prepared scan in [work] to [dir], leaving out what Train more and the view don't
          * need: depth frames and the raw copies kept for refining, the trainer, and the splats (in the view's folder).
+         * The keyframes' own small depth files stay (blown-out sky masks when writing training inputs).
          */
         fun keepProject(work: File, dir: File) {
             val root = work.canonicalFile
             root.walkTopDown().filter { it.isFile }.forEach { f ->
                 val rel = f.relativeTo(root).invariantSeparatorsPath
-                val skip = rel.startsWith("depth/") || rel.endsWith(".depth") || ".raw." in rel || rel.endsWith(".full.bin") ||
+                val skip = rel.startsWith("depth/") || rel.endsWith(".depth") && !rel.startsWith("keyframes/") || ".raw." in rel || rel.endsWith(".full.bin") ||
                     rel.startsWith("memap-splat-train") || rel == "splats.ply" || rel.startsWith("splat/") && !rel.startsWith("splat/frames/") ||
                     rel == "settings.json"
                 if (!skip) f.copyTo(File(dir, rel), overwrite = true)

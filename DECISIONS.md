@@ -1189,3 +1189,28 @@ commands of about 15 minutes each, and the second compiled every Brush crate aga
 features). Now one command builds both, with a `desktop` profile (release without link-time
 optimisation, which was there to shrink the phone's library). The first build after the change
 compiles everything once, because the new profile has an empty cache.
+
+## 2026-12-21: Eraser icon, turning crop box, blown-out sky
+
+User: "The clean brush should be an eraser instead of scissors. Crop box needs a rotation handle to
+rotate about the center before clearing." And a scan (Platform, Dec 20) whose photos were exposed
+for indoors: the outside came out pure white, and training made white splats instead of leaving it
+to the sky sphere.
+- **Eraser icon**: drawn with the painter (`view.rs` `eraser_icon`), as the other tool icons'
+  font has no eraser.
+- **Turning crop box** (`edit.rs` `CropBox`: centre, half-size, yaw about the vertical): a round
+  handle on a stalk out from the top face's +x edge turns the box about its centre. The turn is how
+  far the pointer goes round the centre on the handle's level (the pointer's ray meets that
+  horizontal plane); when that plane is seen nearly edge-on, the sideways drag turns it instead.
+  Only yaw: scans are levelled by gravity, so walls and floors are already upright. Face dots move
+  along the turned axes with the opposite face fixed.
+- **Blown-out sky** (`Far.blownSky`, used by desktop `Pipeline.matchFrameColours` for Outdoor scans
+  with `sky.jpg`): a keyframe pixel is sky when all channels are ≥ 245, no sure depth reading
+  (confidence ≥ 60, 0.2–8 m) is there, and its ray is at or above the horizon; the mask then grows 4
+  times into neighbours with every channel ≥ 200 (the glow round edges). Those pixels are written as
+  transparent (black, alpha 0) in the PNG frames, and Brush's alpha matching makes splats there
+  transparent so the sky sphere shows through. ARCore returns low-confidence junk depth in a white
+  sky, so only sure readings count as "something there". The view's project folder now keeps
+  `keyframes/*.depth`, which this needs; views prepared before this build must be made again from
+  the zip. On the Platform scan 183 of 257 pictures got a mask; a look at the masks showed the white
+  sky covered and rock, walls and sea untouched.

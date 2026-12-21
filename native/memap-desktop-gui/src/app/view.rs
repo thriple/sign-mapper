@@ -8,12 +8,13 @@ const AXES: [(Vec3, &str, Color32); 3] = [
     (Vec3::Z, "Z", Color32::from_rgb(0x58, 0xa6, 0xff)),
 ];
 
-/// Tool bar: icon, tip, and the tool it picks (None: not a tool of its own).
+/// Tool bar: icon, tip, and the tool it picks (None: not a tool of its own). An empty icon is drawn
+/// ([eraser_icon]): the bundled fonts have no eraser.
 const TOOLS: [(&str, &str, Option<Mode>); 8] = [
     ("⟲", "Orbit: drag to turn, right-drag to look, wheel to zoom, WASD to fly", Some(Mode::Orbit)),
     ("📏", "Measure (coming later)", None),
     ("⛶", "Crop box (C): keep what's inside", Some(Mode::Crop)),
-    ("✂", "Clean brush (B): paint to delete splats", Some(Mode::Brush)),
+    ("", "Clean brush (B): paint to erase splats", Some(Mode::Brush)),
     ("◑", "Faint & huge splats (F)", Some(Mode::Filter)),
     ("🔧", "Repair holes (coming later)", None),
     ("✏", "Pen plane (coming later)", None),
@@ -218,7 +219,11 @@ impl App {
                 ui.painter().rect_filled(r, CornerRadius::same(9), Color32::from_white_alpha(10));
             }
             let color = if active { GLOW } else if tool.is_some() { TEXT } else { FAINT };
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, *icon, FontId::proportional(17.0), color);
+            if icon.is_empty() {
+                eraser_icon(ui.painter(), r.center(), color);
+            } else {
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, *icon, FontId::proportional(17.0), color);
+            }
             y += 40.0;
         }
     }
@@ -701,4 +706,16 @@ fn gain(loss: &[(u32, f32)], add: u32) -> (String, Color32) {
     } else {
         ("Little gain: the photo error has levelled off".into(), MUTED)
     }
+}
+
+/// An eraser tilted up to the right, its rubber end filled, over a short erased line.
+fn eraser_icon(p: &egui::Painter, c: Pos2, color: Color32) {
+    let rot = egui::emath::Rot2::from_angle(-0.7);
+    let at = |x: f32, y: f32| c + vec2(0.0, -1.5) + rot * vec2(x, y);
+    let (l, m, r, h) = (-8.0, -1.5, 8.0, 4.0);
+    let body = vec![at(m, -h), at(r, -h), at(r, h), at(m, h)];
+    let tip = vec![at(l, -h), at(m, -h), at(m, h), at(l, h)];
+    p.add(egui::Shape::convex_polygon(tip, color, Stroke::NONE));
+    p.add(egui::Shape::closed_line(body, Stroke::new(1.4, color)));
+    p.line_segment([c + vec2(-8.0, 8.0), c + vec2(1.0, 8.0)], Stroke::new(1.4, color));
 }

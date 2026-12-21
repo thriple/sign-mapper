@@ -2,7 +2,7 @@
 //! saving the cleaned splats (the first original is kept as `project/splats.original.ply`).
 
 use super::*;
-use crate::edit::{self, Cloud, Edits, Projector};
+use crate::edit::{self, Cloud, CropBox, Edits, Projector};
 use std::sync::Arc;
 
 /// The tool picked in the tool bar.
@@ -18,9 +18,8 @@ pub(super) enum Mode {
 pub(super) struct Clean {
     cloud: Arc<Cloud>,
     pub(super) edits: Edits,
-    /// The crop box (world).
-    lo: Vec3,
-    hi: Vec3,
+    /// The crop box.
+    bx: CropBox,
     /// Filter: splats fainter than this are hidden…
     min_opacity: f32,
     /// …and those bigger than all but this share of the splats.
@@ -30,8 +29,33 @@ pub(super) struct Clean {
 /// The crop box's dots, coloured by axis like the gizmo (x red, y green, z blue).
 const AXIS_COLORS: [Color32; 3] = [Color32::from_rgb(0xe5, 0x53, 0x4b), Color32::from_rgb(0x7b, 0xe0, 0x8a), Color32::from_rgb(0x58, 0xa6, 0xff)];
 
-/// What the dots on the crop box move: (axis, which face: 0 low, 1 high).
+/// What the dots on the crop box move: (axis, which face: 0 low, 1 high). The handle after these
+/// ([TURN]) turns the box about its centre.
 const HANDLES: [(usize, usize); 6] = [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)];
+const TURN: usize = HANDLES.len();
+
+/// Where the turn handle sits: a stalk out from the middle of the top face's high-x edge.
+fn turn_handle(b: &CropBox) -> (Vec3, Vec3) {
+    let edge = b.c + b.axis(1) * b.e.y + b.axis(0) * b.e.x;
+    let stalk = (b.e.x.max(b.e.z) * 0.3).max(0.1);
+    (edge, edge + b.axis(0) * stalk)
+}
+
+/// The angle about the vertical through `c` at which the pointer's ray meets the horizontal
+/// plane through `at`, or None when that plane is seen edge-on.
+fn turn_angle(view: &Projector, s: glam::Vec2, c: Vec3, at: Vec3) -> Option<f32> {
+    let (o, d) = view.ray(s);
+    if d.y.abs() < 0.05 {
+        return None;
+    }
+    let t = (at.y - o.y) / d.y;
+    if t <= 0.0 {
+        return None;
+    }
+    let p = o + d * t - c;
+    // Same sense as Quat::from_rotation_y: +x turns towards -z.
+    Some((-p.z).atan2(p.x))
+}
 
 impl App {
     /// Reads the splats' positions for cleanup, off the window's thread.
@@ -51,7 +75,7 @@ impl App {
         match r {
             Ok(cloud) if cloud.pos.len() == self.splat_count as usize => {
                 let (lo, hi) = edit::bounds(&cloud);
-                self.clean = Some(Clean { edits: Edits::new(cloud.pos.len()), cloud: Arc::new(cloud), lo, hi, min_opacity: 0.0, size_q: 1.0 });
+                self.clean = Some(Clean { edits: Edits::new(cloud.pos.len()), cloud: Arc::new(cloud), bx: CropBox::new(lo, hi), min_opacity: 0.0, size_q: 1.0 });
                 self.show_mask();
             }
             Ok(_) => self.say("Cleanup: the splats file doesn't match what's shown"),
@@ -64,7 +88,7 @@ impl App {
         let c = self.clean.as_ref()?;
         let mut keep = c.edits.keep.clone();
         let preview = match self.mode {
-            Mode::Crop => edit::outside_box(&c.cloud, &keep, c.lo, c.hi),
+            Mode::Crop => edit::outside_box(&c.cloud, &keep, &c.bx),
             Mode::Filter => self.filter_hits(c),
             _ => Vec::new(),
         };
@@ -224,33 +248,27 @@ impl App {
                 painting || resp.dragged_by(egui::PointerButton::Primary) && !shift
             }
             Mode::Crop => {
-                let c = self.clean.as_ref().unwrap();
-                let (lo, hi) = (c.lo, c.hi);
-                let corner = |k: usize| Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z });
+                let bx = self.clean.as_ref().unwrap().bx;
                 let p = ui.painter_at(rect);
                 for a in 0..8usize {
                     for bit in [1usize, 2, 4] {
                         let b = a | bit;
                         if b != a
-                            && let Some((pa, pb)) = view.segment(corner(a), corner(b))
+                            && let Some((pa, pb)) = view.segment(bx.corner(a), bx.corner(b))
                         {
                             p.line_segment([from_canvas(pa), from_canvas(pb)], Stroke::new(1.5, GLOW.linear_multiply(0.8)));
                         }
                     }
                 }
-                let mid = (lo + hi) / 2.0;
-                let face = |(axis, side): (usize, usize)| {
-                    let mut f = mid;
-                    f[axis] = if side == 0 { lo[axis] } else { hi[axis] };
-                    f
-                };
-                // Dots on the faces; the one under the pointer (or being dragged) is bigger.
-                // Where the button went down picks the dot (a drag starts a few pixels later).
+                let (stalk_from, turn_at) = turn_handle(&bx);
+                let spot = |h: usize| if h == TURN { turn_at } else { bx.face(HANDLES[h].0, HANDLES[h].1) };
+                // Dots on the faces plus the turn handle; the one under the pointer (or being dragged)
+                // is bigger. Where the button went down picks it (a drag starts a few pixels later).
                 let pressed = ctx.input(|i| i.pointer.press_origin());
                 let pointer = if resp.drag_started() { pressed } else { resp.hover_pos().or(resp.interact_pointer_pos()) };
                 let mut near: Option<usize> = None;
-                for (h, &hd) in HANDLES.iter().enumerate() {
-                    if let Some((s, _)) = view.project(face(hd))
+                for h in 0..=TURN {
+                    if let Some((s, _)) = view.project(spot(h))
                         && pointer.is_some_and(|q| q.distance(from_canvas(s)) < 14.0)
                     {
                         near = Some(h);
@@ -259,34 +277,48 @@ impl App {
                 if resp.drag_started_by(egui::PointerButton::Primary)
                     && let (Some(h), Some(at)) = (near, pressed)
                 {
-                    let (axis, side) = HANDLES[h];
-                    self.crop_drag = Some((h, if side == 0 { lo[axis] } else { hi[axis] }, at));
+                    self.crop_drag = Some((h, bx, at));
+                }
+                let on = |h: usize| self.crop_drag.map(|d| d.0) == Some(h) || self.crop_drag.is_none() && near == Some(h);
+                if let Some((a, b)) = view.segment(stalk_from, turn_at) {
+                    p.line_segment([from_canvas(a), from_canvas(b)], Stroke::new(1.5, GLOW.linear_multiply(0.8)));
+                }
+                if let Some((s, _)) = view.project(turn_at) {
+                    let r = if on(TURN) { 9.0 } else { 7.0 };
+                    let at = from_canvas(s);
+                    p.circle_filled(at, r, BG);
+                    p.circle_stroke(at, r, Stroke::new(2.0, GLOW));
+                    p.circle_filled(at, 2.5, GLOW);
                 }
                 for (h, &hd) in HANDLES.iter().enumerate() {
-                    if let Some((s, _)) = view.project(face(hd)) {
-                        let on = self.crop_drag.map(|d| d.0) == Some(h) || self.crop_drag.is_none() && near == Some(h);
-                        p.circle_filled(from_canvas(s), if on { 8.0 } else { 6.0 }, AXIS_COLORS[hd.0]);
-                        p.circle_stroke(from_canvas(s), if on { 8.0 } else { 6.0 }, Stroke::new(1.5, Color32::WHITE));
+                    if let Some((s, _)) = view.project(spot(h)) {
+                        let r = if on(h) { 8.0 } else { 6.0 };
+                        p.circle_filled(from_canvas(s), r, AXIS_COLORS[hd.0]);
+                        p.circle_stroke(from_canvas(s), r, Stroke::new(1.5, Color32::WHITE));
                     }
                 }
-                let Some((h, start, origin)) = self.crop_drag else { return false };
+                let Some((h, from, origin)) = self.crop_drag else { return false };
                 if resp.dragged_by(egui::PointerButton::Primary) {
-                    // Move the face along its axis by the drag's share of that axis on screen.
-                    let (axis, side) = HANDLES[h];
-                    let mut f = face((axis, side));
-                    f[axis] = start;
-                    let mut dir = Vec3::ZERO;
-                    dir[axis] = 1.0;
-                    if let (Some((a, _)), Some((b, _))) = (view.project(f), view.project(f + dir * 0.01)) {
-                        let px = (b - a) / 0.01;
-                        let now = resp.interact_pointer_pos().unwrap_or(origin);
-                        let d = glam::Vec2::new(now.x - origin.x, now.y - origin.y);
-                        let to = start + d.dot(px) / px.length_squared().max(1e-6);
-                        let c = self.clean.as_mut().unwrap();
-                        if side == 0 {
-                            c.lo[axis] = to.min(c.hi[axis] - 0.01);
-                        } else {
-                            c.hi[axis] = to.max(c.lo[axis] + 0.01);
+                    let now = resp.interact_pointer_pos().unwrap_or(origin);
+                    let c = self.clean.as_mut().unwrap();
+                    if h == TURN {
+                        // Turn by how far the pointer went round the centre on the handle's level;
+                        // when that level is seen edge-on, by the sideways drag instead.
+                        let (_, at) = turn_handle(&from);
+                        c.bx.yaw = match (turn_angle(&view, to_canvas(origin), from.c, at), turn_angle(&view, to_canvas(now), from.c, at)) {
+                            (Some(a0), Some(a1)) => from.yaw + (a1 - a0),
+                            _ => from.yaw + (now.x - origin.x) * 0.01,
+                        };
+                    } else {
+                        // Move the face along its axis by the drag's share of that axis on screen.
+                        let (axis, side) = HANDLES[h];
+                        let f = from.face(axis, side);
+                        let dir = from.axis(axis);
+                        if let (Some((a, _)), Some((b, _))) = (view.project(f), view.project(f + dir * 0.01)) {
+                            let px = (b - a) / 0.01;
+                            let d = glam::Vec2::new(now.x - origin.x, now.y - origin.y);
+                            let start = if side == 0 { -from.e[axis] } else { from.e[axis] };
+                            c.bx.move_face(&from, axis, side, start + d.dot(px) / px.length_squared().max(1e-6));
                         }
                     }
                 }
@@ -330,20 +362,21 @@ impl App {
                     ui.add_space(6.0);
                     match self.mode {
                         Mode::Crop => {
-                            let outside = edit::outside_box(&c.cloud, &c.edits.keep, c.lo, c.hi).len();
-                            ui.label(egui::RichText::new("Drag the dots to fit the box round what to keep.").color(TEXT));
+                            let outside = edit::outside_box(&c.cloud, &c.edits.keep, &c.bx).len();
+                            ui.label(egui::RichText::new("Drag the dots to fit the box round what to keep; the round handle turns it.").color(TEXT));
                             ui.label(egui::RichText::new(format!("{} splats outside", theme::n(outside as u64))).color(MUTED).size(12.0));
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 if ui.add_enabled(outside > 0, egui::Button::new(egui::RichText::new("Crop").color(BG)).fill(GLOW)).clicked() {
                                     let c = self.clean.as_mut().unwrap();
-                                    let hits = edit::outside_box(&c.cloud, &c.edits.keep, c.lo, c.hi);
+                                    let hits = edit::outside_box(&c.cloud, &c.edits.keep, &c.bx);
                                     c.edits.change(hits, true, false);
                                     self.show_mask();
                                 }
                                 if ui.button("Reset box").clicked() {
                                     let c = self.clean.as_mut().unwrap();
-                                    (c.lo, c.hi) = edit::bounds(&c.cloud);
+                                    let (lo, hi) = edit::bounds(&c.cloud);
+                                    c.bx = CropBox::new(lo, hi);
                                     self.show_mask();
                                 }
                             });

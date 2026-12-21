@@ -145,6 +145,55 @@ object Far {
         }
     }
 
+    /**
+     * Pixels of a keyframe photo ([px], [w] × [h], fx fy cx cy [k] at that size, camera [pose]) that
+     * are blown-out sky: white in all three channels (from [BLOWN]), no depth reading of confidence
+     * [BLOWN_DEPTH_CONF]+ within the trusted range in [depth], and looking above [HORIZON]; then grown into bright
+     * neighbours (the glow round the edge). Training leaves these transparent so the sky sphere shows
+     * there instead of white splats (DECISIONS.md "Blown-out sky"). Null when there are none.
+     */
+    fun blownSky(px: IntArray, w: Int, h: Int, k: FloatArray, pose: FloatArray, depth: DepthImage): BooleanArray? {
+        val r = Tsdf.rotation(pose)
+        val d = depth
+        val out = BooleanArray(w * h)
+        var any = false
+        fun low(c: Int) = minOf(c shr 16 and 255, c shr 8 and 255, c and 255)
+        for (py in 0 until h) for (px0 in 0 until w) {
+            val i = py * w + px0
+            if (low(px[i]) < BLOWN) continue
+            val rx = (px0 + 0.5f - k[2]) / k[0]; val ry = (k[3] - (py + 0.5f)) / k[1]
+            val du = (d.cx + d.fx * rx).toInt(); val dv = (d.cy - d.fy * ry).toInt()
+            if (du in 0 until d.width && dv in 0 until d.height) {
+                val di = dv * d.width + du
+                val mm = d.mm[di].toInt() and 0xFFFF
+                // ARCore reports scattered low-confidence depth in a white sky; only confident readings count.
+                if (mm in 200..DepthImage.OUTDOOR_MM && (d.conf[di].toInt() and 0xFF) >= BLOWN_DEPTH_CONF) continue
+            }
+            val wx = r[0] * rx + r[1] * ry - r[2]; val wy = r[3] * rx + r[4] * ry - r[5]; val wz = r[6] * rx + r[7] * ry - r[8]
+            if (wy / sqrt(wx * wx + wy * wy + wz * wz) < HORIZON) continue
+            out[i] = true; any = true
+        }
+        if (!any) return null
+        repeat(GROW) {
+            val grown = out.copyOf()
+            for (py in 0 until h) for (x in 0 until w) {
+                val i = py * w + x
+                if (out[i] || low(px[i]) < GLOW) continue
+                if ((x > 0 && out[i - 1]) || (x < w - 1 && out[i + 1]) || (py > 0 && out[i - w]) || (py < h - 1 && out[i + w])) grown[i] = true
+            }
+            System.arraycopy(grown, 0, out, 0, out.size)
+        }
+        return out
+    }
+
+    /** White enough in every channel to be clipped. */
+    const val BLOWN = 245
+    /** Depth confidence that keeps a white pixel solid (as the fuzzy layer's). */
+    private const val BLOWN_DEPTH_CONF = 60
+    /** Bright edge pixels the mask grows into, [GROW] pixels at most. */
+    private const val GLOW = 200
+    private const val GROW = 4
+
     /** Lowest elevation painted on the sky: a little below level (sin of about -3°). */
     private const val HORIZON = -0.05f
 

@@ -153,8 +153,9 @@ pub struct App {
     brush_through: bool,
     /// Where the brush last painted in this stroke, to fill the gap to the next point.
     brush_last: Option<Pos2>,
-    /// The crop box dot being dragged: which, the face's place when the drag began, and where it began.
-    crop_drag: Option<(usize, f32, Pos2)>,
+    /// The crop box handle being dragged: which (the last is the turn handle), the box when the drag
+    /// began, and where it began.
+    crop_drag: Option<(usize, crate::edit::CropBox, Pos2)>,
 }
 
 impl App {

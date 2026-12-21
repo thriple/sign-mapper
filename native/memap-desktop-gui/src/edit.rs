@@ -7,7 +7,7 @@
 
 use crate::cams::Pose;
 use anyhow::{Context, Result, bail};
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
@@ -233,6 +233,11 @@ impl Projector {
         let z = d.dot(self.fwd);
         (z > 1e-3).then(|| (self.half + Vec2::new(d.dot(self.right), -d.dot(self.up)) * (self.f / z), z))
     }
+    /// The ray (origin, unit direction) through screen point `s`.
+    pub fn ray(&self, s: Vec2) -> (Vec3, Vec3) {
+        let d = self.fwd + self.right * ((s.x - self.half.x) / self.f) - self.up * ((s.y - self.half.y) / self.f);
+        (self.pos, d.normalize())
+    }
     /// The line a..b on screen, cut where it passes behind the camera.
     pub fn segment(&self, a: Vec3, b: Vec3) -> Option<(Vec2, Vec2)> {
         const NEAR: f32 = 0.01;
@@ -245,12 +250,59 @@ impl Projector {
     }
 }
 
-/// Kept splats outside the box `lo`..`hi`.
-pub fn outside_box(cloud: &Cloud, keep: &[bool], lo: Vec3, hi: Vec3) -> Vec<u32> {
-    (0..cloud.pos.len())
-        .filter(|&i| keep[i] && !(cloud.pos[i].cmpge(lo).all() && cloud.pos[i].cmple(hi).all()))
-        .map(|i| i as u32)
-        .collect()
+/// The crop box: centre, half-size along its own axes, and its turn about the vertical (y) axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CropBox {
+    pub c: Vec3,
+    pub e: Vec3,
+    pub yaw: f32,
+}
+
+impl CropBox {
+    pub fn new(lo: Vec3, hi: Vec3) -> Self {
+        Self { c: (lo + hi) / 2.0, e: (hi - lo) / 2.0, yaw: 0.0 }
+    }
+    pub fn rot(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw)
+    }
+    /// The box's own axis `a` (0 x, 1 y, 2 z) in the world.
+    pub fn axis(&self, a: usize) -> Vec3 {
+        let mut v = Vec3::ZERO;
+        v[a] = 1.0;
+        self.rot() * v
+    }
+    /// A point given in the box's own frame (centre at 0), in the world.
+    pub fn world(&self, local: Vec3) -> Vec3 {
+        self.c + self.rot() * local
+    }
+    /// Corner `k` (bits: x, y, z high).
+    pub fn corner(&self, k: usize) -> Vec3 {
+        let s = |bit: usize| if k & bit == 0 { -1.0 } else { 1.0 };
+        self.world(Vec3::new(s(1) * self.e.x, s(2) * self.e.y, s(4) * self.e.z))
+    }
+    /// The middle of face (`axis`, `side`: 0 low, 1 high).
+    pub fn face(&self, axis: usize, side: usize) -> Vec3 {
+        self.c + self.axis(axis) * if side == 0 { -self.e[axis] } else { self.e[axis] }
+    }
+    /// Moves face (`axis`, `side`) to `to` along its axis (signed distance from the centre it had when
+    /// `from` was taken), keeping the opposite face where it was.
+    pub fn move_face(&mut self, from: &CropBox, axis: usize, side: usize, to: f32) {
+        let dir = from.axis(axis);
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let opposite = -sign * from.e[axis];
+        let to = if side == 0 { to.min(opposite - 0.01) } else { to.max(opposite + 0.01) };
+        self.e[axis] = (to - opposite).abs() / 2.0;
+        self.c = from.c + dir * ((to + opposite) / 2.0);
+    }
+    pub fn contains(&self, p: Vec3) -> bool {
+        let q = self.rot().inverse() * (p - self.c);
+        q.abs().cmple(self.e).all()
+    }
+}
+
+/// Kept splats outside the crop box.
+pub fn outside_box(cloud: &Cloud, keep: &[bool], b: &CropBox) -> Vec<u32> {
+    (0..cloud.pos.len()).filter(|&i| keep[i] && !b.contains(cloud.pos[i])).map(|i| i as u32).collect()
 }
 
 /// Kept splats fainter than `min_opacity` or bigger than `max_size`.
@@ -413,10 +465,26 @@ mod tests {
     }
 
     #[test]
+    fn crop_box_turns_and_moves_faces() {
+        // A 4 x 2 x 2 box turned 90 degrees: its long side now runs along z.
+        let mut b = CropBox::new(Vec3::new(-2.0, -1.0, -1.0), Vec3::new(2.0, 1.0, 1.0));
+        b.yaw = std::f32::consts::FRAC_PI_2;
+        assert!(b.contains(Vec3::new(0.0, 0.0, 1.8)));
+        assert!(!b.contains(Vec3::new(1.8, 0.0, 0.0)));
+        // Pull the high x face (now pointing along -z) out by 1: the low face stays put.
+        let from = b;
+        let low = b.face(0, 0);
+        b.move_face(&from, 0, 1, 3.0);
+        assert!((b.face(0, 0) - low).length() < 1e-5);
+        assert!((b.e.x - 2.5).abs() < 1e-5);
+        assert!(b.contains(Vec3::new(0.0, 0.0, -2.8)) && !b.contains(Vec3::new(0.0, 0.0, -3.2)));
+    }
+
+    #[test]
     fn box_and_filter() {
         let cloud = Cloud { pos: vec![Vec3::ZERO, Vec3::splat(3.0)], opacity: vec![0.9, 0.02], size: vec![0.01, 0.5] };
         let keep = vec![true, true];
-        assert_eq!(outside_box(&cloud, &keep, Vec3::splat(-1.0), Vec3::splat(1.0)), vec![1]);
+        assert_eq!(outside_box(&cloud, &keep, &CropBox::new(Vec3::splat(-1.0), Vec3::splat(1.0))), vec![1]);
         assert_eq!(faint_or_huge(&cloud, &keep, 0.05, 1.0), vec![1]);
         assert_eq!(faint_or_huge(&cloud, &keep, 0.0, 0.1), vec![1]);
         assert!(faint_or_huge(&cloud, &keep, 0.0, 1.0).is_empty());

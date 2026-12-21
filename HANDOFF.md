@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-20_
+_Last updated: 2026-12-21_
 
 ## Where we are
 
@@ -13,6 +13,8 @@ _Last updated: 2026-12-20_
 - Work is on branch `claude/practical-wright-kh3c6r` (also used: `claude/intelligent-wright-4596xi`); the workflow builds every branch. Release: dispatch `build.yml` with `release=true` on the branch; the build number is the run number.
 
 ## Start here next session
+
+**Eraser icon, turning crop box, blown-out sky** (2026-12-21, DECISIONS.md): clean brush icon is an eraser; the crop box has a round handle that turns it about its centre (yaw only); white sky pixels in Outdoor keyframes (no sure depth, above the horizon) are written transparent for training so the sky sphere shows there. Views made before this build lack `project/keyframes/*.depth`: re-open the zip. Ask the user to retrain the Platform scan (Dec 20) and say whether the white splats are gone.
 
 **Waiting on the user** (as of build 186):
 - Test the desktop cleanup tools on a fully trained scene: does the Front brush stop at the right surface; do the faint/huge slider ranges suit trained splats (a 60-step test run had every splat near 12% opacity)?
