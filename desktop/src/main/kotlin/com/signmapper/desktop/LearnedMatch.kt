@@ -13,15 +13,19 @@ import javax.imageio.ImageIO
 
 /**
  * Learned feature matching for photo alignment (DECISIONS.md "Learned matching"): ALIKED keypoints
- * and LightGlue matching, as ONNX models run by ONNX Runtime (CoreML on a Mac, CUDA on Windows where
- * it can, else the CPU). Asked only for keyframe pairs ORB matched poorly, within a time limit; any failure turns it
- * off for the rest of the run and photo alignment carries on with ORB alone.
+ * and LightGlue matching, as ONNX models run by ONNX Runtime (CUDA on Windows where it can, else the
+ * CPU; CoreML on the Mac only with -Dmemap.coreml=on). Asked only for keyframe pairs ORB matched
+ * poorly, within a time limit. A GPU that fails mid-run hands over to the CPU; any other failure
+ * turns it off for the rest of the run and photo alignment carries on with ORB alone.
  */
 class LearnedMatch private constructor(
     private val dir: File,
     private val env: OrtEnvironment,
-    private val detector: OrtSession,
-    private val matcher: OrtSession,
+    private var detector: OrtSession,
+    private var matcher: OrtSession,
+    /** The GPU the sessions use ("CUDA", "CoreML"), or null for the CPU. */
+    private var accel: String?,
+    private val cpuSessions: () -> kotlin.Pair<OrtSession, OrtSession>,
     private val log: (String) -> Unit,
 ) : PhotoAlign.Learned, AutoCloseable {
     private class Feats(val kpts: FloatArray, val desc: FloatArray, val n: Int, val wFrac: Float)
@@ -43,18 +47,38 @@ class LearnedMatch private constructor(
             return null
         }
         return try {
-            val fa = feats(a) ?: return FloatArray(0)
-            val fb = feats(b) ?: return FloatArray(0)
-            val t = System.currentTimeMillis()
-            val out = match(fa, fb)
-            matchMs += System.currentTimeMillis() - t
-            pairs++
-            out
+            pair(a, b)
         } catch (e: Throwable) {
-            off = true
-            log("Learned matching stopped: ${e.message ?: e}")
-            null
+            // A GPU that fails mid-run (CoreML did on the Mac): carry on on the CPU, this pair again.
+            val gpu = accel
+            if (gpu != null && runCatching { toCpu() }.isSuccess) {
+                log("Learned matching: $gpu failed (${firstLine(e)}), carrying on on the CPU")
+                runCatching { pair(a, b) }.getOrElse { stop(it) }
+            } else stop(e)
         }
+    }
+
+    private fun pair(a: KeyframeInfo, b: KeyframeInfo): FloatArray {
+        val fa = feats(a) ?: return FloatArray(0)
+        val fb = feats(b) ?: return FloatArray(0)
+        val t = System.currentTimeMillis()
+        val out = match(fa, fb)
+        matchMs += System.currentTimeMillis() - t
+        pairs++
+        return out
+    }
+
+    private fun toCpu() {
+        val (d, m) = cpuSessions()
+        runCatching { detector.close() }
+        runCatching { matcher.close() }
+        detector = d; matcher = m; accel = null
+    }
+
+    private fun stop(e: Throwable): FloatArray? {
+        off = true
+        log("Learned matching stopped: ${firstLine(e)}")
+        return null
     }
 
     override fun timeUsed(): Float =
@@ -167,6 +191,8 @@ class LearnedMatch private constructor(
         private fun threads() = System.getProperty("memap.learnedThreads")?.toIntOrNull()?.coerceAtLeast(1)
             ?: maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
 
+        private fun firstLine(e: Throwable) = e.message?.lineSequence()?.firstOrNull { it.isNotBlank() } ?: e.toString()
+
         /** One blank picture through the detector, so a CUDA problem shows here, not mid-run. */
         private fun warmUp(env: OrtEnvironment, detector: OrtSession) {
             OnnxTensor.createTensor(env, FloatBuffer.wrap(FloatArray(3 * SIZE * SIZE)), longArrayOf(1, 3, SIZE.toLong(), SIZE.toLong())).use {
@@ -201,35 +227,49 @@ class LearnedMatch private constructor(
             if (System.getProperty("memap.learned") == "off") return null
             val models = modelsDir() ?: run { log("Learned matching: no models found, using ORB only"); return null }
             return try {
-                val env = OrtEnvironment.getEnvironment()
+                // Warnings (CoreML's partitions and the like) would otherwise fill the window's log.
+                val env = OrtEnvironment.getEnvironment(ai.onnxruntime.OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR)
                 val mac = System.getProperty("os.name").lowercase().contains("mac")
-                val cuda = !mac && System.getProperty("memap.cuda") != "off" &&
-                    OrtEnvironment.getAvailableProviders().contains(ai.onnxruntime.OrtProvider.CUDA)
-                fun options(gpu: Boolean) = OrtSession.SessionOptions().apply {
+                // The Mac uses the CPU unless asked: CoreML took only parts of the models (30 and 176
+                // pieces), ran slower than the CPU (1.7 s a picture) and failed after 20 pairs.
+                val gpu = when {
+                    mac -> "CoreML".takeIf { System.getProperty("memap.coreml") == "on" }
+                    System.getProperty("memap.cuda") != "off" &&
+                        OrtEnvironment.getAvailableProviders().contains(ai.onnxruntime.OrtProvider.CUDA) -> "CUDA"
+                    else -> null
+                }
+                fun options(accel: String?) = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(threads())
                     setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                    if (mac && System.getProperty("memap.coreml") != "off") runCatching { addCoreML() }
-                    if (gpu) addCUDA(0)
+                    setSessionLogLevel(ai.onnxruntime.OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR)
+                    when (accel) {
+                        "CoreML" -> addCoreML()
+                        "CUDA" -> addCUDA(0)
+                    }
                 }
-                fun sessions(gpu: Boolean): kotlin.Pair<OrtSession, OrtSession> {
-                    val d = env.createSession(File(models, DETECTOR).path, options(gpu))
-                    val m = runCatching { env.createSession(File(models, MATCHER).path, options(gpu)) }
+                fun sessions(accel: String?): kotlin.Pair<OrtSession, OrtSession> {
+                    val d = env.createSession(File(models, DETECTOR).path, options(accel))
+                    val m = runCatching { env.createSession(File(models, MATCHER).path, options(accel)) }
                         .getOrElse { d.close(); throw it }
-                    if (gpu) runCatching { warmUp(env, d) }.onFailure { d.close(); m.close(); throw it }
+                    if (accel != null) runCatching { warmUp(env, d) }.onFailure { d.close(); m.close(); throw it }
                     return d to m
                 }
                 // CUDA needs NVIDIA's CUDA 13 and cuDNN 9 libraries on the PATH (cudaDirs); without them it falls back to the CPU.
-                val (pair, how) = if (cuda) {
-                    runCatching { sessions(true) to "CUDA" }.getOrElse { e ->
-                        log("Learned matching: CUDA unavailable (${e.message?.lineSequence()?.firstOrNull() ?: e}); needs CUDA 13 and cuDNN 9")
-                        log("Learned matching: CUDA folders found: ${cudaDirs().ifEmpty { listOf("none") }.joinToString("; ")}")
-                        sessions(false) to "CPU"
+                var used = gpu
+                val pair = if (gpu != null) {
+                    runCatching { sessions(gpu) }.getOrElse { e ->
+                        log("Learned matching: $gpu unavailable (${firstLine(e)})")
+                        if (gpu == "CUDA") {
+                            log("Learned matching: needs CUDA 13 and cuDNN 9; CUDA folders found: ${cudaDirs().ifEmpty { listOf("none") }.joinToString("; ")}")
+                        }
+                        used = null
+                        sessions(null)
                     }
-                } else sessions(false) to (if (mac) "CoreML + CPU" else "CPU")
-                log("Learned matching: ALIKED + LightGlue on $how, ${threads()} CPU threads")
-                LearnedMatch(dir, env, pair.first, pair.second, log)
+                } else sessions(null)
+                log("Learned matching: ALIKED + LightGlue on ${used ?: "CPU"}, ${threads()} CPU threads")
+                LearnedMatch(dir, env, pair.first, pair.second, used, { sessions(null) }, log)
             } catch (e: Throwable) {
-                log("Learned matching unavailable: ${e.message ?: e}")
+                log("Learned matching unavailable: ${firstLine(e)}")
                 null
             }
         }

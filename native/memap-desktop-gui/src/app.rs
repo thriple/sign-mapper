@@ -1167,6 +1167,13 @@ fn bar(ui: &mut Ui, frac: f32, color: Color32) {
 /// The log, newest at the bottom. New lines glow in as in the mockup: a character every 16 ms,
 /// each flashing lime with a glow, then settling to the log colour over 1.1 s.
 fn log_lines(ui: &mut Ui, log: &[String], at: &[Instant], h: f32) {
+    // The whole log to the clipboard, for sending on when something goes wrong.
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 20.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let copy = ui.add_enabled(!log.is_empty(), egui::Button::new(egui::RichText::new("Copy log").size(11.5)).small());
+        if copy.clicked() {
+            ui.ctx().copy_text(log.join("\n"));
+        }
+    });
     egui::ScrollArea::vertical().max_height(h).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
         let mut animating = false;
         for (i, l) in log.iter().enumerate() {
