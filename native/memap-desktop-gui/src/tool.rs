@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 pub enum Msg {
     Log(String),
     Progress(f32),
+    /// The steps ahead: each one's name and where it ends on the progress (0..1).
+    Steps(Vec<(String, f32)>),
     View(PathBuf),
     /// The program ended; Ok when it succeeded.
     Done(Result<(), String>),
@@ -83,6 +85,8 @@ pub fn run(args: Vec<String>, tx: Sender<Msg>, wake: impl Fn() + Send + 'static)
                     for line in lines(BufReader::new(out)) {
                         let msg = if let Some(p) = line.strip_prefix("PROGRESS ") {
                             Msg::Progress(p.trim().parse().unwrap_or(0.0))
+                        } else if let Some(v) = line.strip_prefix("STEPS ") {
+                            Msg::Steps(steps(v))
                         } else if let Some(v) = line.strip_prefix("VIEW ") {
                             Msg::View(v.into())
                         } else {
@@ -128,4 +132,9 @@ mod tests {
         let got: Vec<String> = super::lines(input).collect();
         assert_eq!(got, vec!["Scan 28 \u{fffd} Dec 17".to_string(), "VIEW /x".to_string()]);
     }
+}
+
+/// "SLAM=0.291;Cleaning=0.369" into names and ends.
+fn steps(v: &str) -> Vec<(String, f32)> {
+    v.trim().split(';').filter_map(|s| s.rsplit_once('=')).filter_map(|(n, e)| Some((n.to_string(), e.parse().ok()?))).collect()
 }

@@ -83,6 +83,8 @@ pub struct App {
     prep_started: Instant,
     /// Preparing's (seconds elapsed, progress) over the last minute, for the estimate's speed.
     prep_seen: Vec<(f32, f32)>,
+    /// Preparing's steps: each one's name and where it ends on the progress, for the segmented bar.
+    steps: Vec<(String, f32)>,
     tool: Option<(tool::Job, Receiver<tool::Msg>, Step)>,
     error: Option<String>,
     shown_ready: Option<f64>,
@@ -170,6 +172,7 @@ impl App {
             progress: 0.0,
             prep_started: Instant::now(),
             prep_seen: Vec::new(),
+            steps: Vec::new(),
             tool: None,
             error: None,
             shown_ready: None,
@@ -271,6 +274,7 @@ impl App {
             self.progress = 0.0;
             self.prep_started = Instant::now();
             self.prep_seen.clear();
+            self.steps.clear();
             self.stage = Stage::Preparing;
             self.shown_ready = None;
             self.points = None;
@@ -505,6 +509,7 @@ impl App {
                 match m {
                     tool::Msg::Log(l) => self.say(l),
                     tool::Msg::Progress(p) => self.progress = p,
+                    tool::Msg::Steps(v) => self.steps = v,
                     tool::Msg::View(v) => self.folder = Some(Folder { view: v }),
                     tool::Msg::Done(r) => finished = Some((step, r)),
                 }
@@ -696,9 +701,21 @@ impl App {
                 ui.add(egui::Spinner::new().size(14.0).color(GLOW));
                 ui.label(egui::RichText::new(self.log.last().cloned().unwrap_or_default()).color(TEXT));
             });
-            bar(ui, self.progress, GLOW);
             let elapsed = self.prep_started.elapsed().as_secs_f32();
             let mut timing = format!("{:.0}%  ·  {} elapsed", self.progress * 100.0, theme::clock(elapsed));
+            if self.steps.is_empty() {
+                bar(ui, self.progress, GLOW);
+            } else {
+                // One segment a step; the running one's name and share above the bar.
+                let (i, from, to) = step_at(&self.steps, self.progress);
+                let within = ((self.progress - from) / (to - from).max(1e-6)).clamp(0.0, 1.0);
+                ui.label(
+                    egui::RichText::new(format!("Step {} of {}  ·  {}  {:.0}%", i + 1, self.steps.len(), self.steps[i].0, within * 100.0))
+                        .size(12.0)
+                        .color(TEXT),
+                );
+                segmented_bar(ui, &self.steps, self.progress);
+            }
             if self.prep_seen.last().is_none_or(|&(_, p)| p != self.progress) {
                 self.prep_seen.push((elapsed, self.progress));
             }
@@ -1156,6 +1173,39 @@ fn time_left(progress: f32, elapsed: f32, seen: &[(f32, f32)]) -> Option<f32> {
     (speed > 0.0).then(|| ((1.0 - progress) / speed / 5.0).ceil() * 5.0)
 }
 
+/// The step that [progress] is in: its index, start and end.
+fn step_at(steps: &[(String, f32)], progress: f32) -> (usize, f32, f32) {
+    let mut from = 0.0;
+    for (i, (_, end)) in steps.iter().enumerate() {
+        if progress < *end || i + 1 == steps.len() {
+            return (i, from, *end);
+        }
+        from = *end;
+    }
+    (0, 0.0, 1.0)
+}
+
+/// [bar] cut into one segment a step, sized by its share: done ones full, the running one filling.
+fn segmented_bar(ui: &mut Ui, steps: &[(String, f32)], progress: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    let p = ui.painter();
+    let mut from = 0.0;
+    for (name, end) in steps {
+        let x0 = rect.left() + rect.width() * from;
+        let x1 = (rect.left() + rect.width() * end - 2.0).max(x0 + 1.0);
+        let seg = Rect::from_x_y_ranges(x0..=x1, rect.y_range());
+        p.rect_filled(seg, CornerRadius::same(2), LINE);
+        let done = ((progress - from) / (end - from).max(1e-6)).clamp(0.0, 1.0);
+        if done > 0.0 {
+            let mut d = seg;
+            d.set_width(seg.width() * done);
+            p.rect_filled(d, CornerRadius::same(2), GLOW);
+        }
+        ui.interact(seg, ui.id().with(("step", name)), Sense::hover()).on_hover_text(name);
+        from = *end;
+    }
+}
+
 fn bar(ui: &mut Ui, frac: f32, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(2), LINE);
@@ -1298,7 +1348,16 @@ mod view;
 
 #[cfg(test)]
 mod tests {
-    use super::time_left;
+    use super::{step_at, time_left};
+
+    #[test]
+    fn step_at_finds_the_running_step() {
+        let steps: Vec<(String, f32)> = [("A", 0.3), ("B", 0.5), ("C", 1.0)].iter().map(|(n, e)| (n.to_string(), *e)).collect();
+        assert_eq!(step_at(&steps, 0.0), (0, 0.0, 0.3));
+        assert_eq!(step_at(&steps, 0.3), (1, 0.3, 0.5));
+        assert_eq!(step_at(&steps, 0.7), (2, 0.5, 1.0));
+        assert_eq!(step_at(&steps, 1.0), (2, 0.5, 1.0));
+    }
 
     #[test]
     fn time_left_follows_the_last_minute() {

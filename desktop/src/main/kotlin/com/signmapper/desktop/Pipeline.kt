@@ -53,6 +53,12 @@ class Pipeline(
     private val progress: (Float) -> Unit,
     private val cancelled: () -> Boolean,
 ) {
+    /**
+     * The steps ahead and where each ends on the overall progress, e.g. "SLAM=0.291;Cleaning=0.369",
+     * for the new window's segmented bar; sent again when they change.
+     */
+    var steps: (String) -> Unit = {}
+
     /** What preparing found, for the new window's Scan contents card (written as project/stats.json). */
     val stats = JSONObject()
 
@@ -308,6 +314,17 @@ class Pipeline(
 
     private fun refineProgress(f: Float) = progress(refineShare * f)
 
+    /** [refine]'s steps (ends in its own 0..1, matching its refineProgress calls and PhotoAlign's shares). */
+    private fun refineSteps(learned: Boolean) {
+        fun photo(x: Float) = 0.5f + 0.48f * x
+        val list = buildList {
+            add("SLAM" to 0.3f); add("Cleaning" to 0.38f); add("Far fill" to 0.42f); add("Edge alignment" to 0.5f)
+            if (learned) { add("Photo matching" to photo(0.15f)); add("Learned matching" to photo(0.9f)) } else add("Photo matching" to photo(0.6f))
+            add("Photo fit" to 0.98f); add("Saving" to 1f)
+        }.map { (n, e) -> n to refineShare * e } + (if (refineShare < 1f) listOf("Finishing" to 1f) else emptyList())
+        steps(list.joinToString(";") { (n, e) -> "%s=%.4f".format(java.util.Locale.ROOT, n, e) })
+    }
+
     private fun refine(scan: ScanFolder) {
         val dir = scan.dir
         val info = scan.info
@@ -316,6 +333,8 @@ class Pipeline(
             File(dir, "$name.full.bin").takeIf { it.exists() }?.copyTo(File(dir, "$name.bin"), overwrite = true)
         }
         log("Refining the scan (SLAM)")
+        val learnedLikely = System.getProperty("memap.learned") != "off" && LearnedMatch.modelsDir() != null
+        refineSteps(learnedLikely)
         val r = ScanRefine.refine(dir, info.sightings, info.clockStartNs, thorough = true, gray = { grayPicture(it) }, log = log)
         if (r == null) {
             log("No depth frames in this zip (scan made before build 83): using the phone's points")
@@ -348,6 +367,7 @@ class Pipeline(
         log("Aligning the keyframes' photos")
         refineProgress(0.5f)
         val learned = LearnedMatch.open(dir, log)
+        if ((learned != null) != learnedLikely) refineSteps(learned != null)
         ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log, { refineProgress(0.5f + 0.48f * it) }, learned).also { learned?.close() }?.let { p ->
             log("Photos aligned: mismatch %.1f px to %.1f px over %d keyframe pairs (focal length x%.3f)".format(p.beforePx, p.afterPx, p.pairs, p.focalScale))
             stats.put("photoBeforePx", p.beforePx.toDouble()).put("photoAfterPx", p.afterPx.toDouble())

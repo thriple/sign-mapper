@@ -42,6 +42,7 @@ fun main(args: Array<String>) {
     val lock = Any()
     val progress = { f: Float -> synchronized(lock) { if (f >= shown + 0.002f || f >= 1f) { shown = f; println("PROGRESS %.4f".format(java.util.Locale.ROOT, f)) } } }
     val tool = Pipeline(::println, progress, { false })
+    tool.steps = { println("STEPS $it") }
     when (args.firstOrNull()) {
         "--prepare" -> return run { tool.prepare(File(args[1]), File(args[2])) }
         "--inputs" -> return tool.inputs(File(args[1]), "--no-stills" !in args)
