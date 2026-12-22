@@ -77,7 +77,7 @@ object ScanRefine {
 
     /**
      * Nudges the keyframes so their photos' edges agree (EdgeAlign), for sharper splats, and writes
-     * them to keyframes.json; points and everything else stay. [gray]: a keyframe picture in grey at
+     * them to keyframes.json; points and everything else stay until [followKeyframes]. [gray]: a keyframe picture in grey at
      * about 960 px wide. Returns how many keyframes moved, or -1 with fewer than three usable.
      */
     fun alignKeyframes(dir: File, gray: (File) -> Gray?, log: (String) -> Unit = {}): Int {
@@ -117,6 +117,36 @@ object ScanRefine {
         writeKeyframes(dir, keyframes.mapIndexed { i, k -> KeyframeInfo(k.file, r.poses[i], r.intrinsics[i], k.width, k.height, k.timestampNs, k.sharpness, k.exposure) })
         return r
     }
+
+    /**
+     * Moves the points and depth frames along with the keyframes after [alignKeyframes] and
+     * [photoAlign] (geo/KeyframeMove.kt), so what [clean], [fuse] and [far] make next agrees with the
+     * photos. Returns the move, for the caller's pins, photos and markers, or null when there was
+     * nothing to do (under [FOLLOW_MIN] typically, or a scan that was never refined).
+     */
+    fun followKeyframes(dir: File, clockStartNs: Long): KeyframeMove? {
+        // `-Dmemap.follow=off` leaves the points where they were (for comparisons).
+        if (System.getProperty("memap.follow") == "off") return null
+        val frames = depthFrames(dir, "depth/frames.bin")
+        val move = KeyframeMove.since(
+            depthFrames(dir, "depth/frames.raw.bin").map { it.second to it.third }, frames.map { it.second to it.third },
+            readKeyframes(File(dir, "keyframes.raw.json")), readKeyframes(File(dir, "keyframes.json")), clockStartNs,
+        ) ?: return null
+        if (move.medianMove < FOLLOW_MIN) return null
+        for (set in listOf("", ".full")) {
+            val f = File(dir, "points$set.bin")
+            val pts = readPoints(f)
+            val times = readFloats(File(dir, "times$set.bin"))
+            if (times == null || pts.isEmpty() || times.size != pts.size / 3) continue
+            move.points(pts, times)
+            writePoints(f, pts)
+        }
+        writeDepthFrames(dir, frames.map { (f, pose, t) -> Triple(f, move.pose(pose, t), t) })
+        return move
+    }
+
+    /** Keyframes that typically moved less than this (metres) leave the points where they are. */
+    private const val FOLLOW_MIN = 0.004f
 
     /**
      * Drops noise from the points (PointClean): seen through by the keyframes' depth, or measured

@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import com.signmapper.app.AppState
 import com.signmapper.app.export.DepthMaps
 import com.signmapper.app.export.KeyframeInfo
 import com.signmapper.app.export.Transforms
@@ -26,6 +27,8 @@ import com.signmapper.app.geo.FlatFaces
 import com.signmapper.app.geo.DepthImage
 import com.signmapper.app.splat.SplatCloud
 import com.signmapper.app.splat.SplatInit
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -275,6 +278,46 @@ class ScanStore(context: Context) {
         return scores
     }
 
+    /** Aligns the keyframes with each other before training, and moves everything else along with them. */
+    private fun alignPhotos(id: String) {
+        // Keyframes nudged so their photos' edges agree, for sharper splats (geo/EdgeAlign.kt).
+        runCatching { ScanRefine.alignKeyframes(dir(id), { grayPicture(it, 960) }) }
+        // Then so the photos agree with each other: no double images in the splats (geo/PhotoAlign.kt).
+        // Running it again changes nothing (no gain), so repeat trainings don't add up.
+        runCatching { ScanRefine.photoAlign(dir(id), { grayPicture(it, PhotoAlign.WIDTH) }) }
+        // The points, pins and photos follow the keyframes, so they agree with the photos. On the write
+        // queue and marked as processing: an open viewer is view-only meanwhile, then reads it again.
+        runBlocking {
+            AppState.io.launch {
+                AppState.processing[id] = true
+                try {
+                    runCatching { followKeyframes(id) }
+                } finally {
+                    AppState.processing.remove(id)
+                }
+            }.join()
+        }
+    }
+
+    private fun followKeyframes(id: String) {
+        val s = load(id) ?: return
+        val move = ScanRefine.followKeyframes(dir(id), s.clockStartNs)
+        if (move == null) {
+            if (s.fusedPoints < 0) fuseDepth(id) // stopped before fusing last time
+            return
+        }
+        save(s.copy(
+            pins = s.pins.map { p ->
+                val m = floatArrayOf(p.x, p.y, p.z).also { move.points(it, floatArrayOf(p.t)) }
+                p.copy(x = m[0], y = m[1], z = m[2])
+            },
+            photos = s.photos.map { it.copy(pose = move.pose(it.pose, it.t)) },
+            markers = s.markers.map { it.copy(pose = move.pose(it.pose, it.t)) },
+            fusedPoints = -1, // made again below
+        ))
+        fuseDepth(id)
+    }
+
     /**
      * Writes the training inputs into the scan folder: transforms.json (keyframes and their poses,
      * starting splats = init.ply), init.ply (soft, surface-aligned starting splats from the points)
@@ -282,11 +325,7 @@ class ScanStore(context: Context) {
      * Returns false if the scan has no usable keyframes or points.
      */
     fun prepareSplatDataset(id: String): Boolean {
-        // Keyframes nudged so their photos' edges agree, for sharper splats (geo/EdgeAlign.kt).
-        runCatching { ScanRefine.alignKeyframes(dir(id), { grayPicture(it, 960) }) }
-        // Then so the photos agree with each other: no double images in the splats (geo/PhotoAlign.kt).
-        // Running it again changes nothing (no gain), so repeat trainings don't add up.
-        runCatching { ScanRefine.photoAlign(dir(id), { grayPicture(it, PhotoAlign.WIDTH) }) }
+        alignPhotos(id)
         val frames = keyframes(id).filter { File(dir(id), it.file).exists() }
         val all = loadPoints(id)
         val allColors = loadColors(id)?.takeIf { it.size == all.size / 3 }

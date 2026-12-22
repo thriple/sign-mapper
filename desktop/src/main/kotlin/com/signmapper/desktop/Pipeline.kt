@@ -318,11 +318,11 @@ class Pipeline(
 
     /** [refine]'s steps (ends in its own 0..1, matching its refineProgress calls and PhotoAlign's shares). */
     private fun refineSteps(learned: Boolean) {
-        fun photo(x: Float) = 0.5f + 0.48f * x
+        fun photo(x: Float) = 0.38f + 0.48f * x
         val list = buildList {
-            add("SLAM" to 0.3f); add("Cleaning" to 0.38f); add("Far fill" to 0.42f); add("Edge alignment" to 0.5f)
+            add("SLAM" to 0.3f); add("Edge alignment" to 0.38f)
             if (learned) { add("Photo matching" to photo(0.15f)); add("Learned matching" to photo(0.9f)) } else add("Photo matching" to photo(0.6f))
-            add("Photo fit" to 0.98f); add("Saving" to 1f)
+            add("Photo fit" to photo(1f)); add("Cleaning" to 0.94f); add("Far fill" to 0.99f); add("Saving" to 1f)
         }.map { (n, e) -> n to refineShare * e } + (if (refineShare < 1f) listOf("Finishing" to 1f) else emptyList())
         steps(list.joinToString(";") { (n, e) -> "%s=%.4f".format(java.util.Locale.ROOT, n, e) })
     }
@@ -344,13 +344,29 @@ class Pipeline(
         }
         stats.put("placesSeenAgain", r.pictureLoops + r.nearbyLoops).put("largestCm", r.largestCm.toDouble())
         log("Refined: ${r.pictureLoops + r.nearbyLoops} links to places seen again, ${r.markerLinks} marker visits; moved up to ${"%.1f".format(r.largestCm)} cm")
+        // Keyframes nudged so their photos' edges agree, for sharper splats.
         refineProgress(0.3f)
+        val aligned = ScanRefine.alignKeyframes(dir, { grayPicture(it, 960) })
+        if (aligned >= 0) log("Keyframes aligned by their edges: $aligned moved")
+        // Then so their photos agree with each other (no double images in the splats).
+        log("Aligning the keyframes' photos")
+        refineProgress(0.38f)
+        val learned = LearnedMatch.open(dir, log)
+        if ((learned != null) != learnedLikely) refineSteps(learned != null)
+        ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log, { refineProgress(0.38f + 0.48f * it) }, learned).also { learned?.close() }?.let { p ->
+            log("Photos aligned: mismatch %.1f px to %.1f px over %d keyframe pairs (focal length x%.3f)".format(p.beforePx, p.afterPx, p.pairs, p.focalScale))
+            stats.put("photoBeforePx", p.beforePx.toDouble()).put("photoAfterPx", p.afterPx.toDouble())
+        }
+        // The points follow the keyframes, so they agree with the photos the splats are trained on.
+        refineProgress(0.86f)
+        val follow = ScanRefine.followKeyframes(dir, info.clockStartNs)
+        if (follow != null) log("Points moved with the photos: typically %.1f cm".format(follow.medianMove * 100))
         val cleaned = ScanRefine.clean(dir)
         val fused = ScanRefine.fuse(dir)
         if (cleaned >= 0) log("Cleaned: $cleaned noisy points removed")
         if (cleaned >= 0) stats.put("cleaned", cleaned)
         if (fused >= 0) stats.put("fusedPoints", fused)
-        refineProgress(0.38f)
+        refineProgress(0.94f)
         // Outdoor: fuzzy layer of far, less sure depth and the sky sphere (geo/Far.kt).
         ScanRefine.far(dir) { colorPicture(it) }?.let { (fuzzy, sky) ->
             log("Far fill: $fuzzy coarse points" + if (sky != null) "; sky sphere made" else "; no sky in view")
@@ -361,24 +377,11 @@ class Pipeline(
                 writeJpeg(img, File(dir, "sky.jpg"), 0.88f)
             } else File(dir, "sky.jpg").delete()
         }
-        // Keyframes nudged so their photos' edges agree, for sharper splats.
-        refineProgress(0.42f)
-        val aligned = ScanRefine.alignKeyframes(dir, { grayPicture(it, 960) })
-        if (aligned >= 0) log("Keyframes aligned by their edges: $aligned moved")
-        // Then so their photos agree with each other (no double images in the splats).
-        log("Aligning the keyframes' photos")
-        refineProgress(0.5f)
-        val learned = LearnedMatch.open(dir, log)
-        if ((learned != null) != learnedLikely) refineSteps(learned != null)
-        ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log, { refineProgress(0.5f + 0.48f * it) }, learned).also { learned?.close() }?.let { p ->
-            log("Photos aligned: mismatch %.1f px to %.1f px over %d keyframe pairs (focal length x%.3f)".format(p.beforePx, p.afterPx, p.pairs, p.focalScale))
-            stats.put("photoBeforePx", p.beforePx.toDouble()).put("photoAfterPx", p.afterPx.toDouble())
-        }
         val out = FloatArray(3)
         fun moved(x: Float, y: Float, z: Float, t: Float): FloatArray {
             if (t < 0f) return floatArrayOf(x, y, z)
             r.at(t).apply(x, y, z, out)
-            return out.copyOf()
+            return out.copyOf().also { follow?.points(it, floatArrayOf(t)) }
         }
         scan.info = ScanInfo(
             info.name,
