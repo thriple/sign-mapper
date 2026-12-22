@@ -331,6 +331,18 @@ impl SplatTrainer {
             .then(|| NearLens::new(self.view_cams.iter().map(|(c, _)| *c), start, clearance));
     }
 
+    /// (Memap) Shortens splats past `size-limit`. For every refine and the finished splats.
+    pub fn limit_sizes(&self, mut splats: Splats) -> Splats {
+        let cams: Vec<_> = self.view_cams.iter().map(|(c, _)| (*c, 1.0)).collect();
+        let limit = self.config.size_limit;
+        if let Some(longest) = compute_min_scale(&splats.means(), &cams, limit * limit) {
+            let longest = longest.log().unsqueeze_dim(1).repeat_dim(1, 3);
+            let logs = splats.log_scales().min_pair(longest);
+            splats.transforms = splats.transforms.map(|t| t.slice_assign(s![.., 7..10], logs));
+        }
+        splats
+    }
+
     pub async fn step(&mut self, batch: SceneBatch, splats: Splats) -> (Splats, TrainStepStats) {
         let mut splats = splats;
 

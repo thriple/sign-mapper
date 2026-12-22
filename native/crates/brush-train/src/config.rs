@@ -136,6 +136,11 @@ pub struct TrainConfig {
     #[arg(long, help_heading = "Training options", default_value = "0.5")]
     pub lens_clearance: f32,
 
+    /// (Memap) Longest a splat may get on any axis, as a share of its distance to the nearest
+    /// camera: stops the spikes long trainings grow where few photos look. 0 turns it off.
+    #[arg(long, help_heading = "Training options", default_value = "0.1")]
+    pub size_limit: f32,
+
     /// Base background color (R,G,B) used during training.
     #[arg(
         long,

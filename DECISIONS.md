@@ -1358,3 +1358,16 @@ explains the veil with small splats close to the lens, which fog every other vie
   it), turning round a point at that distance. R goes back there. Views without `transforms.json`
   open from outside as before.
 - The spikes themselves are being looked into (short test runs here have none over 0.7 m).
+
+## 2026-12-22: Size limit (no giant splats)
+
+- **The user's splats** (Platform, 1M splats, spikes everywhere from outside): the longest has a sigma of
+  168 m in a scan 8 m long; 471 solid ones are over 1 m, median opacity 0.98, mostly 0.3 m or more off the
+  points, by the opening to the sea and sky. 1,500-step runs have none: long trainings grow them.
+  Brush only prunes at 100x the scan's size.
+- **Rule**: no axis longer (sigma) than `size-limit` x the distance to the nearest camera, 0.1 by default,
+  0 = off. Splats past it are shortened, not removed, every `refine-every` steps, also in the last 5%
+  that no longer refines, and in the finished or cancelled splats. It grows with distance, so far
+  scenery keeps large splats. The stretch limit alone doesn't do it: 196 stay over 1 m.
+- **Applied to the user's splats without training**: photo views look the same except the sea and sky
+  in the opening, which get gaps. Runs continuing from them, to see the gaps refill, are under way.

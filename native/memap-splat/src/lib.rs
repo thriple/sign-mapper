@@ -314,8 +314,12 @@ pub async fn train_with(
         }
 
         iter += 1;
-        elapsed += t0.elapsed();
         let last = iter == total;
+        // Also in the last steps, which no longer refine.
+        if last || iter.is_multiple_of(settings.train.refine_every) {
+            splats = trainer.limit_sizes(splats);
+        }
+        elapsed += t0.elapsed();
 
         let every = settings.run.eval_every;
         if dataset.eval.is_some() && ((every > 0 && iter.is_multiple_of(every)) || last) {
@@ -343,6 +347,7 @@ pub async fn train_with(
             &splats,
         );
         if !keep_going && !last {
+            splats = trainer.limit_sizes(splats);
             write_ply(&splats, out_dir, CHECKPOINT_NAME, up_axis, units).await?;
             return Ok(Outcome::Cancelled);
         }
