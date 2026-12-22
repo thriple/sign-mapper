@@ -1296,3 +1296,23 @@ shareable as a web page others can zoom.
   home screen above the date; the web page's title and file name (`<name>.html`, characters other
   than letters, digits, space and `._-` replaced) use it, else the date as before. The JPEG share
   and gallery names are unchanged.
+
+## 2026-12-22: Points follow the aligned photos
+
+User asked what else could make the points and splats more accurate; then "build the points fix and
+compare the splats". Edge and photo alignment moved only the keyframes ("the points are not moved",
+2026-12-16), but the starting splats and the depth maps for the depth loss were drawn from the
+points with the moved cameras.
+- **Fix** (`geo/KeyframeMove.kt`, `ScanRefine.followKeyframes`): everything recorded at time t moves
+  as the keyframes before and after it moved, blended by time, in all six directions: points, depth
+  frames, pins, photos, markers. Desktop then cleans, fuses and makes the far fill after alignment
+  instead of before, so each still runs once. The phone does it when splats are made and fuses again.
+- **Which move**: worked out from the depth frames' raw and present poses (they always move with the
+  points), so scans whose photos an older build aligned are fixed the next time, and a second run
+  finds nothing to do (under 4 mm).
+- **Platform scan** (keyframes' own depth against the fused points): typical gap 6.0 -> 3.4 cm, within
+  3 cm 28% -> 46%. The floor, fused points against the cameras they were made with, is 3.1 cm / 49%.
+- **Markers as a check** (spread of repeat sightings, never used by photo alignment): Desk 2.2 / 0.6 ->
+  1.0 / 0.3 cm; Scan 15 1.09 -> 0.75 cm; corner scan (5 markers) 0.86 -> 1.08 cm, slightly worse
+  (the refine it is compared with is itself tied to the markers).
+- **Splats**: trained both ways on Platform; results below.

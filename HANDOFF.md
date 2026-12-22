@@ -1,9 +1,10 @@
 # Handoff
 
-_Last updated: 2026-12-21_
+_Last updated: 2026-12-22_
 
 ## Where we are
 
+- **Points follow the photos (2026-12-22, DECISIONS.md "Points follow the aligned photos")**: photo alignment used to leave the points where they were, about 6 cm off the aligned cameras on the Platform scan; now they move along and are fused after it (3.4 cm; 3.1 is the floor). Untested on the phone: how long "preparing" takes now, and that an open viewer reloads. Next ideas, not started: per-scan depth correction from the photos (ARCore reads about 1% short at 1-2 m, 3% at 2-3 m on Platform), dense points from the photos on the desktop, camera fine-tuning in training.
 - **Photo labels (2026-12-22, DECISIONS.md "Photo labels that stay apart")**: labels keep their screen size when zoomed in, move/shrink/get leader lines so they don't overlap, notes wrap, old photos included; Share › Web page makes a zoomable HTML page, named after the photo (tap the editor's title to name it). Checked in the browser on a truck-like test; not yet on the phone.
 - **Tools plan done (2026-12-22, `TOOLS_PLAN.md`)**: Measure (M), Pen plane (P) and Repair holes (H, with Show holes) in the window, on a local-training core (DECISIONS.md 2026-12-22). Checked here on the Platform scan (fill coverage 0.46 → 0.97 in a cut patch) and in the window under Xvfb; untested on the user's Mac and PC, and Measure not checked against a known size. Next: the user tries them; a fill is 1,000 steps by default (its time on the RTX 3050 not measured yet).
 
