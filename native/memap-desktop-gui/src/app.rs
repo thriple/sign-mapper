@@ -156,6 +156,8 @@ pub struct App {
     /// The crop box handle being dragged: which (the last is the turn handle), the box when the drag
     /// began, and where it began.
     crop_drag: Option<(usize, crate::edit::CropBox, Pos2)>,
+    // Measure (app/measure.rs).
+    ms: measure::Measures,
 }
 
 impl App {
@@ -224,6 +226,7 @@ impl App {
             brush_through: false,
             crop_drag: None,
             brush_last: None,
+            ms: measure::Measures::new(cc.storage.and_then(|s| s.get_string("units")).is_some_and(|u| u == "metric")),
         };
         if let Some(p) = open {
             app.open(&cc.egui_ctx, p);
@@ -287,6 +290,7 @@ impl App {
     fn load_folder(&mut self, ctx: &egui::Context, folder: Folder) {
         self.stats = folder.stats();
         self.cams = folder.cameras();
+        self.ms.reset(folder.measures());
         self.through = None;
         self.last_cam = None;
         self.tl_cam = 0;
@@ -1343,6 +1347,7 @@ fn rounded_outline(r: Rect, rad: f32) -> Vec<Pos2> {
 }
 
 mod clean;
+mod measure;
 mod points;
 mod timeline;
 mod view;

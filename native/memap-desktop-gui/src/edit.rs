@@ -358,6 +358,39 @@ pub fn under_brush(cloud: &Cloud, keep: &[bool], view: &Projector, at: Vec2, r: 
         .collect()
 }
 
+/// The surface under screen point `at`, or None over empty space: where the splats along the
+/// pointer's ray, front to back, have covered half of the pixel (each splat's opacity there is its
+/// opacity times its Gaussian at that distance from its centre). That is the depth the render shows,
+/// and faint fog in front of a wall doesn't stop it.
+pub fn pick(cloud: &Cloud, keep: &[bool], view: &Projector, at: Vec2) -> Option<Vec3> {
+    let mut hits: Vec<(f32, f32)> = Vec::new();
+    for i in 0..cloud.pos.len() {
+        if !keep[i] {
+            continue;
+        }
+        if let Some((p, z)) = view.project(cloud.pos[i]) {
+            let sigma = (cloud.size[i] * view.f / z).max(0.5);
+            let d2 = p.distance_squared(at);
+            if d2 < 9.0 * sigma * sigma {
+                let a = cloud.opacity[i] * (-0.5 * d2 / (sigma * sigma)).exp();
+                if a > 0.01 {
+                    hits.push((z, a.min(0.99)));
+                }
+            }
+        }
+    }
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut clear = 1.0;
+    for (z, a) in hits {
+        clear *= 1.0 - a;
+        if clear <= 0.5 {
+            let (o, d) = view.ray(at);
+            return Some(o + d * (z / d.dot(view.fwd)));
+        }
+    }
+    None
+}
+
 /// The box around most of the splats (1st to 99th percentile on each axis), a little larger.
 pub fn bounds(cloud: &Cloud) -> (Vec3, Vec3) {
     let mut lo = Vec3::ZERO;
@@ -403,6 +436,28 @@ mod tests {
             }
         }
         b
+    }
+
+    #[test]
+    fn pick_finds_the_solid_surface_behind_fog() {
+        // A wall 3 m ahead and a faint splat 1 m ahead on the same line of sight.
+        let mut pos = Vec::new();
+        for x in -5..=5 {
+            for y in -5..=5 {
+                pos.push(Vec3::new(x as f32 * 0.05, y as f32 * 0.05, -3.0));
+            }
+        }
+        pos.push(Vec3::new(0.0, 0.0, -1.0));
+        let n = pos.len();
+        let mut opacity = vec![0.9; n];
+        opacity[n - 1] = 0.3;
+        let cloud = Cloud { pos, opacity, size: vec![0.05; n] };
+        let pose = Pose { pos: [0.0; 3], yaw: 0.0, pitch: 0.0, lens: 35.0 };
+        let view = Projector::new(&pose, Vec2::new(400.0, 300.0));
+        let p = pick(&cloud, &vec![true; n], &view, Vec2::new(200.0, 150.0)).unwrap();
+        assert!((p.z + 3.0).abs() < 0.01 && p.x.abs() < 0.01, "{p}");
+        // Off the wall: nothing.
+        assert!(pick(&cloud, &vec![true; n], &view, Vec2::new(5.0, 5.0)).is_none());
     }
 
     #[test]

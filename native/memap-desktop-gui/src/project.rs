@@ -41,6 +41,13 @@ impl Runs {
     }
 }
 
+/// A measured line, its ends in scan metres (`project/measures.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub a: [f32; 3],
+    pub b: [f32; 3],
+}
+
 pub struct Folder {
     pub view: PathBuf,
 }
@@ -74,6 +81,12 @@ impl Folder {
     }
     pub fn save_cameras(&self, c: &[Cam]) -> std::io::Result<()> {
         write_json(&self.project().join("cameras.json"), &c)
+    }
+    pub fn measures(&self) -> Vec<Line> {
+        read_json(&self.project().join("measures.json")).unwrap_or_default()
+    }
+    pub fn save_measures(&self, m: &[Line]) -> std::io::Result<()> {
+        write_json(&self.project().join("measures.json"), &m)
     }
     /// Photo error by step, over every run so far.
     pub fn loss(&self) -> Vec<(u32, f32)> {

@@ -9,6 +9,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     Orbit,
+    Measure,
     Crop,
     Brush,
     Filter,
@@ -16,7 +17,7 @@ pub(super) enum Mode {
 
 /// Cleanup of the splats being viewed.
 pub(super) struct Clean {
-    cloud: Arc<Cloud>,
+    pub(super) cloud: Arc<Cloud>,
     pub(super) edits: Edits,
     /// The crop box.
     bx: CropBox,
@@ -114,6 +115,7 @@ impl App {
             c.edits.end_stroke();
         }
         self.brush_last = None;
+        self.forget_pick();
         self.mode = if self.mode == mode { Mode::Orbit } else { mode };
         self.show_mask();
     }
@@ -204,6 +206,7 @@ impl App {
         let from_canvas = |v: glam::Vec2| pos2(rect.left() + v.x, rect.top() + v.y);
         let shift = ctx.input(|i| i.modifiers.shift);
         match self.mode {
+            Mode::Measure => self.measure_input(resp, rect, ctx, &view),
             Mode::Brush => {
                 // Brush size: [ and ].
                 if !ctx.egui_wants_keyboard_input() {
@@ -353,6 +356,12 @@ impl App {
                         });
                         return;
                     };
+                    if self.mode == Mode::Measure {
+                        ui.label(egui::RichText::new("MEASURE").size(11.0).color(MUTED).extra_letter_spacing(1.4));
+                        ui.add_space(6.0);
+                        self.measure_card(ui);
+                        return;
+                    }
                     let title = match self.mode {
                         Mode::Crop => "CROP BOX",
                         Mode::Brush => "CLEAN BRUSH",

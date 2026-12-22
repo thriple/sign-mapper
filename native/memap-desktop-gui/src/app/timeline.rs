@@ -32,6 +32,9 @@ pub(super) struct Tl {
     hist: Vec<Who>,
     future: Vec<Who>,
     clean_steps: usize,
+    /// Measure's lines before each change, and after each undone one.
+    measure_undo: Vec<Vec<crate::project::Line>>,
+    measure_redo: Vec<Vec<crate::project::Line>>,
 }
 
 enum Drag {
@@ -47,6 +50,7 @@ enum Drag {
 enum Who {
     Clean,
     Timeline,
+    Measure,
 }
 
 /// A camera's keyframes before a change.
@@ -519,6 +523,14 @@ impl App {
         self.tl.future.clear();
     }
 
+    /// Before a Measure change: keeps the lines for Ctrl Z.
+    pub(super) fn measure_record(&mut self, before: Vec<crate::project::Line>) {
+        self.tl.measure_undo.push(before);
+        self.tl.measure_redo.clear();
+        self.tl.hist.push(Who::Measure);
+        self.tl.future.clear();
+    }
+
     /// Drops the last [`tl_record`](Self::tl_record) (nothing changed after all).
     fn tl_forget(&mut self) {
         self.tl.undo.pop();
@@ -563,6 +575,15 @@ impl App {
                 self.undo(ctx, redo);
                 if redo { self.tl.hist.push(Who::Clean) } else { self.tl.future.push(Who::Clean) }
                 self.tl.clean_steps = self.clean.as_ref().map_or(0, |c| c.edits.steps());
+            }
+            Some(Who::Measure) => {
+                let snap = if redo { self.tl.measure_redo.pop() } else { self.tl.measure_undo.pop() };
+                if let Some(lines) = snap {
+                    let back = self.swap_lines(lines);
+                    if redo { self.tl.measure_undo.push(back) } else { self.tl.measure_redo.push(back) }
+                    self.toast(ctx, if redo { "Measurement redone" } else { "Measurement undone" }, "", OK);
+                }
+                if redo { self.tl.hist.push(Who::Measure) } else { self.tl.future.push(Who::Measure) }
             }
             None => self.toast(ctx, if redo { "Nothing to redo" } else { "Nothing to undo" }, "", MUTED),
         }

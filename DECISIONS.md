@@ -1219,3 +1219,20 @@ to the sky sphere.
   unmasked to 0.64 masked, with the rest of the picture as covered as before (0.84 → 0.92).
   Raising Brush's alpha loss weight from 0.1 to 0.5 changed nothing (0.64), so it stays at 0.1.
   A full-length run on the user's computer is the real test.
+
+## 2026-12-22: Tool bar tools (TOOLS_PLAN.md)
+
+User: "Just do the whole plan til its done." Built in the plan's order.
+- **Measure** (`app/measure.rs`, key M): click two points for a line with its length; drag an end
+  to move it, Delete or the card's × removes one, Ctrl Z shares the timeline/cleanup history (a
+  snapshot of the lines per change). Kept in `project/measures.json`; drawn over the view only (not
+  in videos). Feet and inches to the nearest 1/8" by default (`5' 6 3/8"`); File › Settings
+  switches to metric (cm under 1 m), kept in the window's storage.
+- **Picking** (`edit::pick`): the point is on the pointer's ray at the depth where the splats along
+  it, front to back, have covered half the pixel (each splat's opacity × its Gaussian there, using
+  its largest scale). The plan said "nearest splat over 0.5 opacity", but no splat in a lightly
+  trained view reaches that (scan 11's 60-step test view: none above 0.3) and trained surfaces are
+  layers of half-clear splats, so the covered-half depth (what the render shows) is used. Gaps that
+  show the background pick nothing. Not checked against a known size yet.
+- Open questions in the plan, decided without asking: no snapping to markers or pins; holes are
+  filled on a plane only.
