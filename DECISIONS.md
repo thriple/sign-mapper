@@ -1369,5 +1369,19 @@ explains the veil with small splats close to the lens, which fog every other vie
   0 = off. Splats past it are shortened, not removed, every `refine-every` steps, also in the last 5%
   that no longer refines, and in the finished or cancelled splats. It grows with distance, so far
   scenery keeps large splats. The stretch limit alone doesn't do it: 196 stay over 1 m.
-- **Applied to the user's splats without training**: photo views look the same except the sea and sky
-  in the opening, which get gaps. Runs continuing from them, to see the gaps refill, are under way.
+- **Test**: 600 more steps from the user's splats at 320 px, 31 held-out photos (their run had trained on
+  them), gain and offset fitted per photo:
+
+  | | PSNR | SSIM | solid splats over 1 m | longest | over 8:1 |
+  |---|---|---|---|---|---|
+  | off | 18.28 | 0.419 | 522 | 199 m | 51% |
+  | **0.1** | 18.01 | 0.413 | 2 | 1.3 m | 51% |
+  | 0.05 | 17.69 | 0.406 | 0 | 0.6 m | 50% |
+  | 0.1 + stretch-limit 8 | 17.96 | 0.410 | 3 | 1.3 m | 5% |
+
+  Cut without training, the sea and sky in the opening get gaps; after 600 steps they are mostly
+  refilled (a few small dark spots left). A full run from scratch with the limit is not tested.
+- **Chosen: 0.1.** The stretch limit stays off: it removes the thin needles but views from outside the
+  scan look no better. Those stay messy with any of these: no photo covers that side.
+- **The user's run** (RTX 3050, Best): 2,094 s for 30,000 steps, preparing 349 s, photo mismatch 9.5 -> 0.86 px,
+  109 far points. Mean loss by step: 93% of the total drop by 10,000-15,000, 98% by 15,000-20,000.
