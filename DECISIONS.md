@@ -1344,3 +1344,8 @@ explains the veil with small splats close to the lens, which fog every other vie
   the whole rule takes about 140 of 459k on Platform.
 - **Starting splats** are the ones the run starts from, so Train more keeps what an earlier run or a
   Repair holes fill put there, and only stops new haze.
+- **Test** (same runs as above, 1,500 steps, seed 1): kf_0008 is clear again (SSIM 0.126 -> 0.286; 0.277
+  before the points fix); all 33 held-out photos SSIM 0.433 -> 0.438, PSNR 17.68 -> 17.73 dB, the
+  others unchanged within noise. It removed 0-20 splats per refine. Desk (close-up indoor, 1,000
+  steps, on vs off): nothing met the rule, scores the same (SSIM 0.731 both). So it did no harm
+  there, but close-ups of things the depth misses within 50 cm (thin, dark, glossy) are not tested.
