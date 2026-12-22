@@ -533,10 +533,11 @@ impl App {
     }
 
     /// After a fill: Ctrl Z swaps the splats back. Only the latest fill can be undone (its
-    /// splats from before are the ones kept), so older fill steps are dropped.
+    /// splats from before are the ones kept), so older fill steps are dropped, and so are cleanup
+    /// steps, which the fill saved into the splats.
     pub(super) fn fill_record(&mut self) {
-        self.tl.hist.retain(|w| !matches!(w, Who::Fill));
-        self.tl.future.retain(|w| !matches!(w, Who::Fill));
+        self.tl.hist.retain(|w| !matches!(w, Who::Fill | Who::Clean));
+        self.tl.future.retain(|w| !matches!(w, Who::Fill | Who::Clean));
         self.tl.hist.push(Who::Fill);
         self.tl.future.clear();
     }

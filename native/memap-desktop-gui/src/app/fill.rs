@@ -307,8 +307,8 @@ impl App {
         match &self.fill.region {
             Some(r) => {
                 let area = r.area();
-                let side = measure::length(area.sqrt(), self.ms.metric);
-                ui.label(egui::RichText::new(format!("Area about {side} square")).color(MUTED).size(12.0));
+                let area = if self.ms.metric { format!("{area:.2} m²") } else { format!("{:.1} sq ft", area * 10.7639) };
+                ui.label(egui::RichText::new(format!("Area about {area}")).color(MUTED).size(12.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Steps").color(TEXT));
                     ui.add(egui::Slider::new(&mut self.fill.steps, 300..=3000).step_by(100.0));

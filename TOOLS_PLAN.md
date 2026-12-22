@@ -2,6 +2,7 @@
 
 Plan (2026-12-21) for the tool bar buttons that show "coming later" in the window
 (`native/memap-desktop-gui/src/app/view.rs`, `TOOLS`): Measure, Pen plane, Repair holes.
+Status (2026-12-22): all built; what changed from this plan is in DECISIONS.md "2026-12-22: Tool bar tools".
 Build order: Measure, the local-training core, Pen plane, Repair holes. The Pan button stays a hint
 (its tip says middle-drag or Shift-drag; user: "We already have panning with Shift+drag").
 

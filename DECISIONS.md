@@ -1236,3 +1236,32 @@ User: "Just do the whole plan til its done." Built in the plan's order.
   show the background pick nothing. Not checked against a known size yet.
 - Open questions in the plan, decided without asking: no snapping to markers or pins; holes are
   filled on a plane only.
+- **Local training core** (`local.rs`, trainer `LocalContext`), changed from the plan: instead of a
+  per-splat frozen mask in the optimizer and refine, only the region's splats are trained (the
+  splats within 3 cm of the plane inside the outline, plus new seed splats), as their own splat set
+  (`resume-ply` = `project/local/init.ply`). The rest of the scene is fixed context, split by the
+  plane into the camera's side and the far side; each step the trainer renders both
+  (non-differentiable) and layers front + (1 − front alpha)(region + (1 − region alpha)(back +
+  background)). This keeps Brush's optimizer and refine untouched (no frozen bookkeeping across
+  splits and prunes), and nothing outside the region can change: `merge` copies those rows back
+  byte for byte. Exact only for the plane's own sorting (a splat behind the region from one view is
+  always behind it), which is the case for a surface. Loss: per-view masks
+  (`project/local/masks/<frame>.png`, the outline's projection plus a margin, at 1/4 size) through
+  Brush's own mask path, so pixels outside don't count; views that see the plane edge-on or under 30
+  mask pixels are left out. Seeds: a grid on the plane spaced at the nearby splats' median size
+  (4 mm to 5 cm, at most 30,000), flat (0.1 of the spacing thick), 50% opacity, coloured from the
+  nearest splat near the plane (the plan's median photo colour was left out: training fixes colour
+  within a few hundred steps). Depth loss, per-view colour and blur tolerance are off for a fill.
+- **Check** (Platform scan, 1,500-step view, 460k splats): a 0.5 m patch of brick wall cut out
+  (1,780 splats), outlined, filled with 500 steps on 15 views (2,459 seeds, grown to 3,690). In
+  photo 128, inside the patch: coverage 0.84 trained, 0.46 cut, 0.97 filled; colour error against
+  the photo 0.16 trained, 0.12 filled. The fill shows the bricks and graffiti, blurrier than the
+  photo, like the rest of that view. About 10 minutes on this container's CPU renderer.
+- **Pen plane** (`app/fill.rs`, key P) as planned. **Repair holes** (key H): "Show holes" tints
+  pixels the splats cover less than half of (`Req::Holes`, in the renderer; not limited to what the
+  photos saw: the sky shows as a hole where there's no sky sphere). The fill brush's plane comes
+  from picking round the stroke's edge, and the outline is the stroke's convex hull on that plane.
+- A fill saves into `splats.ply` (the first original kept as with cleanup) and keeps the splats
+  from before it in `splats.before-fill.ply`: Ctrl Z swaps the two. Only the latest fill can be
+  undone; a fill saves any cleanup first, so the cleanup steps before it leave the history. The
+  fill's training is not shown live (it would show only the region).
