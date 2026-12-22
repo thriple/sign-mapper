@@ -53,6 +53,15 @@ pub struct RunConfig {
     /// Step to continue from (with `resume-ply`).
     #[arg(long, default_value = "0")]
     pub start_iter: u32,
+    /// Local training: the plane `[nx, ny, nz, d]` (`n · p = d`) the trained region lies on, and
+    /// the fixed splats on each side of it (`context-plus-ply`: `n · p >= d`). Only the starting
+    /// splats (`resume-ply`) are trained; the fixed ones are drawn with them each step.
+    #[arg(long, num_args = 4)]
+    pub context_plane: Option<Vec<f32>>,
+    #[arg(long)]
+    pub context_plus_ply: Option<String>,
+    #[arg(long)]
+    pub context_minus_ply: Option<String>,
 }
 
 #[derive(Clone, Parser, Serialize, Deserialize)]
@@ -243,6 +252,26 @@ pub async fn train_with(
     let mut trainer = SplatTrainer::new_seeded(&settings.train, &device, bounds, settings.run.seed);
     trainer.set_view_cams(view_cams);
     trainer.set_view_count(dataset.train.views.len(), &device);
+    if let (Some(plane), Some(plus), Some(minus)) =
+        (&settings.run.context_plane, &settings.run.context_plus_ply, &settings.run.context_minus_ply)
+    {
+        if plane.len() != 4 {
+            bail!("context-plane needs 4 numbers");
+        }
+        let load = async |path: &str| -> Result<Splats> {
+            let file = tokio::fs::File::open(path)
+                .await
+                .with_context(|| format!("Opening {path}"))?;
+            let msg = brush_serde::load_splat_from_ply(tokio::io::BufReader::new(file), None).await?;
+            Ok(to_init_splats(msg.data, render_mode, &device).with_sh_degree(settings.model.sh_degree))
+        };
+        trainer.set_context(brush_train::train::LocalContext {
+            normal: glam::Vec3::new(plane[0], plane[1], plane[2]),
+            d: plane[3],
+            plus: load(plus).await?,
+            minus: load(minus).await?,
+        });
+    }
 
     let total = settings.train.total_train_iters;
     let units = settings.load.units_per_meter;

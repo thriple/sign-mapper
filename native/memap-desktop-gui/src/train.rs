@@ -19,8 +19,8 @@ pub struct Training {
 
 impl Training {
     /// Trains the dataset in `dataset` (transforms.json) into `out` with `settings` (memap-splat JSON),
-    /// sending the splats to the renderer a few times a second.
-    pub fn start(dataset: PathBuf, out: PathBuf, settings: String, render: Sender<Req>, tx: Sender<Msg>, wake: impl Fn() + Send + 'static) -> Self {
+    /// sending the splats to the renderer a few times a second when `live`.
+    pub fn start(dataset: PathBuf, out: PathBuf, settings: String, live: bool, render: Sender<Req>, tx: Sender<Msg>, wake: impl Fn() + Send + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         std::thread::Builder::new()
@@ -34,7 +34,7 @@ impl Training {
                         let stop = flag.load(Ordering::Relaxed);
                         // On a stop, the last step too: the window records where training got to.
                         if stop || last.elapsed() > Duration::from_millis(300) || p.iter == p.total || p.loss.is_some() {
-                            if last.elapsed() > Duration::from_millis(300) {
+                            if live && last.elapsed() > Duration::from_millis(300) {
                                 let _ = render.send(Req::Set(splats.clone()));
                                 last = Instant::now();
                             }

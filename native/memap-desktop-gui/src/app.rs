@@ -158,6 +158,8 @@ pub struct App {
     crop_drag: Option<(usize, crate::edit::CropBox, Pos2)>,
     // Measure (app/measure.rs).
     ms: measure::Measures,
+    // Pen plane and Repair holes (app/fill.rs).
+    fill: fill::Fill,
 }
 
 impl App {
@@ -226,6 +228,7 @@ impl App {
             brush_through: false,
             crop_drag: None,
             brush_last: None,
+            fill: Default::default(),
             ms: measure::Measures::new(cc.storage.and_then(|s| s.get_string("units")).is_some_and(|u| u == "metric")),
         };
         if let Some(p) = open {
@@ -291,6 +294,7 @@ impl App {
         self.stats = folder.stats();
         self.cams = folder.cameras();
         self.ms.reset(folder.measures());
+        self.fill.clear();
         self.through = None;
         self.last_cam = None;
         self.tl_cam = 0;
@@ -339,6 +343,10 @@ impl App {
     }
 
     fn start_training(&mut self, ctx: &egui::Context, more: Option<(u32, bool, u32)>) {
+        if self.fill.busy() {
+            self.toast(ctx, "A fill is running", "Wait for it or cancel it first", MUTED);
+            return;
+        }
         // Train more starts from the view's splats: with the cleanup in them.
         self.save_cleanup(ctx, false);
         self.clean = None;
@@ -373,7 +381,7 @@ impl App {
         };
         let (tx, rx) = channel();
         let c = ctx.clone();
-        let job = train::Training::start(project.clone(), out.clone(), settings.to_string(), self.render.sender(), tx, move || c.request_repaint());
+        let job = train::Training::start(project.clone(), out.clone(), settings.to_string(), true, self.render.sender(), tx, move || c.request_repaint());
         self.say(format!("Training {} steps, up to {} splats", theme::n((total - from) as u64), theme::splats(max)));
         self.training = Some(Training {
             job,
@@ -472,6 +480,7 @@ impl App {
 
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_cleanup();
+        self.poll_fill(ctx);
         // Pictures and loads from the renderer.
         while let Ok(r) = self.render.rx.try_recv() {
             match r {
@@ -1347,6 +1356,7 @@ fn rounded_outline(r: Rect, rad: f32) -> Vec<Pos2> {
 }
 
 mod clean;
+mod fill;
 mod measure;
 mod points;
 mod timeline;

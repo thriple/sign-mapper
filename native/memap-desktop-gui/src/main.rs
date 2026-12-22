@@ -7,6 +7,8 @@ mod app;
 mod cams;
 mod edit;
 mod gpu;
+mod local;
+mod ply;
 mod project;
 mod theme;
 mod tool;

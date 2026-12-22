@@ -89,7 +89,7 @@ impl App {
     }
 
     /// What's under the pointer (cached while neither the pointer nor the view moves).
-    fn measure_pick(&mut self, view: &Projector, q: Pos2, s: glam::Vec2) -> Option<Vec3> {
+    pub(super) fn measure_pick(&mut self, view: &Projector, q: Pos2, s: glam::Vec2) -> Option<Vec3> {
         let pose = self.view.pose;
         if let Some((p, v, hit)) = self.ms.cache
             && p == q
@@ -101,6 +101,10 @@ impl App {
         let hit = edit::pick(&c.cloud, &c.edits.keep, view, s);
         self.ms.cache = Some((q, pose, hit));
         hit
+    }
+
+    pub(super) fn ms_cache(&self) -> Option<(Pos2, Pose, Option<Vec3>)> {
+        self.ms.cache
     }
 
     pub(super) fn forget_pick(&mut self) {

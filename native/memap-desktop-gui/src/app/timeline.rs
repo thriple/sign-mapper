@@ -51,6 +51,7 @@ enum Who {
     Clean,
     Timeline,
     Measure,
+    Fill,
 }
 
 /// A camera's keyframes before a change.
@@ -531,6 +532,15 @@ impl App {
         self.tl.future.clear();
     }
 
+    /// After a fill: Ctrl Z swaps the splats back. Only the latest fill can be undone (its
+    /// splats from before are the ones kept), so older fill steps are dropped.
+    pub(super) fn fill_record(&mut self) {
+        self.tl.hist.retain(|w| !matches!(w, Who::Fill));
+        self.tl.future.retain(|w| !matches!(w, Who::Fill));
+        self.tl.hist.push(Who::Fill);
+        self.tl.future.clear();
+    }
+
     /// Drops the last [`tl_record`](Self::tl_record) (nothing changed after all).
     fn tl_forget(&mut self) {
         self.tl.undo.pop();
@@ -575,6 +585,11 @@ impl App {
                 self.undo(ctx, redo);
                 if redo { self.tl.hist.push(Who::Clean) } else { self.tl.future.push(Who::Clean) }
                 self.tl.clean_steps = self.clean.as_ref().map_or(0, |c| c.edits.steps());
+            }
+            Some(Who::Fill) => {
+                if self.swap_fill(ctx, redo) {
+                    if redo { self.tl.hist.push(Who::Fill) } else { self.tl.future.push(Who::Fill) }
+                }
             }
             Some(Who::Measure) => {
                 let snap = if redo { self.tl.measure_redo.pop() } else { self.tl.measure_undo.pop() };

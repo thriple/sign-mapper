@@ -16,8 +16,8 @@ const TOOLS: [(&str, &str, Option<Mode>); 8] = [
     ("⛶", "Crop box (C): keep what's inside", Some(Mode::Crop)),
     ("", "Clean brush (B): paint to erase splats", Some(Mode::Brush)),
     ("◑", "Faint & huge splats (F)", Some(Mode::Filter)),
-    ("🔧", "Repair holes (coming later)", None),
-    ("✏", "Pen plane (coming later)", None),
+    ("🔧", "Repair holes (H): paint over a hole to fill it", Some(Mode::Repair)),
+    ("✏", "Pen plane (P): click round a hole, close the shape to fill it", Some(Mode::Pen)),
     ("✋", "Pan: middle-drag or Shift-drag", None),
 ];
 
@@ -106,10 +106,13 @@ impl App {
         self.island(ui, rect, ctx);
         if self.stage == Stage::Viewing {
             self.draw_measures(ui, rect, ctx);
+            self.draw_fill(ui, rect, ctx);
             self.toolbar(ui, rect);
             self.cleanup_panel(ui, rect, ctx);
             let hint = match (self.mode, self.through) {
                 (Mode::Brush, _) => "Paint to delete · Alt brings back · [ ] size · right-drag to look · Ctrl Z undo".into(),
+                (Mode::Pen, _) => "Click points round a hole · click the first point or Enter to close · Backspace takes one back".into(),
+                (Mode::Repair, _) => "Paint over a hole · Shift-drag pans · right-drag to look".into(),
                 (Mode::Measure, _) => "Click two points · drag an end to move it · Delete removes the selected line · Ctrl Z undo".into(),
                 (Mode::Crop, _) => "Drag a dot to move that side · drag elsewhere to turn · Ctrl Z undo".into(),
                 (_, Some(i)) => format!("Viewing {} · I sets a keyframe at {} (or updates the one there) · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
@@ -310,7 +313,7 @@ impl App {
             (i.key_pressed(Key::I), i.key_pressed(Key::Num1), i.key_pressed(Key::Space), shortcut(i, Key::S, false), i.key_pressed(Key::Escape))
         });
         // Cleanup: Ctrl Z undo, Ctrl Shift Z or Ctrl Y redo, M / C / B / F pick a tool (again: Orbit).
-        let (undo, redo, crop, brush, filter, measure) = ctx.input(|i| {
+        let (undo, redo, crop, brush, filter, measure, pen, repair) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             (
                 shortcut(i, Key::Z, false),
@@ -319,6 +322,8 @@ impl App {
                 !cmd && i.key_pressed(Key::B),
                 !cmd && i.key_pressed(Key::F),
                 !cmd && i.key_pressed(Key::M),
+                !cmd && i.key_pressed(Key::P),
+                !cmd && i.key_pressed(Key::H),
             )
         });
         if undo || redo {
@@ -332,7 +337,10 @@ impl App {
         if self.mode == Mode::Measure && self.measure_keys(ctx) {
             return;
         }
-        for (pressed, m) in [(measure, Mode::Measure), (crop, Mode::Crop), (brush, Mode::Brush), (filter, Mode::Filter)] {
+        if self.mode == Mode::Pen && self.pen_keys(ctx) {
+            return;
+        }
+        for (pressed, m) in [(measure, Mode::Measure), (crop, Mode::Crop), (brush, Mode::Brush), (filter, Mode::Filter), (pen, Mode::Pen), (repair, Mode::Repair)] {
             if pressed {
                 self.set_mode(m);
             }

@@ -13,6 +13,8 @@ pub(super) enum Mode {
     Crop,
     Brush,
     Filter,
+    Repair,
+    Pen,
 }
 
 /// Cleanup of the splats being viewed.
@@ -117,6 +119,9 @@ impl App {
         self.brush_last = None;
         self.forget_pick();
         self.mode = if self.mode == mode { Mode::Orbit } else { mode };
+        // Show holes only while repairing.
+        self.render.send(Req::Holes(self.mode == Mode::Repair && self.fill.show_holes));
+        self.redraw = true;
         self.show_mask();
     }
 
@@ -207,6 +212,8 @@ impl App {
         let shift = ctx.input(|i| i.modifiers.shift);
         match self.mode {
             Mode::Measure => self.measure_input(resp, rect, ctx, &view),
+            Mode::Pen => self.pen_input(resp, rect, ctx, &view),
+            Mode::Repair => self.repair_input(ui, resp, rect, ctx, &view),
             Mode::Brush => {
                 // Brush size: [ and ].
                 if !ctx.egui_wants_keyboard_input() {
@@ -360,6 +367,13 @@ impl App {
                         ui.label(egui::RichText::new("MEASURE").size(11.0).color(MUTED).extra_letter_spacing(1.4));
                         ui.add_space(6.0);
                         self.measure_card(ui);
+                        return;
+                    }
+                    if matches!(self.mode, Mode::Pen | Mode::Repair) {
+                        let title = if self.mode == Mode::Pen { "PEN PLANE" } else { "REPAIR HOLES" };
+                        ui.label(egui::RichText::new(title).size(11.0).color(MUTED).extra_letter_spacing(1.4));
+                        ui.add_space(6.0);
+                        self.fill_card(ui, ctx);
                         return;
                     }
                     let title = match self.mode {

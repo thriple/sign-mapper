@@ -16,6 +16,8 @@ pub enum Req {
     Mask(Option<std::sync::Arc<Vec<bool>>>),
     /// The sky sphere drawn behind the splats (an equirectangular JPEG, `project/sky.jpg`), or none.
     Sky(Option<PathBuf>),
+    /// Tint where the splats cover less than half of a pixel (Repair holes' "Show holes").
+    Holes(bool),
     /// Draw a picture; `tag` comes back with it.
     Draw { camera: Camera, size: UVec2, tag: u64 },
     /// Draw one picture for someone else (a video frame); never skipped.
@@ -63,6 +65,7 @@ async fn serve(rx: Receiver<Req>, tx: Sender<Reply>, wake: impl Fn()) {
     let mut full: Option<Splats> = None;
     let mut splats: Option<Splats> = None;
     let mut sky: Option<Sky> = None;
+    let mut holes = false;
     while let Ok(first) = rx.recv() {
         // Take everything queued; only the newest splats, newest mask and newest picture of each
         // tag matter.
@@ -91,6 +94,7 @@ async fn serve(rx: Receiver<Req>, tx: Sender<Reply>, wake: impl Fn()) {
                     splats = Some(s);
                 }
                 Req::Mask(mask) => pending = Some(mask),
+                Req::Holes(on) => holes = on,
                 Req::Sky(path) => {
                     sky = path.and_then(|p| match Sky::load(&p) {
                         Ok(s) => Some(s),
@@ -105,7 +109,7 @@ async fn serve(rx: Receiver<Req>, tx: Sender<Reply>, wake: impl Fn()) {
                         splats = masked(&full, m);
                     }
                     let rgba = match &splats {
-                        Some(s) => draw(s.clone(), &camera, size, sky.as_ref()).await,
+                        Some(s) => draw(s.clone(), &camera, size, sky.as_ref(), false).await,
                         None => empty(&camera, size, sky.as_ref()),
                     };
                     let _ = reply.send(rgba);
@@ -121,7 +125,7 @@ async fn serve(rx: Receiver<Req>, tx: Sender<Reply>, wake: impl Fn()) {
         }
         for (camera, size, _) in draws {
             let rgba = match &splats {
-                Some(s) => draw(s.clone(), &camera, size, sky.as_ref()).await,
+                Some(s) => draw(s.clone(), &camera, size, sky.as_ref(), holes).await,
                 None => empty(&camera, size, sky.as_ref()),
             };
             let _ = tx.send(Reply::Picture { rgba, size });
@@ -153,10 +157,14 @@ fn kept(mut s: Splats, keep: &[bool]) -> Splats {
     s
 }
 
+/// The hole tint (magenta).
+const HOLE: [f32; 3] = [236.0, 72.0, 153.0];
+
 pub const BACKGROUND: Vec3 = Vec3::new(0.043, 0.051, 0.059);
 
-/// Draws [splats] from [camera] as RGBA8, `size.x * size.y * 4` bytes, over the sky if there is one.
-pub async fn draw(splats: Splats, camera: &Camera, size: UVec2, sky: Option<&Sky>) -> Vec<u8> {
+/// Draws [splats] from [camera] as RGBA8, `size.x * size.y * 4` bytes, over the sky if there is one;
+/// with `holes`, pixels the splats cover less than half of are tinted.
+pub async fn draw(splats: Splats, camera: &Camera, size: UVec2, sky: Option<&Sky>, holes: bool) -> Vec<u8> {
     // With a sky: drawn over black, so each pixel is its splats' colour plus how much they cover (alpha).
     let bg = if sky.is_some() { Vec3::ZERO } else { BACKGROUND };
     let (img, _) = render_splats(splats, camera, size, bg, None, TextureMode::Packed).await;
@@ -164,6 +172,17 @@ pub async fn draw(splats: Splats, camera: &Camera, size: UVec2, sky: Option<&Sky
         Some(px) => px.iter().flat_map(|p| p.to_bits().to_le_bytes()).collect(),
         None => vec![0; (size.x * size.y * 4) as usize],
     };
+    if holes {
+        for p in out.chunks_exact_mut(4) {
+            if p[3] < 128 {
+                let k = 0.35 + 0.4 * (1.0 - p[3] as f32 / 128.0);
+                for (c, t) in p.iter_mut().zip(HOLE) {
+                    *c = (*c as f32 * (1.0 - k) + t * k) as u8;
+                }
+                p[3] = p[3].max(128);
+            }
+        }
+    }
     match sky {
         Some(sky) => sky.behind(&mut out, camera, size),
         None => out.chunks_exact_mut(4).for_each(|p| p[3] = 255),

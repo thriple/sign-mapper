@@ -89,6 +89,35 @@ pub struct SplatTrainer {
     view_cams: Vec<(glam::Vec3, f32)>,
     /// (Memap) Per-view colour correction, see [`ViewColor`].
     view_color: Option<ViewColor>,
+    /// (Memap) Local training: fixed splats drawn with the trained ones, see [`LocalContext`].
+    context: Option<LocalContext>,
+}
+
+/// (Memap) Local training trains only the splats of one region (a slab round a plane); the rest of
+/// the scene is fixed and split by that plane. Each step draws the side the camera is on in front
+/// of the trained splats and the other side behind them, so the loss sees the whole picture while
+/// only the region's splats change (and only they are grown or pruned).
+pub struct LocalContext {
+    /// Plane `normal · p = d`; `plus` holds the fixed splats with `normal · p >= d`.
+    pub normal: glam::Vec3,
+    pub d: f32,
+    pub plus: Splats,
+    pub minus: Splats,
+}
+
+/// (Memap) Puts `region` (rendered over black) between the fixed `front` and `back` renders, then
+/// adds the background where nothing covers. All [H, W, 4] with colour premultiplied by alpha.
+fn layer(front: Tensor<3>, region: Tensor<3>, back: Tensor<3>, bg: glam::Vec3) -> Tensor<3> {
+    let rgb = |t: &Tensor<3>| t.clone().slice(s![.., .., 0..3]);
+    let clear = |t: &Tensor<3>| t.clone().slice(s![.., .., 3..4]).neg().add_scalar(1.0);
+    let mid_rgb = rgb(&region) + clear(&region) * rgb(&back);
+    let mid_clear = clear(&region) * clear(&back);
+    let out_rgb = rgb(&front) + clear(&front) * mid_rgb;
+    let out_clear = clear(&front) * mid_clear;
+    let device = front.device();
+    let bg = Tensor::<1>::from_floats([bg.x, bg.y, bg.z], &device).reshape([1, 1, 3]);
+    let out_rgb = out_rgb + out_clear.clone() * bg;
+    Tensor::cat(vec![out_rgb, out_clear.neg().add_scalar(1.0)], 2)
 }
 
 /// (Memap) A learned correction per training photo: three log gains (r, g, b) in linear light,
@@ -253,7 +282,13 @@ impl SplatTrainer {
             rng: rand::rngs::StdRng::seed_from_u64(seed),
             view_cams: Vec::new(),
             view_color: None,
+            context: None,
         }
+    }
+
+    /// (Memap) Local training: see [`LocalContext`].
+    pub fn set_context(&mut self, context: LocalContext) {
+        self.context = Some(context);
     }
 
     /// (Memap) Number of training views, to give each its learned colour correction
@@ -341,11 +376,25 @@ impl SplatTrainer {
             // The splats already carry their 3D-filter floor (set at refine);
             // the render path folds it in. Optimizer/refine work on raw params.
             let render_input = splats.clone();
-            let diff_out = render_splats(render_input, &camera, img_size, background)
+            let region_bg = if self.context.is_some() { glam::Vec3::ZERO } else { background };
+            let diff_out = render_splats(render_input, &camera, img_size, region_bg)
                 .instrument(trace_span!("Forward"))
                 .await;
 
             let pred_image = diff_out.img;
+            let pred_image = match &self.context {
+                Some(cx) => {
+                    let near_plus = cx.normal.dot(camera.position) >= cx.d;
+                    let (front, back) = if near_plus { (&cx.plus, &cx.minus) } else { (&cx.minus, &cx.plus) };
+                    let draw = |s: &Splats| {
+                        brush_render::render_splats(s.clone(), &camera, img_size, glam::Vec3::ZERO, None, brush_render::TextureMode::Float)
+                    };
+                    let (f, _) = draw(front).await;
+                    let (b, _) = draw(back).await;
+                    layer(f, pred_image, b, background)
+                }
+                None => pred_image,
+            };
             let refine_weight_holder = diff_out.refine_weight_holder;
             let visible = diff_out.visible;
             let max_radius = diff_out.max_radius;
