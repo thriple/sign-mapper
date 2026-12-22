@@ -235,7 +235,9 @@ pub async fn train_with(
             .ok_or_else(|| anyhow!("The dataset names no starting splats (ply_file_path)"))?;
         (msg.data, msg.meta.up_axis)
     };
-    let init = to_init_splats(init_data.subsample(max_splats), render_mode, &device)
+    let init_data = init_data.subsample(max_splats);
+    let start = init_data.means.clone();
+    let init = to_init_splats(init_data, render_mode, &device)
         .with_sh_degree(settings.model.sh_degree);
     let up_axis = up_axis.or(Some(dataset.estimate_up()));
 
@@ -251,6 +253,7 @@ pub async fn train_with(
     }
     let mut trainer = SplatTrainer::new_seeded(&settings.train, &device, bounds, settings.run.seed);
     trainer.set_view_cams(view_cams);
+    trainer.set_lens_clearance(&start);
     trainer.set_view_count(dataset.train.views.len(), &device);
     if let (Some(plane), Some(plus), Some(minus)) =
         (&settings.run.context_plane, &settings.run.context_plus_ply, &settings.run.context_minus_ply)

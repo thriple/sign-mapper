@@ -1331,3 +1331,16 @@ points with the moved cameras.
   seeds, not before: 18 small splats within 40 cm of its lens, where no trained photo looks (removing
   them clears it). Not fixed; an option is to drop splats close to the camera path that are clear of
   every scan point.
+
+## 2026-12-22: Haze in front of the lens
+
+User: "clear the near-lens splats. Part of the problem with the platform scan was ... a significant
+amount of lens flare. And lens hazing from the angle of the Sun." The photos around the hazed view
+(kf_0008) show it: those facing the opening have a milky veil, those facing away are clear. Training
+explains the veil with small splats close to the lens, which fog every other view from there.
+- **Rule** (`brush-train/near_lens.rs`, setting `lens-clearance`, 0.5 m, 0 = off): at each refine, a
+  splat within 0.5 m of a training camera and more than 10 cm from every starting splat is removed.
+  The 18 splats that fogged kf_0008 were 16-38 cm from a camera and 10-30 cm from a starting splat;
+  the whole rule takes about 140 of 459k on Platform.
+- **Starting splats** are the ones the run starts from, so Train more keeps what an earlier run or a
+  Repair holes fill put there, and only stops new haze.

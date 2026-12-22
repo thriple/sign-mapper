@@ -131,6 +131,11 @@ pub struct TrainConfig {
     #[arg(long, help_heading = "Training options", default_value = "0.1")]
     pub stretch_weight: f32,
 
+    /// (Memap) Metres around each camera kept clear of splats that are not near a starting splat:
+    /// haze that sun flare in the photos would otherwise leave in front of the lens. 0 turns it off.
+    #[arg(long, help_heading = "Training options", default_value = "0.5")]
+    pub lens_clearance: f32,
+
     /// Base background color (R,G,B) used during training.
     #[arg(
         long,

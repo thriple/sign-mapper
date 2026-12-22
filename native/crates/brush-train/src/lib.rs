@@ -8,6 +8,7 @@ pub mod train;
 
 mod adam_scaled;
 mod multinomial;
+mod near_lens;
 mod quat_vec;
 mod stats;
 

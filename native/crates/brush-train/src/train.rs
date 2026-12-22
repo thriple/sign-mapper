@@ -5,6 +5,7 @@ use crate::{
     config::TrainConfig,
     msg::{RefineStats, TrainStepStats},
     multinomial::multinomial_sample,
+    near_lens::NearLens,
     quat_vec::quaternion_vec_multiply,
     splat_init::bounds_from_pos,
     stats::RefineRecord,
@@ -87,6 +88,8 @@ pub struct SplatTrainer {
     /// Mip-Splatting 3D filter. Empty disables it. The floor itself lives on
     /// the splats (recomputed at each refine), not here.
     view_cams: Vec<(glam::Vec3, f32)>,
+    /// (Memap) Splats to clear from in front of the lenses, see [`NearLens`].
+    near_lens: Option<NearLens>,
     /// (Memap) Per-view colour correction, see [`ViewColor`].
     view_color: Option<ViewColor>,
     /// (Memap) Local training: fixed splats drawn with the trained ones, see [`LocalContext`].
@@ -281,6 +284,7 @@ impl SplatTrainer {
             max_sh_degree: 0,
             rng: rand::rngs::StdRng::seed_from_u64(seed),
             view_cams: Vec::new(),
+            near_lens: None,
             view_color: None,
             context: None,
         }
@@ -317,6 +321,14 @@ impl SplatTrainer {
     /// the Mip-Splatting 3D filter (gated on `config.min_scale_factor > 0`).
     pub fn set_view_cams(&mut self, view_cams: Vec<(glam::Vec3, f32)>) {
         self.view_cams = view_cams;
+    }
+
+    /// (Memap) Keeps the space in front of the cameras clear (`lens-clearance`), except near the
+    /// starting splats at `start` (x, y, z…). Call after [`Self::set_view_cams`].
+    pub fn set_lens_clearance(&mut self, start: &[f32]) {
+        let clearance = self.config.lens_clearance;
+        self.near_lens = (clearance > 0.0)
+            .then(|| NearLens::new(self.view_cams.iter().map(|(c, _)| *c), start, clearance));
     }
 
     pub async fn step(&mut self, batch: SceneBatch, splats: Splats) -> (Splats, TrainStepStats) {
@@ -688,10 +700,22 @@ impl SplatTrainer {
             .await
             .expect("Failed to count non-finite splats") as u32;
 
-        let prune_mask = alpha_mask
+        let mut prune_mask = alpha_mask
             .bool_or(scale_big)
             .bool_or(bound_mask)
             .bool_or(non_finite_mask);
+        if let Some(near) = &self.near_lens {
+            let means = splats
+                .means()
+                .into_data_async()
+                .await
+                .expect("Failed to read splat positions")
+                .try_into_vec::<f32>()
+                .expect("Splat positions are floats");
+            let mask = near.mask(&means);
+            log::info!("near the lens: {}", mask.iter().filter(|m| **m).count());
+            prune_mask = prune_mask.bool_or(Tensor::from_data(TensorData::from(mask.as_slice()), &device));
+        }
 
         let (mut splats, refiner, pruned_count) =
             prune_points(splats, &mut optim, refiner, prune_mask).await;
