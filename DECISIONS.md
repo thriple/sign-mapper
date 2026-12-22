@@ -1315,4 +1315,19 @@ points with the moved cameras.
 - **Markers as a check** (spread of repeat sightings, never used by photo alignment): Desk 2.2 / 0.6 ->
   1.0 / 0.3 cm; Scan 15 1.09 -> 0.75 cm; corner scan (5 markers) 0.86 -> 1.08 cm, slightly worse
   (the refine it is compared with is itself tied to the markers).
-- **Splats**: trained both ways on Platform; results below.
+- **Splats** (Platform, 1,500 steps, 320 px, every 8th photo held out, no learned matching, two seeds;
+  scored with brightness matched per photo, since the trainer's own held-out score, about 10 dB
+  here, isn't usable on scans with this much exposure change):
+
+  | | before (seed 1 / 2) | with the fix |
+  |---|---|---|
+  | floating splats (seen through in 2+ keyframes) | 9.1 / 9.1% | 4.7 / 4.8% |
+  | solid splats' distance from measured depth | 7.6 / 7.9 cm | 5.1 / 5.2 cm |
+  | SSIM | 0.413 / 0.411 | 0.433 / 0.438 |
+  | PSNR | 17.53 / 17.58 | 17.68 / 17.88 dB |
+  | splats within 20 cm of a camera | 1346 / 1254 | 195 / 215 |
+
+  26-27 of 33 photos better on SSIM. One held-out view (kf_0008) was hazed over with the fix in both
+  seeds, not before: 18 small splats within 40 cm of its lens, where no trained photo looks (removing
+  them clears it). Not fixed; an option is to drop splats close to the camera path that are clear of
+  every scan point.
