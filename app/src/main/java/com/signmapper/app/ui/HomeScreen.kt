@@ -108,6 +108,10 @@ fun HomeScreen(
     LaunchedEffect(AppState.thumbsVersion, reload) {
         docs = withContext(Dispatchers.IO) { store.list() }
     }
+    // Older photos' thumbnails, redrawn with the current label layout (once).
+    LaunchedEffect(Unit) {
+        if (withContext(Dispatchers.IO) { runCatching { store.refreshThumbs() }.getOrDefault(false) }) AppState.thumbsVersion++
+    }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         // App name with the build number (the GitHub build that made this APK), to tell installs apart.

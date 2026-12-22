@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title></title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; font-family: system-ui, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+  canvas.drag { cursor: grabbing; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; padding: 10px 14px; color: #eee; font-size: 14px;
+    background: linear-gradient(#000c, #0000); pointer-events: none; display: flex; gap: 12px; }
+  #bar b { font-weight: 600; }
+  #hint { opacity: .7; margin-left: auto; }
+  #fit { position: fixed; right: 14px; bottom: 14px; padding: 8px 14px; border: 0; border-radius: 18px;
+    background: #222d; color: #eee; font-size: 14px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="bar"><b id="title"></b><span id="hint">Pinch or scroll to zoom · drag to move</span></div>
+<button id="fit">Fit</button>
+<script>
+/*MEMAP_PHOTO*/
+
+// Marks drawn like the Memap app (render/MarkRenderer.kt) and labels placed like
+// export/LabelLayout.kt: keep the two in step.
+const W = DATA.width, H = DATA.height, U = Math.max(W, H) / 1000;
+const FONT = 'bold {s}px Roboto, "Helvetica Neue", Arial, sans-serif';
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+document.getElementById('title').textContent = DATA.title;
+const img = new Image();
+let scale = 0, ox = 0, oy = 0, fit = 1;
+
+function font(size) { ctx.font = FONT.replace('{s}', size); }
+function measure(t, size) { font(size); return ctx.measureText(t).width; }
+
+// Label lines at unit u: notes wrapped at DATA.wrap × the main size.
+function lines(m, u) {
+  const max = DATA.wrap * 34 * u, out = [];
+  for (const [text, size, wrap] of m.lines) {
+    const s = size * u;
+    if (!wrap || measure(text, s) <= max) { out.push([text, s]); continue; }
+    let cur = '';
+    for (const word of text.split(' ').filter(w => w)) {
+      const next = cur ? cur + ' ' + word : word;
+      if (cur && measure(next, s) > max) { out.push([cur, s]); cur = word; } else cur = next;
+    }
+    if (cur) out.push([cur, s]);
+  }
+  return out;
+}
+function block(ls) {
+  let w = 0, h = 0;
+  for (const [t, s] of ls) { w = Math.max(w, measure(t, s)); h += s * 1.15; }
+  return [w, h];
+}
+
+// ---- Layout (export/LabelLayout.kt) ----
+const SCALES = [1, 0.8, 0.65];
+function segments(m) {
+  if (m.shape === 'LINE') return [[m.x1, m.y1, m.x2, m.y2]];
+  if (m.shape === 'BOX') return [[m.x1, m.y1, m.x2, m.y1], [m.x2, m.y1, m.x2, m.y2], [m.x2, m.y2, m.x1, m.y2], [m.x1, m.y2, m.x1, m.y1]];
+  return [];
+}
+function segHits(s, l, t, r, b) {
+  if (r <= l || b <= t) return false;
+  let lo = 0, hi = 1;
+  const dx = s[2] - s[0], dy = s[3] - s[1];
+  const p = [-dx, dx, -dy, dy], q = [s[0] - l, r - s[0], s[1] - t, b - s[1]];
+  for (let k = 0; k < 4; k++) {
+    if (p[k] === 0) { if (q[k] < 0) return false; }
+    else {
+      const u = q[k] / p[k];
+      if (p[k] < 0) lo = Math.max(lo, u); else hi = Math.min(hi, u);
+      if (lo > hi) return false;
+    }
+  }
+  return true;
+}
+function rectDist(l, t, r, b, x, y) {
+  const dx = Math.max(l - x, 0, x - r), dy = Math.max(t - y, 0, y - b);
+  return Math.hypot(dx, dy);
+}
+function ring(out, ax, ay, w, h, gap, base) {
+  const dirs = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+  for (let k = 1; k <= 4; k++) dirs.forEach((v, d) => {
+    out.push([ax + v[0] * (w / 2 + gap + k * h * 1.4), ay + v[1] * (h / 2 + gap + k * h * 1.4), ax, ay, base + k * 6 + (d % 2)]);
+  });
+}
+function candidates(m, w, h, gap) {
+  const out = [];
+  if (m.shape === 'LINE') {
+    const dx = m.x2 - m.x1, dy = m.y2 - m.y1, len = Math.max(Math.hypot(dx, dy), 1);
+    let nx = -dy / len, ny = dx / len;
+    if (ny > 0 || (Math.abs(ny) < 1e-3 && nx < 0)) { nx = -nx; ny = -ny; }
+    const reach = Math.abs(nx) * w / 2 + Math.abs(ny) * h / 2;
+    const step = Math.abs(nx) * w + Math.abs(ny) * h + gap;
+    for (const t of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+      const ax = m.x1 + dx * t, ay = m.y1 + dy * t;
+      for (let side = 0; side < 2; side++) {
+        const sg = side === 0 ? 1 : -1;
+        for (let level = 0; level < 4; level++) {
+          const off = gap + reach + level * step;
+          out.push([ax + sg * nx * off, ay + sg * ny * off, ax, ay, Math.abs(t - 0.5) * 8 + side * 2 + level * 6]);
+        }
+      }
+    }
+    ring(out, m.x1 + dx / 2, m.y1 + dy / 2, w, h, gap, 10);
+  } else if (m.shape === 'BOX') {
+    const l = Math.min(m.x1, m.x2), r = Math.max(m.x1, m.x2), t = Math.min(m.y1, m.y2), b = Math.max(m.y1, m.y2);
+    const cx = (l + r) / 2, cy = (t + b) / 2;
+    for (let level = 0; level < 4; level++) {
+      const up = t - gap - h / 2 - level * (h + gap), down = b + gap + h / 2 + level * (h + gap), p = level * 6;
+      out.push([cx, up, cx, t, p], [l + w / 2, up, l + w / 2, t, p + 2], [r - w / 2, up, r - w / 2, t, p + 2], [cx, down, cx, b, p + 1]);
+    }
+    out.push([cx, t + gap + h / 2, cx, t, 2], [cx, b - gap - h / 2, cx, b, 3], [l - gap - w / 2, cy, l, cy, 3], [r + gap + w / 2, cy, r, cy, 3]);
+    ring(out, cx, t, w, h, gap, 12);
+  }
+  return out;
+}
+function conflicts(l, t, r, b, self, placed, segs) {
+  const area = Math.max((r - l) * (b - t), 1e-3);
+  const inside = Math.max(0, Math.min(r, W) - Math.max(l, 0)) * Math.max(0, Math.min(b, H) - Math.max(t, 0));
+  let cost = (1 - inside / area) * 200;
+  for (const p of placed) {
+    const ix = Math.min(r, p.r) - Math.max(l, p.l), iy = Math.min(b, p.b) - Math.max(t, p.t);
+    if (ix > 0 && iy > 0) cost += 60 + ix * iy / area * 300;
+  }
+  const mg = Math.min(r - l, b - t) * 0.1;
+  segs.forEach((ss, j) => { for (const s of ss) if (segHits(s, l + mg, t + mg, r - mg, b - mg)) cost += j === self ? 40 : 25; });
+  return cost;
+}
+function layout(items, gap) {
+  const out = items.map(() => null), placed = [], segs = DATA.marks.map(segments);
+  items.forEach((it, i) => {
+    if (DATA.marks[i].shape !== 'TEXT' || !it.w) return;
+    const m = DATA.marks[i];
+    const p = { l: m.x1 - it.w / 2, t: m.y1 - it.h / 2, r: m.x1 + it.w / 2, b: m.y1 + it.h / 2, s: 1 };
+    out[i] = p; placed.push(p);
+  });
+  items.forEach((it, i) => {
+    const m = DATA.marks[i];
+    if (m.shape === 'TEXT' || !it.w) return;
+    let best = null, bestCost = Infinity;
+    for (const s of SCALES) {
+      const w = it.w * s, h = it.h * s, shrink = (1 - s) * 30;
+      for (const c of candidates(m, w, h, gap)) {
+        const base = c[4] + shrink;
+        if (base >= bestCost) continue;
+        const l = c[0] - w / 2, t = c[1] - h / 2;
+        const dist = rectDist(l, t, l + w, t + h, c[2], c[3]), far = dist > gap * 1.6;
+        let cost = base + conflicts(l, t, l + w, t + h, i, placed, segs);
+        // A leader: short, and not through other labels.
+        if (far && cost < bestCost) {
+          const sx = Math.min(Math.max(c[2], l), l + w), sy = Math.min(Math.max(c[3], t), t + h);
+          cost += dist / h * 2;
+          for (const p of placed) if (segHits([sx, sy, c[2], c[3]], p.l, p.t, p.r, p.b)) cost += 20;
+        }
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = { l, t, r: l + w, b: t + h, s, ax: far ? c[2] : null, ay: far ? c[3] : null };
+        }
+      }
+    }
+    out[i] = best;
+    if (best) placed.push(best);
+  });
+  return out;
+}
+
+// ---- Drawing (render/MarkRenderer.kt) ----
+let laidK = -1, laid = [];
+function placedFor(k) {
+  if (Math.abs(k - laidK) < 1e-4) return laid;
+  const u = U * k;
+  const items = DATA.marks.map(m => {
+    const ls = lines(m, u);
+    if (!ls.length) return { w: 0, h: 0 };
+    const [w, h] = block(ls);
+    return { w, h };
+  });
+  laid = layout(items, 10 * u); laidK = k;
+  return laid;
+}
+function strokeLine(x1, y1, x2, y2) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+function drawShape(m, u) {
+  if (m.shape === 'TEXT') return;
+  const w = 4 * u;
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.strokeStyle = pass === 0 ? m.halo : m.color;
+    ctx.lineWidth = pass === 0 ? w + 3 * u : w;
+    if (m.shape === 'BOX') {
+      ctx.strokeRect(Math.min(m.x1, m.x2), Math.min(m.y1, m.y2), Math.abs(m.x2 - m.x1), Math.abs(m.y2 - m.y1));
+    } else {
+      strokeLine(m.x1, m.y1, m.x2, m.y2);
+      const dx = m.x2 - m.x1, dy = m.y2 - m.y1, len = Math.max(Math.hypot(dx, dy), 1);
+      const tx = -dy / len * 14 * u, ty = dx / len * 14 * u;
+      strokeLine(m.x1 - tx, m.y1 - ty, m.x1 + tx, m.y1 + ty);
+      strokeLine(m.x2 - tx, m.y2 - ty, m.x2 + tx, m.y2 + ty);
+    }
+  }
+}
+function drawLeader(m, p, u) {
+  if (p.ax == null) return;
+  const sx = Math.min(Math.max(p.ax, p.l), p.r), sy = Math.min(Math.max(p.ay, p.t), p.b);
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.strokeStyle = pass === 0 ? m.halo : m.color;
+    ctx.lineWidth = pass === 0 ? 4.5 * u : 2 * u;
+    strokeLine(sx, sy, p.ax, p.ay);
+  }
+  ctx.fillStyle = m.color;
+  ctx.beginPath(); ctx.arc(p.ax, p.ay, 4 * u, 0, Math.PI * 2); ctx.fill();
+}
+function drawLabel(m, p, u) {
+  const ls = lines(m, u * p.s), cx = (p.l + p.r) / 2;
+  let y = p.t;
+  ctx.textAlign = 'center';
+  for (const [t, s] of ls) {
+    y += s * 1.15;
+    const base = y - s * 0.25;
+    font(s);
+    ctx.lineWidth = s * 0.16;
+    ctx.strokeStyle = m.halo;
+    ctx.strokeText(t, cx, base);
+    ctx.fillStyle = m.color;
+    ctx.fillText(t, cx, base);
+  }
+}
+
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#111';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!img.complete || !scale) return;
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, W, H);
+  // Zoomed in past the fit, labels and lines keep their size on screen.
+  const k = Math.min(1, fit / scale), u = U * k;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const placed = placedFor(k);
+  DATA.marks.forEach(m => drawShape(m, u));
+  DATA.marks.forEach((m, i) => placed[i] && drawLeader(m, placed[i], u));
+  DATA.marks.forEach((m, i) => placed[i] && drawLabel(m, placed[i], u));
+}
+let queued = false;
+function redraw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } }
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+  const was = fit;
+  fit = Math.min(innerWidth / W, innerHeight / H);
+  if (!scale || scale === was) fitView(); else redraw();
+}
+function fitView() {
+  scale = fit;
+  ox = (innerWidth - W * scale) / 2;
+  oy = (innerHeight - H * scale) / 2;
+  redraw();
+}
+function zoomAt(x, y, z) {
+  const ns = Math.min(Math.max(scale * z, fit * 0.5), fit * 25);
+  ox = x - (x - ox) * ns / scale;
+  oy = y - (y - oy) * ns / scale;
+  scale = ns;
+  redraw();
+}
+
+// Mouse and touch: drag to move, pinch or wheel to zoom, double-tap to zoom in or back.
+const pts = new Map();
+let lastTap = 0, pinch = null;
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId, [e.clientX, e.clientY]);
+  canvas.classList.add('drag');
+  if (pts.size === 1) {
+    const now = Date.now();
+    if (now - lastTap < 300) { if (scale > fit * 1.05) fitView(); else zoomAt(e.clientX, e.clientY, 3); lastTap = 0; }
+    else lastTap = now;
+  }
+  pinch = null;
+});
+canvas.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  const [px, py] = pts.get(e.pointerId);
+  pts.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pts.size === 1) { ox += e.clientX - px; oy += e.clientY - py; redraw(); return; }
+  const [a, b] = [...pts.values()];
+  const d = Math.hypot(a[0] - b[0], a[1] - b[1]), cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
+  if (pinch) { ox += cx - pinch.cx; oy += cy - pinch.cy; zoomAt(cx, cy, d / pinch.d); }
+  pinch = { d, cx, cy };
+});
+function up(e) { pts.delete(e.pointerId); pinch = null; if (!pts.size) canvas.classList.remove('drag'); }
+canvas.addEventListener('pointerup', up);
+canvas.addEventListener('pointercancel', up);
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+document.getElementById('fit').onclick = fitView;
+addEventListener('resize', resize);
+img.onload = () => { resize(); fitView(); };
+img.src = DATA.img;
+resize();
+</script>
+</body>
+</html>

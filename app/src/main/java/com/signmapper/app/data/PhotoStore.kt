@@ -152,6 +152,25 @@ class PhotoStore(private val context: Context) {
         thumb.recycle()
     }
 
+    /**
+     * Redraws the thumbnails of marked photos once after the label drawing changes ([THUMB_STYLE]):
+     * marks are kept as data, so old photos get the new layout, but their list pictures were saved.
+     * Returns whether any changed.
+     */
+    fun refreshThumbs(): Boolean {
+        val stamp = File(root, "thumb-style")
+        if (stamp.exists() && stamp.readText().trim() == THUMB_STYLE.toString()) return false
+        var any = false
+        for (doc in list()) {
+            if (doc.marks.isEmpty()) continue
+            val full = loadBitmap(doc.id) ?: continue
+            runCatching { writeThumb(doc, full) }.onSuccess { any = true }
+            full.recycle()
+        }
+        stamp.writeText(THUMB_STYLE.toString())
+        return any
+    }
+
     /** The photo with its marks drawn in, at full size. */
     fun renderMarked(doc: PhotoDoc): Bitmap {
         val bmp = BitmapFactory.decodeFile(photoFile(doc.id).path, BitmapFactory.Options().apply { inMutable = true })
@@ -194,5 +213,7 @@ class PhotoStore(private val context: Context) {
     companion object {
         const val MAX_EDGE = 4096
         const val THUMB_EDGE = 480
+        /** Bumped when marks draw differently, so saved thumbnails are redrawn ([refreshThumbs]). */
+        const val THUMB_STYLE = 2
     }
 }

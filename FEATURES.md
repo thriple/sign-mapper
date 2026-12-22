@@ -19,6 +19,8 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] 8 high-contrast colour presets; each mark keeps its own colour; the last colour is remembered.
 - [x] Labels and lines get a black or white outline (whichever contrasts) so they read on busy backgrounds.
 - [x] Label sizes scale with the photo, so they look the same on any resolution.
+- [ ] Labels stay apart (built 2026-12-22, untested on the phone): zoomed in, labels and lines keep their size on screen; crowded labels move, shrink a little and get a leader line to their mark; notes wrap. Old photos too (thumbnails redrawn once).
+- [ ] Share as a zoomable web page (built 2026-12-22, untested on the phone): Share › Web page; anyone can pinch-zoom it and the labels stay apart.
 
 ### Numbers
 - [x] **Speak** button: Google voice typing (works offline on Pixel), up to 5 alternatives, first one with a number wins.

@@ -1265,3 +1265,29 @@ User: "Just do the whole plan til its done." Built in the plan's order.
   from before it in `splats.before-fill.ply`: Ctrl Z swaps the two. Only the latest fill can be
   undone; a fill saves any cleanup first, so the cleanup steps before it leave the history. The
   fill's training is not shown live (it would show only the region).
+
+## 2026-12-22: Photo labels that stay apart, zoomable web page
+
+User (with a screenshot of a truck: eight close vertical lines whose labels pile up): labels should
+scale with zoom, resize and move so they don't overlap, wrap long text, work on old photos, and be
+shareable as a web page others can zoom.
+- **Zoom**: in the editor, past the fit, labels, lines and ticks are drawn at `k` = fit / zoom of
+  their size (`MarkRenderer.draw(…, k)`), so they keep their size on screen and crowded labels
+  have room. At the fit and in exported pictures and thumbnails, sizes are as before.
+- **Layout** (`export/LabelLayout.kt`, pure; `LabelLayoutTest`): text marks stay where they were
+  put; every other label tries spots beside its line at 5 points along it, both sides, 4 steps out,
+  round a box, and a ring further out, at full size, 80% and 65%, and takes the cheapest: overlap
+  with placed labels, crossing other marks' lines, leaving the photo, distance from the best spot,
+  shrinking, and a leader's length and the labels it crosses. A label put away from its mark gets a
+  thin leader line to a dot on the mark. Greedy, in the marks' order: no global optimum, but on the
+  truck-like test (8 lines 140 px apart on a 3000 px photo, two noted lines, a text) no labels
+  overlap at the fit (checked in the web page).
+- **Wrapping**: notes wrap by word at 7 × the main text size (`MarkRenderer.WRAP`).
+- **Old photos**: marks are stored as data and laid out when drawn, so they get all of this; the
+  home screen's saved thumbnails are redrawn once (`PhotoStore.refreshThumbs`, `THUMB_STYLE` stamp
+  in `files/photos/thumb-style`). Pictures already exported stay as they were.
+- **Web page** (Share › Web page (zoomable); `export/PhotoHtml.kt` + `assets/photo/photo.html`): one
+  self-contained HTML file with the photo (the saved JPEG, base64) and the marks as data (label text
+  already formatted by the app), drawn in the browser with a JavaScript copy of the layout, same
+  zoom rule. Pinch, wheel, drag, double-tap, Fit. The two layout copies must be kept in step.
+  Share › Picture (JPEG) is the old share.

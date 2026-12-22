@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -87,6 +89,7 @@ import com.signmapper.app.data.PhotoDoc
 import com.signmapper.app.data.PhotoStore
 import com.signmapper.app.data.Shape
 import com.signmapper.app.measure.Measure
+import com.signmapper.app.export.PhotoHtml
 import com.signmapper.app.render.MarkRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -120,6 +123,13 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var scale by remember { mutableFloatStateOf(0f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    // Zoomed in past the fit, labels and lines keep their size on screen (so crowded labels come apart).
+    fun zoomK(): Float {
+        val b = bitmap ?: return 1f
+        if (scale == 0f || viewSize.width == 0 || viewSize.height == 0) return 1f
+        val fit = min(viewSize.width.toFloat() / b.width, viewSize.height.toFloat() / b.height)
+        return min(1f, fit / scale)
+    }
     var speechTarget by remember { mutableStateOf<Pair<String, SpeechTarget>?>(null) }
     var voiceNonce by remember { mutableIntStateOf(0) }
 
@@ -152,7 +162,7 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
         var t = min(m.y1, m.y2)
         var r = max(m.x1, m.x2)
         var b = max(m.y1, m.y2)
-        MarkRenderer.labelBounds(d, m, true)?.let { lb ->
+        MarkRenderer.labelBounds(d, m, selectedId, zoomK())?.let { lb ->
             l = min(l, lb.left); t = min(t, lb.top); r = max(r, lb.right); b = max(b, lb.bottom)
         }
         val margin = with(density) { 16.dp.toPx() }
@@ -280,6 +290,39 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
         }
     }
 
+    // A web page of the photo and its marks: whoever opens it can zoom in and the labels stay apart.
+    fun shareWebPage() {
+        val d = doc ?: return
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val template = context.assets.open("photo/photo.html").bufferedReader().use { it.readText() }
+                    val marks = d.marks.map { m ->
+                        PhotoHtml.Mark(m.shape.name, m.x1, m.y1, m.x2, m.y2, m.color, MarkRenderer.haloColor(m.color), MarkRenderer.labelLines(m))
+                    }
+                    val title = "Memap photo " + java.text.SimpleDateFormat("MMM d, yyyy h:mm a", java.util.Locale.US).format(java.util.Date(d.created))
+                    val html = PhotoHtml.build(template, title, store.photoFile(d.id).readBytes(), d.width, d.height, marks)
+                    val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+                    dir.listFiles()?.forEach { it.delete() }
+                    val f = File(dir, "Memap_${System.currentTimeMillis()}.html")
+                    f.writeText(html)
+                    FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+                }
+            }
+            result.onSuccess { uri ->
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/html"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(send, "Share zoomable web page"))
+            }.onFailure {
+                Toast.makeText(context, "Export failed: ${it.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    var shareMenu by remember { mutableStateOf(false) }
+
     BackHandler {
         if (selectedId != null) selectedId = null else onBack()
     }
@@ -292,7 +335,13 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onNewPhoto) { Icon(Icons.Filled.AddAPhoto, "Next photo", tint = Color.White) }
-            IconButton(onClick = { export(share = true) }) { Icon(Icons.Filled.Share, "Share", tint = Color.White) }
+            Box {
+                IconButton(onClick = { shareMenu = true }) { Icon(Icons.Filled.Share, "Share", tint = Color.White) }
+                DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
+                    DropdownMenuItem(text = { Text("Picture (JPEG)") }, onClick = { shareMenu = false; export(share = true) })
+                    DropdownMenuItem(text = { Text("Web page (zoomable)") }, onClick = { shareMenu = false; shareWebPage() })
+                }
+            }
             IconButton(onClick = { export(share = false) }) { Icon(Icons.Filled.Download, "Save to gallery", tint = Color.White) }
         }
 
@@ -318,7 +367,7 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
                                 MarkRenderer.handlePoints(m).indexOfFirst { (x, y) -> hypot(x - start.x, y - start.y) < tol * 1.3f }
                                     .takeIf { it >= 0 }
                             }
-                            val hit = hitMark(d0, start, tol, selectedId)
+                            val hit = hitMark(d0, start, tol, selectedId, zoomK())
                             val grabbed: Mark? = when {
                                 handle != null -> sel
                                 tool == Tool.MOVE || tool == Tool.TEXT -> hit
@@ -444,7 +493,7 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
                     nc.translate(offset.x, offset.y)
                     nc.scale(scale, scale)
                     nc.drawBitmap(b, 0f, 0f, bitmapPaint)
-                    MarkRenderer.draw(nc, d, selectedId, handleR)
+                    MarkRenderer.draw(nc, d, selectedId, handleR, zoomK())
                     nc.restore()
                 }
             }
@@ -522,10 +571,10 @@ private fun distToSegment(px: Float, py: Float, x1: Float, y1: Float, x2: Float,
 }
 
 /** The top-most mark under [p]: lines, box edges and labels first, then box insides. */
-private fun hitMark(d: PhotoDoc, p: Offset, tol: Float, selectedId: String?): Mark? {
+private fun hitMark(d: PhotoDoc, p: Offset, tol: Float, selectedId: String?, k: Float): Mark? {
     val top = d.marks.reversed()
     top.firstOrNull { m ->
-        val label = MarkRenderer.labelBounds(d, m, m.id == selectedId)
+        val label = MarkRenderer.labelBounds(d, m, selectedId, k)
         if (label != null && label.left - tol / 2 <= p.x && p.x <= label.right + tol / 2 &&
             label.top - tol / 2 <= p.y && p.y <= label.bottom + tol / 2
         ) return@firstOrNull true
