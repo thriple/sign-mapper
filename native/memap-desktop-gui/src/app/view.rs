@@ -11,7 +11,7 @@ const AXES: [(Vec3, &str, Color32); 3] = [
 /// Tool bar: icon, tip, and the tool it picks (None: not a tool of its own). An empty icon is drawn
 /// ([eraser_icon]): the bundled fonts have no eraser.
 const TOOLS: [(&str, &str, Option<Mode>); 8] = [
-    ("⟲", "Orbit: drag to turn, right-drag to look, wheel to zoom, WASD to fly", Some(Mode::Orbit)),
+    ("⟲", "Orbit: drag to turn, right-drag to look, wheel to zoom, WASD to fly, R for the starting view", Some(Mode::Orbit)),
     ("📏", "Measure (M): click two points for the length between them", Some(Mode::Measure)),
     ("⛶", "Crop box (C): keep what's inside", Some(Mode::Crop)),
     ("", "Clean brush (B): paint to erase splats", Some(Mode::Brush)),
@@ -116,7 +116,7 @@ impl App {
                 (Mode::Measure, _) => "Click two points · drag an end to move it · Delete removes the selected line · Ctrl Z undo".into(),
                 (Mode::Crop, _) => "Drag a dot to move that side · drag elsewhere to turn · Ctrl Z undo".into(),
                 (_, Some(i)) => format!("Viewing {} · I sets a keyframe at {} (or updates the one there) · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
-                _ => "Drag to turn · right-drag to look · wheel to zoom · WASD QE to fly · Shift faster".into(),
+                _ => "Drag to turn · right-drag to look · wheel to zoom · WASD QE to fly · Shift faster · R back to the start".into(),
             };
             let galley = painter.layout_no_wrap(hint, FontId::monospace(11.0), MUTED);
             let at = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 20.0), galley.size() + vec2(20.0, 8.0));
@@ -328,6 +328,9 @@ impl App {
         });
         if undo || redo {
             self.undo_any(ctx, redo);
+        }
+        if ctx.input(|i| !i.modifiers.command && i.key_pressed(Key::R)) {
+            self.start_view();
         }
         // Timeline keys (arrows, Home/End, [ ] and Delete) when no cleanup tool is open: the brush
         // uses [ ] for its size.

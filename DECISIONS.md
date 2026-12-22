@@ -1349,3 +1349,12 @@ explains the veil with small splats close to the lens, which fog every other vie
   others unchanged within noise. It removed 0-20 splats per refine. Desk (close-up indoor, 1,000
   steps, on vs off): nothing met the rule, scores the same (SSIM 0.731 both). So it did no harm
   there, but close-ups of things the depth misses within 50 cm (thin, dark, glossy) are not tested.
+
+## 2026-12-22: The window opens from a photo's position
+
+- On the user's Best run of Platform (30,000 steps, 1M splats) long spikes filled the view and it took
+  a minute to find the middle: the window opened from outside the scan, a side training never checks.
+- It now opens from the photo looking across the most of the scan (the scan's middle farthest ahead of
+  it), turning round a point at that distance. R goes back there. Views without `transforms.json`
+  open from outside as before.
+- The spikes themselves are being looked into (short test runs here have none over 0.7 m).

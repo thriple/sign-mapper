@@ -71,6 +71,22 @@ impl View {
         pose.pos = (center - pose.forward() * dist).into();
         Self { pose, dist }
     }
+    /// From where a photo was taken: the one looking across the most of the scan (its middle farthest
+    /// ahead). Training only checks the splats from the photos' side, so from outside the scan long
+    /// ones can hide everything.
+    pub fn from_photo(transforms: &serde_json::Value, center: Vec3) -> Option<Self> {
+        let photos = transforms["frames"].as_array()?.iter().filter_map(|f| {
+            let m = |r: usize, c: usize| f["transform_matrix"][r][c].as_f64().map(|v| v as f32);
+            // OpenGL camera: looks down its -z.
+            let pos = Vec3::new(m(0, 3)?, m(1, 3)?, m(2, 3)?);
+            let fwd = -Vec3::new(m(0, 2)?, m(1, 2)?, m(2, 2)?);
+            Some((pos, fwd, (center - pos).dot(fwd)))
+        });
+        let (pos, fwd, ahead) = photos.max_by(|a, b| a.2.total_cmp(&b.2))?;
+        let mut pose = Pose { pos: pos.into(), yaw: 0.0, pitch: 0.0, lens: 24.0 };
+        pose.look_along(fwd);
+        Some(Self { pose, dist: ahead.max(0.5) })
+    }
     pub fn pivot(&self) -> Vec3 {
         self.pose.position() + self.pose.forward() * self.dist
     }
@@ -280,6 +296,18 @@ mod tests {
 
     fn pose(x: f32, yaw: f32) -> Pose {
         Pose { pos: [x, 0.0, 0.0], yaw, pitch: 0.0, lens: 24.0 }
+    }
+
+    #[test]
+    fn starts_from_the_photo_facing_the_middle() {
+        // At z = 4: one photo looks at the middle (down -z), one away from it.
+        let t = serde_json::json!({"frames": [
+            {"transform_matrix": [[-1, 0, 0, 0], [0, 1, 0, 1], [0, 0, -1, 4], [0, 0, 0, 1]]},
+            {"transform_matrix": [[1, 0, 0, 0], [0, 1, 0, 1], [0, 0, 1, 4], [0, 0, 0, 1]]}]});
+        let v = View::from_photo(&t, Vec3::new(0.0, 1.0, 0.0)).unwrap();
+        assert_eq!(v.pose.pos, [0.0, 1.0, 4.0]);
+        assert!(v.pivot().distance(Vec3::new(0.0, 1.0, 0.0)) < 1e-4);
+        assert!(View::from_photo(&serde_json::json!({}), Vec3::ZERO).is_none());
     }
 
     #[test]

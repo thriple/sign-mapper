@@ -478,6 +478,14 @@ impl App {
         }
     }
 
+    /// Back to the starting view: from one of the scan's photos, or from outside without any.
+    fn start_view(&mut self) {
+        let photos = self.folder.as_ref().and_then(|f| crate::project::read_json::<serde_json::Value>(&f.project().join("transforms.json")));
+        self.view = photos.and_then(|t| View::from_photo(&t, self.center)).unwrap_or_else(|| View::around(self.center, self.radius));
+        self.through = None;
+        self.redraw = true;
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_cleanup();
         self.poll_fill(ctx);
@@ -496,7 +504,7 @@ impl App {
                     self.center = center;
                     self.radius = radius;
                     if self.reset_view {
-                        self.view = View::around(center, radius);
+                        self.start_view();
                         self.reset_view = false;
                     }
                     self.redraw = true;
