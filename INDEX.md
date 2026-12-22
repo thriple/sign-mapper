@@ -68,7 +68,7 @@ All app code is under `app/src/main/java/com/signmapper/app/` (shortened to `…
 | Where | What |
 |---|---|
 | `files/photos/<id>/photo.jpg` | The imported photo, upright, at most 4096 px. |
-| `files/photos/<id>/doc.json` | `{id, created, width, height, marks: [{id, shape, x1, y1, x2, y2, color, inches?, inches2?, note}]}` (`inches2`: a box's second dimension); coordinates in photo pixels. |
+| `files/photos/<id>/doc.json` | `{id, created, width, height, name?, marks: [{id, shape, x1, y1, x2, y2, color, inches?, inches2?, note}]}` (`inches2`: a box's second dimension); coordinates in photo pixels. |
 | `files/photos/<id>/thumb.jpg` | 480 px thumbnail with marks. |
 | `cache/captures/` | Temporary camera output before import. |
 | `cache/shared/` | Temporary file for Share. |

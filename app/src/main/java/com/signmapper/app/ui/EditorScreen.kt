@@ -46,7 +46,9 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -80,6 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -300,11 +303,14 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
                     val marks = d.marks.map { m ->
                         PhotoHtml.Mark(m.shape.name, m.x1, m.y1, m.x2, m.y2, m.color, MarkRenderer.haloColor(m.color), MarkRenderer.labelLines(m))
                     }
-                    val title = "Memap photo " + java.text.SimpleDateFormat("MMM d, yyyy h:mm a", java.util.Locale.US).format(java.util.Date(d.created))
+                    val date = java.text.SimpleDateFormat("MMM d, yyyy h:mm a", java.util.Locale.US).format(java.util.Date(d.created))
+                    val title = d.name.trim().ifEmpty { "Memap photo $date" }
                     val html = PhotoHtml.build(template, title, store.photoFile(d.id).readBytes(), d.width, d.height, marks)
                     val dir = File(context.cacheDir, "shared").apply { mkdirs() }
                     dir.listFiles()?.forEach { it.delete() }
-                    val f = File(dir, "Memap_${System.currentTimeMillis()}.html")
+                    // Named after the photo, for sorting the files out later.
+                    val safe = d.name.trim().replace(Regex("[^\\p{L}\\p{N} ._-]+"), "_").take(80).trim()
+                    val f = File(dir, if (safe.isEmpty()) "Memap_${System.currentTimeMillis()}.html" else "$safe.html")
                     f.writeText(html)
                     FileProvider.getUriForFile(context, "${context.packageName}.files", f)
                 }
@@ -322,6 +328,34 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
         }
     }
     var shareMenu by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+
+    renaming?.let { text ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Name this photo") },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { renaming = it },
+                    singleLine = true,
+                    placeholder = { Text("e.g. Truck, driver side") },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    doc?.let {
+                        val d = it.copy(name = text.trim())
+                        update(d, save = false)
+                        // Saved, then the home list reloads with the new name.
+                        AppState.io.launch { store.save(d); withContext(Dispatchers.Main) { AppState.thumbsVersion++ } }
+                    }
+                    renaming = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
+    }
 
     BackHandler {
         if (selectedId != null) selectedId = null else onBack()
@@ -333,7 +367,16 @@ fun EditorScreen(store: PhotoStore, photoId: String, onBack: () -> Unit, onNewPh
         // Top bar
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
-            Spacer(Modifier.weight(1f))
+            // The photo's name: tap to rename.
+            val name = doc?.name.orEmpty()
+            Text(
+                name.ifBlank { "Tap to name" },
+                color = if (name.isBlank()) Color.White.copy(alpha = 0.5f) else Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).clickable { renaming = name }.padding(vertical = 12.dp, horizontal = 4.dp),
+            )
             IconButton(onClick = onNewPhoto) { Icon(Icons.Filled.AddAPhoto, "Next photo", tint = Color.White) }
             Box {
                 IconButton(onClick = { shareMenu = true }) { Icon(Icons.Filled.Share, "Share", tint = Color.White) }

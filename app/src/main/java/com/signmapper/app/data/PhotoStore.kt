@@ -42,6 +42,8 @@ data class PhotoDoc(
     val width: Int,
     val height: Int,
     val marks: List<Mark> = emptyList(),
+    /** The user's name for the photo ("" = none): shown on the home screen, used for the shared web page. */
+    val name: String = "",
 )
 
 private fun Mark.toJson() = JSONObject().apply {
@@ -66,6 +68,7 @@ private fun markFromJson(o: JSONObject) = Mark(
 
 private fun PhotoDoc.toJson() = JSONObject().apply {
     put("id", id); put("created", created); put("width", width); put("height", height)
+    if (name.isNotBlank()) put("name", name)
     put("marks", JSONArray().apply { marks.forEach { put(it.toJson()) } })
 }
 
@@ -77,6 +80,7 @@ private fun docFromJson(o: JSONObject): PhotoDoc {
         width = o.getInt("width"),
         height = o.getInt("height"),
         marks = (0 until arr.length()).map { markFromJson(arr.getJSONObject(it)) },
+        name = o.optString("name", ""),
     )
 }
 

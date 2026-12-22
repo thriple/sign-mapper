@@ -167,6 +167,15 @@ fun HomeScreen(
                         )
                     ) {
                         Thumb(store, doc)
+                        if (doc.name.isNotBlank()) {
+                            Text(
+                                doc.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                                maxLines = 2,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                         Text(
                             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(doc.created)) +
                                 "  ·  ${doc.marks.size} marks",

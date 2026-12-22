@@ -1291,3 +1291,8 @@ shareable as a web page others can zoom.
   already formatted by the app), drawn in the browser with a JavaScript copy of the layout, same
   zoom rule. Pinch, wheel, drag, double-tap, Fit. The two layout copies must be kept in step.
   Share › Picture (JPEG) is the old share.
+- **Photo names** (user: "rename the photos so when they export to html, the html has the name
+  too"): `PhotoDoc.name` (in doc.json, optional). Tap the editor's title to rename; shown on the
+  home screen above the date; the web page's title and file name (`<name>.html`, characters other
+  than letters, digits, space and `._-` replaced) use it, else the date as before. The JPEG share
+  and gallery names are unchanged.
