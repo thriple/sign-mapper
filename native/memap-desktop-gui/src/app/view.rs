@@ -21,6 +21,23 @@ const TOOLS: [(&str, &str, Option<Mode>); 8] = [
     ("✋", "Pan: middle-drag or Shift-drag", None),
 ];
 
+/// The usual lens, in mm (about 74 degrees across).
+const LENS: f32 = 24.0;
+
+/// "FOV 74°" over a slider that sets `pose`'s field of view; double-click for the usual one.
+fn fov_control(ui: &mut Ui, pose: &mut Pose, width: f32) -> egui::Response {
+    let mut fov = pose.fov();
+    ui.label(egui::RichText::new(format!("FOV {fov:.0}°")).size(12.0).color(TEXT));
+    ui.spacing_mut().slider_width = width;
+    let resp = ui.add(egui::Slider::new(&mut fov, 20.0..=130.0).show_value(false));
+    if resp.double_clicked() {
+        pose.lens = LENS;
+    } else if resp.changed() {
+        pose.set_fov(fov);
+    }
+    resp
+}
+
 impl App {
     /// The splat canvas with its overlays; handles the mouse and keys for moving the view.
     pub(super) fn canvas(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -78,6 +95,9 @@ impl App {
                 ctx.request_repaint();
             }
         }
+        if matches!(self.stage, Stage::Viewing | Stage::Training) {
+            self.fov_slider(ui, rect);
+        }
         if self.view.pose != before {
             self.playing = false;
             // A camera with no keyframes follows the view; one with keyframes keeps them until I.
@@ -115,7 +135,7 @@ impl App {
                 (Mode::Repair, _) => "Paint over a hole · Shift-drag pans · right-drag to look".into(),
                 (Mode::Measure, _) => "Click two points · drag an end to move it · Delete removes the selected line · Ctrl Z undo".into(),
                 (Mode::Crop, _) => "Drag a dot to move that side · drag elsewhere to turn · Ctrl Z undo".into(),
-                (_, Some(i)) => format!("Viewing {} · I sets a keyframe at {} (or updates the one there) · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
+                (_, Some(i)) => format!("Viewing {} · I sets a keyframe at {} (or updates the one there), FOV too · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
                 _ => "Drag to turn · right-drag to look · wheel to zoom · WASD QE to fly · Shift faster · R back to the start".into(),
             };
             let galley = painter.layout_no_wrap(hint, FontId::monospace(11.0), MUTED);
@@ -123,6 +143,15 @@ impl App {
             painter.rect_filled(at, CornerRadius::same(10), Color32::from_rgba_unmultiplied(10, 12, 14, 190));
             painter.galley(at.min + vec2(10.0, 4.0), galley, MUTED);
         }
+    }
+
+    /// Field of view, under the axes. Part of the camera, so I keeps it in the keyframe.
+    fn fov_slider(&mut self, ui: &mut Ui, rect: Rect) {
+        let at = Rect::from_min_size(pos2(rect.right() - 128.0, rect.top() + 114.0), vec2(116.0, 44.0));
+        ui.painter_at(rect).rect_filled(at, CornerRadius::same(10), Color32::from_rgba_unmultiplied(17, 20, 23, 200));
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(at.shrink2(vec2(8.0, 4.0))));
+        ui.spacing_mut().item_spacing.y = 2.0;
+        fov_control(&mut ui, &mut self.view.pose, 100.0).on_hover_text("Field of view: wider sees more of a small space. Double-click for the usual one. Looking through a camera, I keeps it in the keyframe.");
     }
 
     /// The axes in the top-right corner; click one to look along it.
@@ -330,7 +359,9 @@ impl App {
             self.undo_any(ctx, redo);
         }
         if ctx.input(|i| !i.modifiers.command && i.key_pressed(Key::R)) {
+            let lens = self.view.pose.lens;
             self.start_view();
+            self.view.pose.lens = lens;
         }
         // Timeline keys (arrows, Home/End, [ ] and Delete) when no cleanup tool is open: the brush
         // uses [ ] for its size.
@@ -398,9 +429,9 @@ impl App {
             ui.label("Name");
             ui.add(egui::TextEdit::singleline(&mut self.new_name).desired_width(f32::INFINITY));
             ui.add_space(8.0);
-            ui.label("Lens");
-            let cur = LENSES.iter().position(|l| (*l - self.new_lens).abs() < 0.5).unwrap_or(1);
-            self.new_lens = LENSES[seg(ui, &["16 mm", "24 mm", "35 mm", "50 mm"], cur)];
+            let mut pose = Pose { lens: self.new_lens, ..self.view.pose };
+            fov_control(ui, &mut pose, 340.0);
+            self.new_lens = pose.lens;
             ui.add_space(14.0);
             let mut add = false;
             ui.horizontal(|ui| {
@@ -605,7 +636,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
-        // Dropped files: a scan zip or a 3D view folder.
+        // Dropped files: a scan zip, a video, a folder of photos or a 3D view folder.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if let Some(p) = dropped.into_iter().next() {
             self.open(&ctx, p);

@@ -14,7 +14,7 @@ class DepthImage(
     val fx: Float, val fy: Float, val cx: Float, val cy: Float,
     val mm: ShortArray, val conf: ByteArray,
 ) {
-    /** Farthest depth trusted, mm: [INDOOR_MM], or [OUTDOOR_MM] for Outdoor scans. Not saved in the file. */
+    /** Farthest depth trusted, mm: [INDOOR_MM], [OUTDOOR_MM] for Outdoor scans or [CLOSE_MM] for Close-up ones. Not saved in the file. */
     var maxMm: Int = INDOOR_MM
 
     fun toBytes(): ByteArray {
@@ -52,6 +52,7 @@ class DepthImage(
         /** ARCore's depth is best within 5 m. Outdoors, sure readings of a building wall at 5-8 m were
          *  still within 10 cm two times in three (DECISIONS.md 2026-12-15); farther ones were noise. */
         const val INDOOR_MM = 5000
+        const val CLOSE_MM = 1500
         const val OUTDOOR_MM = 8000
 
         fun fromBytes(bytes: ByteArray): DepthImage {

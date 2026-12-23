@@ -166,20 +166,40 @@ class Pipeline(
             refineShare = 0.97f
             refine(scan)
             checkCancelled()
-            val prep = prepared(scan)
-            stats.put("keyframes", prep.frames.size).put("points", prep.points.size / 3)
-            val out = freshFolder(outParent, safeName(scan.info.name))
-            val dir = File(out, PROJECT_FOLDER)
-            keepProject(scan.dir, dir)
-            // The points the view shows, for the window's preview above the cards.
-            writePreview(File(dir, PREVIEW), prep.points, prep.colors)
-            File(dir, "stats.json").writeText(stats.toString(2))
-            log("Ready to generate splats.")
-            println("VIEW " + out.absolutePath)
-            return out
+            return finish(scan, outParent)
         } finally {
             work.deleteRecursively()
         }
+    }
+
+    /** As [prepare], from a video file or a folder of photos (Video.kt) instead of a scan zip. */
+    fun prepareVideo(source: File, outParent: File): File {
+        val work = Files.createTempDirectory("memap-").toFile()
+        try {
+            log("Opening ${source.name}")
+            Video.read(source, work, log, steps, { progress(0.98f * it) }) { k, v -> stats.put(k, v) }
+            File(work, "colmap").deleteRecursively()
+            val scan = ScanFolder(work)
+            stats.put("name", scan.info.name).put("source", "video")
+            return finish(scan, outParent)
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    /** The last part of preparing: keeps [scan] in a new view folder in [outParent], with its stats and preview. */
+    private fun finish(scan: ScanFolder, outParent: File): File {
+        val prep = prepared(scan)
+        stats.put("keyframes", prep.frames.size).put("points", prep.points.size / 3)
+        val out = freshFolder(outParent, safeName(scan.info.name))
+        val dir = File(out, PROJECT_FOLDER)
+        keepProject(scan.dir, dir)
+        // The points the view shows, for the window's preview above the cards.
+        writePreview(File(dir, PREVIEW), prep.points, prep.colors)
+        File(dir, "stats.json").writeText(stats.toString(2))
+        log("Ready to generate splats.")
+        println("VIEW " + out.absolutePath)
+        return out
     }
 
     /**
@@ -270,7 +290,8 @@ class Pipeline(
             val bytes = f.readBytes()
             // Trimmed crops the splats to the shown points' space; Clear haze at the scan's level hides
             // splats the camera saw through (Haze.kt). Splats are matched to their haze score by centre.
-            val region = Trim.region(pts, margin = 0)
+            // Points from photos are sparse: splats up to two cells from one are kept.
+            val region = Trim.region(pts, margin = if (scan.sparse) 2 else 0)
             val hidden = HashSet<Long>()
             if (info.haze > 0 && frames.isNotEmpty()) {
                 val cloud = SplatCloud.parse(bytes)
@@ -317,14 +338,26 @@ class Pipeline(
     private fun refineProgress(f: Float) = progress(refineShare * f)
 
     /** [refine]'s steps (ends in its own 0..1, matching its refineProgress calls and PhotoAlign's shares). */
-    private fun refineSteps(learned: Boolean) {
+    private fun refineSteps(learned: Boolean, byPhotos: Boolean = false) {
         fun photo(x: Float) = 0.38f + 0.48f * x
         val list = buildList {
             add("SLAM" to 0.3f); add("Edge alignment" to 0.38f)
-            if (learned) { add("Photo matching" to photo(0.15f)); add("Learned matching" to photo(0.9f)) } else add("Photo matching" to photo(0.6f))
-            add("Photo fit" to photo(1f)); add("Cleaning" to 0.94f); add("Far fill" to 0.99f); add("Saving" to 1f)
+            if (byPhotos) { add("Photo details" to photo(0.3f)); add("Photo matching" to photo(0.75f)); add("Placing cameras" to photo(1f)) }
+            else if (learned) { add("Photo matching" to photo(0.15f)); add("Learned matching" to photo(0.9f)) } else add("Photo matching" to photo(0.6f))
+            if (!byPhotos) add("Photo fit" to photo(1f))
+            add("Cleaning" to 0.94f); add("Far fill" to 0.99f); add("Saving" to 1f)
         }.map { (n, e) -> n to refineShare * e } + (if (refineShare < 1f) listOf("Finishing" to 1f) else emptyList())
         steps(list.joinToString(";") { (n, e) -> "%s=%.4f".format(java.util.Locale.ROOT, n, e) })
+    }
+
+    /** Adjusts the keyframes until their photos agree (geo/PhotoAlign.kt). [shown]: the steps shown are already these, with learned matching. */
+    private fun alignPhotos(dir: File, shown: Boolean) {
+        val learned = LearnedMatch.open(dir, log)
+        if (learned == null || !shown) refineSteps(learned != null)
+        ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log, { refineProgress(0.38f + 0.48f * it) }, learned).also { learned?.close() }?.let { p ->
+            log("Photos aligned: mismatch %.1f px to %.1f px over %d keyframe pairs (focal length x%.3f)".format(p.beforePx, p.afterPx, p.pairs, p.focalScale))
+            stats.put("photoBeforePx", p.beforePx.toDouble()).put("photoAfterPx", p.afterPx.toDouble())
+        }
     }
 
     private fun refine(scan: ScanFolder) {
@@ -336,7 +369,8 @@ class Pipeline(
         }
         log("Refining the scan (SLAM)")
         val learnedLikely = System.getProperty("memap.learned") != "off" && LearnedMatch.modelsDir() != null
-        refineSteps(learnedLikely)
+        val byPhotos = System.getProperty("memap.place") != "off" && Video.available()
+        refineSteps(learnedLikely, byPhotos)
         val r = ScanRefine.refine(dir, info.sightings, info.clockStartNs, thorough = true, gray = { grayPicture(it) }, log = log) { refineProgress(0.3f * it) }
         if (r == null) {
             log("No depth frames in this zip (scan made before build 83): using the phone's points")
@@ -351,12 +385,14 @@ class Pipeline(
         // Then so their photos agree with each other (no double images in the splats).
         log("Aligning the keyframes' photos")
         refineProgress(0.38f)
-        val learned = LearnedMatch.open(dir, log)
-        if ((learned != null) != learnedLikely) refineSteps(learned != null)
-        ScanRefine.photoAlign(dir, { grayPicture(it, PhotoAlign.WIDTH) }, log, { refineProgress(0.38f + 0.48f * it) }, learned).also { learned?.close() }?.let { p ->
-            log("Photos aligned: mismatch %.1f px to %.1f px over %d keyframe pairs (focal length x%.3f)".format(p.beforePx, p.afterPx, p.pairs, p.focalScale))
-            stats.put("photoBeforePx", p.beforePx.toDouble()).put("photoAfterPx", p.afterPx.toDouble())
+        // By the photos alone (COLMAP) where that works; else by adjusting the phone's own positions.
+        val placed = byPhotos && try {
+            Video.placeScan(dir, log, { refineProgress(0.38f + 0.48f * it) }) { k, v -> stats.put(k, v) }
+        } catch (e: IllegalStateException) {
+            log("Placing the photos failed: ${e.message}")
+            false
         }
+        if (!placed) alignPhotos(dir, learnedLikely && !byPhotos)
         // The points follow the keyframes, so they agree with the photos the splats are trained on.
         refineProgress(0.86f)
         val follow = ScanRefine.followKeyframes(dir, info.clockStartNs)
@@ -406,9 +442,10 @@ class Pipeline(
         val init = SplatInit.Settings(minSplats = 50_000)
         File(dir, "init.ply").writeBytes(SplatInit.toPly(SplatInit.build(pts, colors, init), init.opacity))
         val matched = if (colors != null) matchFrameColours(dir, frames + stills, pts, colors) else frames + stills
-        // The points' depth as each keyframe saw it, for the trainer's depth loss.
-        val depths = DepthMaps.write(dir, matched, pts)
-        log("Depth maps: ${depths.count { it != null }} of ${matched.size} views")
+        // The points' depth as each keyframe saw it, for the trainer's depth loss. Not from
+        // photos' few points: far ones would show through the gaps between near ones.
+        val depths = if (scan.sparse) null else DepthMaps.write(dir, matched, pts)
+        if (depths != null) log("Depth maps: ${depths.count { it != null }} of ${matched.size} views")
         File(dir, "transforms.json").writeText(Transforms.nerfstudio(matched, "init.ply", depths))
         progress(0.05f)
         checkCancelled()

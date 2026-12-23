@@ -41,11 +41,20 @@ impl Runs {
     }
 }
 
-/// A measured line, its ends in scan metres (`project/measures.json`).
+/// A measured line, its ends in scan metres, or a video's units (`project/measures.json`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     pub a: [f32; 3],
     pub b: [f32; 3],
+}
+
+/// How a view's units relate to metres: a phone scan's are metres; a video's are anyone's guess
+/// until the user gives one real length (Measure).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Size {
+    #[default]
+    Scan,
+    Video(Option<f32>),
 }
 
 pub struct Folder {
@@ -107,12 +116,26 @@ impl Folder {
     pub fn sky(&self) -> Option<PathBuf> {
         self.sky_picture().filter(|_| self.sky_on())
     }
+    /// The view's size: metres in one of its units, known for scans, set by the user for videos.
+    pub fn size(&self) -> Size {
+        let v = read_json::<Value>(&self.project().join("scan.json")).unwrap_or(Value::Null);
+        match (v["source"] == "video", v["metresPerUnit"].as_f64()) {
+            (false, _) => Size::Scan,
+            (true, m) => Size::Video(m.map(|m| m as f32)),
+        }
+    }
+    pub fn save_size(&self, metres_per_unit: f32) -> std::io::Result<()> {
+        self.set_scan_key("metresPerUnit", metres_per_unit.into())
+    }
     /// Sets switches in the prepared scan's scan.json ("farFill", "sky": what the view and training use).
     pub fn set_scan_flag(&self, key: &str, on: bool) -> std::io::Result<()> {
+        self.set_scan_key(key, Value::Bool(on))
+    }
+    fn set_scan_key(&self, key: &str, value: Value) -> std::io::Result<()> {
         let path = self.project().join("scan.json");
         let mut v: Value = read_json(&path).unwrap_or(Value::Null);
         if let Some(o) = v.as_object_mut() {
-            o.insert(key.into(), Value::Bool(on));
+            o.insert(key.into(), value);
             write_json(&path, &v)?;
         }
         Ok(())

@@ -32,6 +32,8 @@ class ScanInfo(
     /** Outdoor fuzzy layer and sky sphere switches (View options "Far fill" and "Sky" on the phone). */
     val farFill: Boolean = true,
     val sky: Boolean = true,
+    /** Made from a video or photos (Video.kt): few points, no depth, and no real size of its own. */
+    val video: Boolean = false,
 )
 
 /** Reads an unzipped scan export ("Save raw scan data" on the phone). */
@@ -64,12 +66,20 @@ class ScanFolder(val dir: File) {
     /** Whether the Outdoor fuzzy layer goes after the fused points (geo/Far.kt), as the phone does. */
     private val fuzzy get() = fused && info.farFill && File(dir, "points.fuzzy.bin").exists() && File(dir, "colors.fuzzy.bin").exists()
 
+    /** A close-up scan's points from its photos (Video.placeScan), used in place of the phone's. */
+    private val photo get() = File(dir, "points.photo.bin").exists()
+
+    /** Few, scattered points (from photos) rather than a filled surface. */
+    val sparse get() = info.video || photo
+
     fun points(): FloatArray {
+        if (photo) return readFloats(File(dir, "points.photo.bin"))
         val pts = readFloats(File(dir, if (fused) "points.fused.bin" else "points.bin"))
         return if (fuzzy) pts + readFloats(File(dir, "points.fuzzy.bin")) else pts
     }
 
     fun colors(): IntArray? {
+        if (photo) return readInts(File(dir, "colors.photo.bin"))
         val c = readInts(File(dir, if (fused) "colors.fused.bin" else "colors.bin")) ?: return null
         return if (fuzzy) c + (readInts(File(dir, "colors.fuzzy.bin")) ?: IntArray(0)) else c
     }
@@ -155,6 +165,7 @@ class ScanFolder(val dir: File) {
                 clockStartNs = o.optLong("clockStartNs", 0L),
                 farFill = o.optBoolean("farFill", true),
                 sky = o.optBoolean("sky", true),
+                video = o.optString("source") == "video",
             )
         }
     }

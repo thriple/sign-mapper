@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::edit::{self, Projector};
-use crate::project::Line;
+use crate::project::{Line, Size};
 
 /// The Measure tool's state.
 #[derive(Default)]
@@ -21,15 +21,71 @@ pub(super) struct Measures {
     labels: Vec<(Rect, usize)>,
     /// Metres instead of feet and inches (File > Settings).
     pub metric: bool,
+    /// Videos have no size until one real length is given.
+    size: Size,
+    /// What's typed as the selected line's real length.
+    typed: String,
 }
 
 impl Measures {
     pub fn new(metric: bool) -> Self {
         Self { metric, ..Default::default() }
     }
-    pub fn reset(&mut self, lines: Vec<Line>) {
-        *self = Self { lines, metric: self.metric, ..Default::default() };
+    pub fn reset(&mut self, lines: Vec<Line>, size: Size) {
+        *self = Self { lines, size, metric: self.metric, ..Default::default() };
     }
+}
+
+/// The label for a length `d` in the view's units.
+fn label(d: f32, size: Size, metric: bool) -> String {
+    match size {
+        Size::Scan => length(d, metric),
+        Size::Video(Some(m)) => length(d * m, metric),
+        Size::Video(None) => format!("{d:.2} units"),
+    }
+}
+
+/// Metres from a typed length: 5' 6 3/8", 2 ft 3 in, 14.5 in, 30 cm, 1.2 m, 45 mm. A plain number is
+/// inches, or centimetres when `metric`.
+fn parse_length(text: &str, metric: bool) -> Option<f32> {
+    let t = text.to_lowercase().replace("''", "\"").replace(['’', '′'], "'").replace(['”', '″', '“'], "\"");
+    // Split where digits meet letters or marks, so "5'6" and "30cm" need no spaces.
+    let mut words: Vec<String> = Vec::new();
+    let mut kind = 0;
+    for c in t.chars() {
+        let k = if c.is_ascii_digit() || c == '.' || c == '/' { 1 } else if c.is_whitespace() || c == '-' { 0 } else { 2 };
+        if k != 0 && k == kind {
+            words.last_mut()?.push(c);
+        } else if k != 0 {
+            words.push(c.to_string());
+        }
+        kind = k;
+    }
+    let (mut total, mut run) = (0.0, None::<f32>);
+    let mut feet = false;
+    for w in &words {
+        let number = match w.split_once('/') {
+            Some((a, b)) => a.parse::<f32>().ok().zip(b.parse::<f32>().ok()).map(|(a, b)| a / b),
+            None => w.parse::<f32>().ok(),
+        };
+        if let Some(n) = number {
+            run = Some(run.unwrap_or(0.0) + n);
+            continue;
+        }
+        let unit = match w.as_str() {
+            "'" | "ft" | "foot" | "feet" => 0.3048,
+            "\"" | "in" | "inch" | "inches" => 0.0254,
+            "mm" => 0.001,
+            "cm" => 0.01,
+            "m" | "metre" | "metres" | "meter" | "meters" => 1.0,
+            _ => return None,
+        };
+        feet |= unit == 0.3048;
+        total += run.take()? * unit;
+    }
+    // A number left over: inches after feet (5' 6), else the setting's small unit.
+    total += run.unwrap_or(0.0) * if feet || !metric { 0.0254 } else { 0.01 };
+    (total.is_finite() && total > 0.0).then_some(total)
 }
 
 fn end(l: &Line, e: usize) -> Vec3 {
@@ -208,7 +264,7 @@ impl App {
         let from_canvas = |v: glam::Vec2| pos2(rect.left() + v.x, rect.top() + v.y);
         let p = ui.painter_at(rect);
         let measuring = self.mode == Mode::Measure;
-        let metric = self.ms.metric;
+        let (metric, size) = (self.ms.metric, self.ms.size);
         let draw = |a: Vec3, b: Vec3, color: Color32| -> Option<Rect> {
             let (sa, sb) = view.segment(a, b)?;
             let (sa, sb) = (from_canvas(sa), from_canvas(sb));
@@ -220,7 +276,7 @@ impl App {
                     p.circle_stroke(from_canvas(s), 4.5, Stroke::new(1.0, Color32::BLACK));
                 }
             }
-            let galley = p.layout_no_wrap(length(a.distance(b), metric), FontId::proportional(13.0), color);
+            let galley = p.layout_no_wrap(label(a.distance(b), size, metric), FontId::proportional(13.0), color);
             let at = Rect::from_center_size(sa.lerp(sb, 0.5), galley.size() + vec2(14.0, 6.0));
             p.rect_filled(at, CornerRadius::same(8), Color32::from_rgba_unmultiplied(10, 12, 14, 220));
             p.galley(at.min + vec2(7.0, 3.0), galley, color);
@@ -260,6 +316,33 @@ impl App {
         }
     }
 
+    /// A video's real size, from one line whose length the user knows.
+    fn size_box(&mut self, ui: &mut Ui, known: bool) {
+        ui.separator();
+        ui.label(egui::RichText::new(if known { "Change the size" } else { "Set the real size" }).color(TEXT));
+        let Some(l) = self.ms.sel.and_then(|i| self.ms.lines.get(i)).copied() else {
+            ui.label(egui::RichText::new("A video doesn't show how big things are. Measure something you know, click its line, and type its real length here.").color(MUTED).size(12.0));
+            return;
+        };
+        ui.horizontal(|ui| {
+            let hint = if self.ms.metric { "30 cm" } else { "1' 2 1/2\"" };
+            let field = ui.add(egui::TextEdit::singleline(&mut self.ms.typed).hint_text(hint).desired_width(110.0));
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            let real = parse_length(&self.ms.typed, self.ms.metric);
+            if (ui.add_enabled(real.is_some(), egui::Button::new("Set size")).clicked() || enter)
+                && let Some(real) = real
+            {
+                let m = real / end(&l, 0).distance(end(&l, 1));
+                if let Some(Err(e)) = self.folder.as_ref().map(|f| f.save_size(m)) {
+                    self.say(format!("Couldn't save the size: {e}"));
+                }
+                self.ms.size = Size::Video(Some(m));
+                self.ms.typed.clear();
+            }
+        });
+        ui.label(egui::RichText::new("The selected line's real length. Everything else follows.").color(MUTED).size(12.0));
+    }
+
     /// Measure's card beside the tool bar.
     pub(super) fn measure_card(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Click two points on a surface to measure between them. Drag an end to move it.").color(TEXT));
@@ -267,7 +350,7 @@ impl App {
         let mut remove = None;
         for (i, l) in self.ms.lines.iter().enumerate() {
             ui.horizontal(|ui| {
-                let text = egui::RichText::new(length(end(l, 0).distance(end(l, 1)), self.ms.metric)).monospace();
+                let text = egui::RichText::new(label(end(l, 0).distance(end(l, 1)), self.ms.size, self.ms.metric)).monospace();
                 if ui.selectable_label(self.ms.sel == Some(i), text).clicked() {
                     self.ms.sel = Some(i);
                 }
@@ -290,6 +373,9 @@ impl App {
             self.ms.sel = None;
             self.set_lines(Vec::new());
         }
+        if let Size::Video(m) = self.ms.size {
+            self.size_box(ui, m.is_some());
+        }
         ui.add_space(4.0);
         let units = if self.ms.metric { "metric" } else { "feet and inches" };
         ui.label(egui::RichText::new(format!("In {units} · File › Settings to change")).color(MUTED).size(12.0));
@@ -298,7 +384,34 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::length;
+    use super::{label, length, parse_length};
+    use crate::project::Size;
+
+    #[test]
+    fn typed_lengths() {
+        let near = |t: &str, metric, want: f32| {
+            let got = parse_length(t, metric).unwrap_or_else(|| panic!("{t}"));
+            assert!((got - want).abs() < 1e-5, "{t}: {got}");
+        };
+        near("5' 6 3/8\"", false, 1.685925);
+        near("5'6", true, 1.6764);
+        near("2 ft 3 in", false, 0.6858);
+        near("14.5", false, 0.3683);
+        near("14.5", true, 0.145);
+        near("30cm", false, 0.3);
+        near("1.2 m", false, 1.2);
+        near("3/4\"", false, 0.01905);
+        for bad in ["", "cm", "abc", "0", "5 miles", "1/0"] {
+            assert_eq!(parse_length(bad, false), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn video_lengths_need_a_size() {
+        assert_eq!(label(0.5, Size::Video(None), false), "0.50 units");
+        assert_eq!(label(0.5, Size::Video(Some(0.6096)), false), "1'");
+        assert_eq!(label(0.3048, Size::Scan, false), "1'");
+    }
 
     #[test]
     fn lengths_read_like_a_tape() {

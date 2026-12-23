@@ -154,7 +154,7 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
     @Volatile var wantPhoto = false
     @Volatile var sensorOrientation = 90
         private set
-    val points = PointAccumulator()
+    val points = if (initial.closeUp) PointAccumulator(voxel = 0.01f) else PointAccumulator()
 
     private var installRequested = false
 
@@ -197,7 +197,8 @@ class LiveScan(initial: Scan, private val store: ScanStore) {
                 val config = Config(ns)
                 // Fixed focus (ARCore's tracking-tuned distance): no focus hunting, and the lens geometry stays
                 // the same for every keyframe, which splat training needs. Things closer than ~0.5 m are softer.
-                config.focusMode = Config.FocusMode.FIXED
+                // Close-up scans need to focus nearer than that: autofocus, and Memap Desktop solves each keyframe's lens.
+                config.focusMode = if (scan.closeUp) Config.FocusMode.AUTO else Config.FocusMode.FIXED
                 config.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
                 config.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
                 config.lightEstimationMode = Config.LightEstimationMode.DISABLED

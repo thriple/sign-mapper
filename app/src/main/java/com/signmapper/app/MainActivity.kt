@@ -159,10 +159,10 @@ private fun App() {
     val pickPhoto: () -> Unit = {
         pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
-    val newScan: (Boolean, Boolean, Boolean) -> Unit = { outdoor, flat, stills ->
+    val newScan: (Boolean, Boolean, Boolean, Boolean) -> Unit = { outdoor, flat, stills, closeUp ->
         withCamera {
             scope.launch {
-                val scan = withContext(Dispatchers.IO) { scanStore.create(outdoor, flat, stills) }
+                val scan = withContext(Dispatchers.IO) { scanStore.create(outdoor, flat, stills, closeUp) }
                 live = LiveScan(scan, scanStore)
             }
         }

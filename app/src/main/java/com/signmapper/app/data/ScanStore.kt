@@ -101,6 +101,8 @@ data class Scan(
     val flat: Boolean = false,
     /** Outdoor mode (chosen at New AR scan): depth trusted out to 8 m instead of 5. */
     val outdoor: Boolean = false,
+    /** Close-up mode (chosen at New AR scan): small things from 20 cm to 1.5 m, finer keyframes and points. */
+    val closeUp: Boolean = false,
     /** Points removed by [ScanStore.cleanPoints] when the scan was finished; -1 if not cleaned. */
     val cleaned: Int = -1,
     /** Points from depth fusion ([ScanStore.fuseDepth]); -1 if not built (scans before build 83). */
@@ -156,6 +158,7 @@ private fun Scan.toJson() = JSONObject().apply {
     put("haze", haze)
     put("flat", flat)
     put("outdoor", outdoor)
+    put("closeUp", closeUp)
     put("cleaned", cleaned)
     put("fusedPoints", fusedPoints)
     put("useFused", useFused)
@@ -196,6 +199,7 @@ private fun scanFromJson(o: JSONObject): Scan {
         haze = o.optInt("haze", 0),
         flat = o.optBoolean("flat", false),
         outdoor = o.optBoolean("outdoor", false),
+        closeUp = o.optBoolean("closeUp", false),
         cleaned = o.optInt("cleaned", -1),
         fusedPoints = o.optInt("fusedPoints", -1),
         useFused = o.optBoolean("useFused", true),
@@ -415,10 +419,10 @@ class ScanStore(context: Context) {
         runCatching { scanFromJson(JSONObject(File(dir(id), "scan.json").readText())) }.getOrNull()
 
     /** A new, empty scan named like "Scan 3 · Dec 10, 2:14 PM"; rename it later. */
-    fun create(outdoor: Boolean = false, flat: Boolean = false, stills: Boolean = false): Scan {
+    fun create(outdoor: Boolean = false, flat: Boolean = false, stills: Boolean = false, closeUp: Boolean = false): Scan {
         val n = (root.listFiles()?.size ?: 0) + 1
         val stamp = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date())
-        val scan = Scan(UUID.randomUUID().toString(), "Scan $n · $stamp", System.currentTimeMillis(), outdoor = outdoor, flat = flat, stills = stills)
+        val scan = Scan(UUID.randomUUID().toString(), "Scan $n · $stamp", System.currentTimeMillis(), outdoor = outdoor, flat = flat, stills = stills, closeUp = closeUp)
         save(scan)
         return scan
     }

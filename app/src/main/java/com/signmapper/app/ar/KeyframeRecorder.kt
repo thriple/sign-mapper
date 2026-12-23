@@ -54,10 +54,10 @@ class CapturedKeyframe(
  * Picks sharp, well-spaced keyframes for splat training (SPLAT_PLAN.md). Runs on the render thread.
  * In each half-second window it keeps the sharpest frame it was shown; at the end of the window that
  * frame is kept if it is at least half as sharp as recent windows (median) and the phone has moved
- * 10 cm or turned 10 degrees since the last keyframe. Frames the motion says will be smeared (turn rate
+ * [minMoveM] (10 cm; close-up scans 4 cm) or turned 10 degrees since the last keyframe. Frames the motion says will be smeared (turn rate
  * from ARCore's gyro-fused pose x exposure x focal length > [MAX_BLUR_PX]) are skipped before scoring.
  */
-class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
+class KeyframeRecorder(private val minMoveM: Float, private val onKeyframe: (CapturedKeyframe) -> Unit) {
     private var windowStart = 0L
     private var best: CapturedKeyframe? = null
     private val recent = ArrayDeque<Float>()
@@ -109,7 +109,7 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
         while (recent.size > 20) recent.removeFirst()
         if (b == null || b.sharpness < median() * 0.5f) return
         val last = lastPose
-        if (last != null && !movedEnough(last, b.pose)) return
+        if (last != null && !movedEnough(last, b.pose, minMoveM)) return
         lastPose = b.pose
         onKeyframe(b)
     }
@@ -122,7 +122,6 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
 
     companion object {
         private const val WINDOW_NS = 500_000_000L
-        private const val MIN_MOVE_M = 0.10f
         private const val MIN_TURN_RAD = 0.1745f // 10 degrees
         const val MAX_BLUR_PX = 6f // predicted smear from turning; about 3 px at half resolution
         const val DEFAULT_EXPOSURE_NS = 16_666_667L // 1/60 s, if the camera doesn't report it
@@ -144,9 +143,9 @@ class KeyframeRecorder(private val onKeyframe: (CapturedKeyframe) -> Unit) {
             return 2 * asin(sqrt(maxOf(0.0, 1 - dot * dot)))
         }
 
-        fun movedEnough(a: FloatArray, b: FloatArray): Boolean {
+        fun movedEnough(a: FloatArray, b: FloatArray, minMoveM: Float): Boolean {
             val dx = a[0] - b[0]; val dy = a[1] - b[1]; val dz = a[2] - b[2]
-            if (sqrt(dx * dx + dy * dy + dz * dz) >= MIN_MOVE_M) return true
+            if (sqrt(dx * dx + dy * dy + dz * dz) >= minMoveM) return true
             val dot = abs(a[3] * b[3] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6])
             return 2f * acos(min(1f, dot)) >= MIN_TURN_RAD
         }

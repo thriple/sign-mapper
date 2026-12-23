@@ -96,7 +96,7 @@ fun HomeScreen(
     onOpen: (String) -> Unit,
     onTakePhoto: () -> Unit,
     onPickPhoto: () -> Unit,
-    onNewScan: (outdoor: Boolean, flat: Boolean, stills: Boolean) -> Unit,
+    onNewScan: (outdoor: Boolean, flat: Boolean, stills: Boolean, closeUp: Boolean) -> Unit,
     onOpenScan: (String) -> Unit,
     tab: Int,
     onTab: (Int) -> Unit,
@@ -221,7 +221,7 @@ private sealed class GroupEdit {
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: Boolean, stills: Boolean) -> Unit, onOpenScan: (String) -> Unit) {
+private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: Boolean, stills: Boolean, closeUp: Boolean) -> Unit, onOpenScan: (String) -> Unit) {
     var scans by remember { mutableStateOf<List<Scan>>(emptyList()) }
     var groups by remember { mutableStateOf<List<ScanGroup>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
@@ -245,23 +245,23 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: B
 
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
 
-    // Kind of scan for the next New AR scan, remembered: 0 Indoor, 1 Outdoor, 2 Flat.
+    // Kind of scan for the next New AR scan, remembered: 0 Indoor, 1 Outdoor, 2 Flat, 3 Close-up.
     val prefs = remember { appContext.getSharedPreferences("scan", android.content.Context.MODE_PRIVATE) }
     var kind by remember { mutableIntStateOf(prefs.getInt("kind", 0)) }
     var stills by remember { mutableStateOf(prefs.getBoolean("stills", false)) }
     if (selected.isEmpty()) {
-        Button(onClick = { onNewScan(kind == 1, kind == 2, stills) }, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+        Button(onClick = { onNewScan(kind == 1, kind == 2, stills, kind == 3) }, modifier = Modifier.fillMaxWidth().height(64.dp)) {
             Icon(Icons.Filled.ViewInAr, null)
             Spacer(Modifier.width(8.dp))
             Text("New AR scan")
         }
         Spacer(Modifier.height(8.dp))
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf("Indoor", "Outdoor", "Flat").forEachIndexed { i, label ->
+            listOf("Indoor", "Outdoor", "Flat", "Close-up").forEachIndexed { i, label ->
                 SegmentedButton(
                     selected = kind == i,
                     onClick = { kind = i; prefs.edit().putInt("kind", i).apply() },
-                    shape = SegmentedButtonDefaults.itemShape(i, 3),
+                    shape = SegmentedButtonDefaults.itemShape(i, 4),
                 ) { Text(label) }
             }
         }
@@ -269,7 +269,8 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: B
             when (kind) {
                 1 -> "Outside: rocks, trees, ruins, building walls; depth out to 8 m (indoor stops at 5 m)"
                 2 -> "Rooms, shown as walls, floor and ceiling only, snapped flat (can be changed later)"
-                else -> "Rooms and close-up work: depth out to 5 m"
+                3 -> "Small things, from 8 inches to 5 feet away: bark, miniatures, plants. Go round slowly; best with Memap Desktop"
+                else -> "Rooms: depth out to 5 m"
             },
             color = Ui.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
         )

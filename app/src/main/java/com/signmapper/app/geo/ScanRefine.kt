@@ -206,7 +206,8 @@ object ScanRefine {
         // 3 cm cells; unsure depth close up (within Tsdf.UNSURE_MM) counts a third as much as sure
         // depth. Outdoor scans only reach farther (maxMm). Outdoor used 5 cm cells and sure depth
         // only until the bunker, boulder and tree scans showed it melting edges (DECISIONS.md 2026-12-16).
-        val tsdf = Tsdf(unsureWeight = 0.35f)
+        // Close-up scans: 1 cm cells, about the depth's own noise.
+        val tsdf = if (maxMm == DepthImage.CLOSE_MM) Tsdf(voxel = 0.01f, trunc = 0.04f, unsureWeight = 0.35f) else Tsdf(unsureWeight = 0.35f)
         val views = ArrayList<Pair<FloatArray, DepthImage>>()
         val every = maxOf(1, frames.size / 60) // see-through check on up to ~60 frames
         for ((k, f) in frames.withIndex()) {
@@ -264,9 +265,10 @@ object ScanRefine {
 
     // ----- the scan folder's files -----
 
-    /** How far depth is trusted for this scan: farther for Outdoor scans ("outdoor" in scan.json). */
+    /** How far depth is trusted for this scan: farther for Outdoor scans, nearer for Close-up ones (scan.json). */
     fun maxDepthMm(dir: File): Int = runCatching {
-        if (JSONObject(File(dir, "scan.json").readText()).optBoolean("outdoor", false)) DepthImage.OUTDOOR_MM else DepthImage.INDOOR_MM
+        val o = JSONObject(File(dir, "scan.json").readText())
+        if (o.optBoolean("outdoor", false)) DepthImage.OUTDOOR_MM else if (o.optBoolean("closeUp", false)) DepthImage.CLOSE_MM else DepthImage.INDOOR_MM
     }.getOrDefault(DepthImage.INDOOR_MM)
 
     /** Depth frames as (file, pose, t) from a frames list (8 little-endian floats per frame). */

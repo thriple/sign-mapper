@@ -50,7 +50,6 @@ struct Toast {
 const QUALITIES: [(&str, u32, u32); 3] = [("Quick", 5_000, 300_000), ("Good", 15_000, 600_000), ("Best", 30_000, 1_000_000)];
 const ADDS: [u32; 5] = [5_000, 10_000, 15_000, 30_000, 60_000];
 const LIMITS: [u32; 3] = [600_000, 1_000_000, 1_500_000];
-const LENSES: [f32; 4] = [16.0, 24.0, 35.0, 50.0];
 const SPEEDS: [f32; 3] = [0.5, 1.0, 2.0];
 const RESOLUTIONS: [(&str, u32, u32); 3] = [("720p", 1280, 720), ("1080p", 1920, 1080), ("4K", 3840, 2160)];
 const RATES: [u32; 3] = [24, 30, 60];
@@ -257,7 +256,7 @@ impl App {
         self.tool = Some((job, rx, step));
     }
 
-    /// Opens a scan zip (prepares it) or a 3D view folder.
+    /// Opens a scan zip, a video or a folder of photos (prepares it), or a 3D view folder.
     fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
         if self.tool.is_some() || self.training.is_some() {
             return;
@@ -268,10 +267,11 @@ impl App {
         self.clean_rx = None;
         self.mode = clean::Mode::Orbit;
         self.error = None;
-        if path.is_dir() {
+        let photos = path.is_dir() && !path.join("project").is_dir() && has_photos(&path);
+        if path.is_dir() && !photos {
             let folder = Folder { view: path };
             if !folder.project().join("scan.json").is_file() {
-                self.error = Some("That folder isn't a Memap 3D view made by Memap Desktop (it has no project folder).".into());
+                self.error = Some("That folder isn't a Memap 3D view made by Memap Desktop (it has no project folder), and it has no photos in it.".into());
                 return;
             }
             self.load_folder(ctx, folder);
@@ -286,14 +286,15 @@ impl App {
             self.shown_ready = None;
             self.points = None;
             let parent = self.out_parent.clone().or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
-            self.run_tool(ctx, vec!["--prepare".into(), path.display().to_string(), parent.display().to_string()], Step::Prepare);
+            let how = if photos || is_video(&path) { "--video" } else { "--prepare" };
+            self.run_tool(ctx, vec![how.into(), path.display().to_string(), parent.display().to_string()], Step::Prepare);
         }
     }
 
     fn load_folder(&mut self, ctx: &egui::Context, folder: Folder) {
         self.stats = folder.stats();
         self.cams = folder.cameras();
-        self.ms.reset(folder.measures());
+        self.ms.reset(folder.measures(), folder.size());
         self.fill.clear();
         self.through = None;
         self.last_cam = None;
@@ -647,12 +648,12 @@ impl App {
                 ui.vertical_centered(|ui| {
                     ui.label(egui::RichText::new("MEMAP DESKTOP").size(12.0).color(MUTED).extra_letter_spacing(1.6));
                     ui.add_space(14.0);
-                    ui.label(egui::RichText::new("Drop a scan zip here").size(20.0));
+                    ui.label(egui::RichText::new("Drop a scan zip or a video here").size(20.0));
                     ui.add_space(4.0);
-                    ui.label(egui::RichText::new("Made on the phone with Export scan").color(MUTED));
+                    ui.label(egui::RichText::new("From the phone's Export scan, or any camera. A folder of photos works too.").color(MUTED));
                     ui.add_space(18.0);
                     ui.horizontal(|ui| {
-                        ui.add_space(60.0);
+                        ui.add_space(48.0);
                         if primary(ui, "Open scan zip…").clicked()
                             && let Some(p) = rfd::FileDialog::new().add_filter("Scan zip", &["zip"]).pick_file()
                         {
@@ -660,6 +661,11 @@ impl App {
                         }
                         if ui.button("Open 3D view…").clicked()
                             && let Some(p) = rfd::FileDialog::new().pick_folder()
+                        {
+                            self.open(&ctx, p);
+                        }
+                        if ui.button("Open video…").clicked()
+                            && let Some(p) = pick_video()
                         {
                             self.open(&ctx, p);
                         }
@@ -687,7 +693,11 @@ impl App {
         let top = full.top() + 28.0;
         let h = (full.height() - 56.0).max(300.0);
 
-        let left = Rect::from_min_size(pos2(left_x, top), vec2(card_w, h));
+        // While preparing there is only the progress and the log: a short card in the middle.
+        let short = h.min(400.0);
+        let left_h = egui::lerp(short..=h, k);
+        let left_y = egui::lerp(full.center().y - short / 2.0..=top, k);
+        let left = Rect::from_min_size(pos2(left_x, left_y), vec2(card_w, left_h));
         let mut child = ui.new_child(UiBuilder::new().max_rect(left));
         theme::card().show(&mut child, |ui| {
             ui.set_min_size(left.size() - vec2(36.0, 36.0));
@@ -768,6 +778,9 @@ impl App {
             let num = |k: &str| s[k].as_f64();
             let mut rows: Vec<(&str, String)> = Vec::new();
             let int = |v: Option<f64>| v.map(|v| theme::n(v.round() as u64));
+            if let Some(v) = int(num("picked")) {
+                rows.push(("Sharp frames", v));
+            }
             if let Some(v) = int(num("keyframes")) {
                 rows.push(("Keyframes", v));
             }
@@ -797,6 +810,9 @@ impl App {
             }
             if let (Some(a), Some(b)) = (num("photoBeforePx"), num("photoAfterPx")) {
                 rows.push(("Photo match", format!("{a:.1} → {b:.2} px")));
+            }
+            if let Some(v) = num("matchPx") {
+                rows.push(("Photo match", format!("{v:.2} px")));
             }
             if let Some(v) = int(num("stills")).filter(|_| num("stills").unwrap_or(0.0) > 0.0) {
                 rows.push(("12 MP stills", v));
@@ -933,6 +949,12 @@ impl App {
                     self.open(ctx, p);
                 }
             }
+            if ui.button("Open video…").clicked() {
+                ui.close();
+                if let Some(p) = pick_video() {
+                    self.open(ctx, p);
+                }
+            }
             if ui.button("Open 3D view…").clicked() {
                 ui.close();
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
@@ -1041,8 +1063,32 @@ impl App {
     }
 }
 
+const VIDEOS: [&str; 6] = ["mp4", "mov", "m4v", "mkv", "avi", "webm"];
+
+fn has_ext(p: &Path, any: &[&str]) -> bool {
+    p.extension().is_some_and(|e| any.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+fn is_video(p: &Path) -> bool {
+    has_ext(p, &VIDEOS)
+}
+
+fn has_photos(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|d| d.flatten().any(|f| has_ext(&f.path(), &["jpg", "jpeg", "png"])))
+}
+
+fn pick_video() -> Option<PathBuf> {
+    // Both cases: some systems' file windows match them exactly, and GoPros write .MP4.
+    let upper = VIDEOS.map(str::to_uppercase);
+    let all: Vec<&str> = VIDEOS.iter().copied().chain(upper.iter().map(String::as_str)).collect();
+    rfd::FileDialog::new().add_filter("Video", &all).pick_file()
+}
+
 /// "Outdoor · depth to 8 m · sky found" from stats.json.
 fn scan_kind(s: &serde_json::Value) -> String {
+    if s["source"] == "video" {
+        return if s["seconds"].is_null() { "Photos" } else { "Video" }.into();
+    }
     let outdoor = s["outdoor"].as_bool().unwrap_or(false);
     let kind = if s["flat"].as_bool().unwrap_or(false) { "Flat" } else if outdoor { "Outdoor" } else { "Indoor" };
     let to = s["depthTo"].as_f64().unwrap_or(if outdoor { 8.0 } else { 5.0 });

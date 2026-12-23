@@ -26,12 +26,13 @@ import javax.swing.TransferHandler
 import javax.swing.UIManager
 import javax.swing.filechooser.FileNameExtensionFilter
 import kotlin.concurrent.thread
+import kotlin.system.exitProcess
 
 /**
  * Memap Desktop. With no arguments, a small window: pick a scan zip, a quality and Go.
  * For testing: `--cli <scan.zip> <output parent folder> [quick|good|best] [--no-train]`, and
  * `--more <view folder> <steps> [--no-grow] [--max <splats>]` to train a view's splats more.
- * The new window runs `--prepare <zip> <out parent>`, `--inputs <view> [--no-stills]` and `--export <view>`.
+ * The new window runs `--prepare <zip> <out parent>`, `--video <video or photo folder> <out parent>`, `--inputs <view> [--no-stills]` and `--export <view>`.
  */
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "--cli") return cli(args.drop(1))
@@ -43,10 +44,23 @@ fun main(args: Array<String>) {
     val progress = { f: Float -> synchronized(lock) { if (f >= shown + 0.002f || f >= 1f) { shown = f; println("PROGRESS %.4f".format(java.util.Locale.ROOT, f)) } } }
     val tool = Pipeline(::println, progress, { false })
     tool.steps = { println("STEPS $it") }
-    when (args.firstOrNull()) {
-        "--prepare" -> return run { tool.prepare(File(args[1]), File(args[2])) }
-        "--inputs" -> return tool.inputs(File(args[1]), "--no-stills" !in args)
-        "--export" -> return tool.exportView(File(args[1]))
+    val step: (() -> Unit)? = when (args.firstOrNull()) {
+        "--prepare" -> ({ tool.prepare(File(args[1]), File(args[2])) })
+        "--video" -> ({ tool.prepareVideo(File(args[1]), File(args[2])) })
+        "--inputs" -> ({ tool.inputs(File(args[1]), "--no-stills" !in args) })
+        "--export" -> ({ tool.exportView(File(args[1])) })
+        else -> null
+    }
+    if (step != null) {
+        try {
+            step()
+        } catch (e: Throwable) {
+            // The window shows the last line; the rest is for its log. Reasons we give ourselves need no trace.
+            if (e !is IllegalStateException && e !is IllegalArgumentException) e.printStackTrace()
+            System.err.println(e.message ?: e.toString())
+            exitProcess(1)
+        }
+        return
     }
     if (args.isEmpty() && launchWindow()) return
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }

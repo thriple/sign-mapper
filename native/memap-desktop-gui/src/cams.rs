@@ -35,6 +35,14 @@ impl Pose {
         2.0 * (10.125 / self.lens).atan()
     }
 
+    /// Field of view across a 16:9 picture, in degrees (what the FOV slider shows).
+    pub fn fov(&self) -> f32 {
+        2.0 * (18.0 / self.lens).atan().to_degrees()
+    }
+    pub fn set_fov(&mut self, degrees: f32) {
+        self.lens = 18.0 / (degrees.to_radians() / 2.0).tan();
+    }
+
     /// Brush's camera (x right, y down, z forward) for a picture of `w` × `h`.
     pub fn camera(&self, w: u32, h: u32) -> Camera {
         let fov_y = self.fov_y() as f64;
@@ -296,6 +304,19 @@ mod tests {
 
     fn pose(x: f32, yaw: f32) -> Pose {
         Pose { pos: [x, 0.0, 0.0], yaw, pitch: 0.0, lens: 24.0 }
+    }
+
+    #[test]
+    fn fov_slides_between_keyframes() {
+        let mut p = Pose { pos: [0.0; 3], yaw: 0.0, pitch: 0.0, lens: 24.0 };
+        assert!((p.fov() - 73.74).abs() < 0.01);
+        let mut c = Cam::new("a".into(), p);
+        c.set_key(0.0, p, 0.01);
+        p.set_fov(120.0);
+        assert!((p.fov() - 120.0).abs() < 1e-3);
+        c.set_key(2.0, p, 0.01);
+        let mid = c.at(1.0).fov();
+        assert!((c.at(2.0).fov() - 120.0).abs() < 1e-3 && mid > 80.0 && mid < 110.0, "{mid}");
     }
 
     #[test]

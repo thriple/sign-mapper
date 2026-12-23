@@ -153,7 +153,7 @@ class ArRenderer(
     private var lastStatus = ""
     private val markerReported = HashMap<Int, Long>()
     private val markerHinted = HashMap<Int, Long>()
-    private val keyframes = KeyframeRecorder { k -> main.post { live.addKeyframe(k) } }
+    private val keyframes = KeyframeRecorder(if (live.scan.closeUp) 0.04f else 0.10f) { k -> main.post { live.addKeyframe(k) } }
     private var turningTooFast = false
     private var coolRequested = false
     private var slowWindows = 0
@@ -614,7 +614,7 @@ class ArRenderer(
 
     private fun collectDepth(frame: Frame, camera: Camera, sampler: ColorSampler?, planes: List<FlatPlane>) {
         val now = live.now()
-        val maxMm = if (live.scan.outdoor) DepthImage.OUTDOOR_MM else DepthImage.INDOOR_MM
+        val maxMm = if (live.scan.outdoor) DepthImage.OUTDOOR_MM else if (live.scan.closeUp) DepthImage.CLOSE_MM else DepthImage.INDOOR_MM
         val depth: Image
         val conf: Image
         try {
