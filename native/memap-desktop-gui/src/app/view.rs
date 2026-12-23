@@ -414,7 +414,7 @@ impl App {
 
     fn dialogs(&mut self, ctx: &egui::Context) {
         match self.modal {
-            Modal::None => {}
+            Modal::None => self.video_done(ctx),
             Modal::AddCamera => self.add_camera(ctx),
             Modal::ExportVideo => self.export_video(ctx),
             Modal::TrainMore => self.train_more(ctx),
@@ -461,6 +461,42 @@ impl App {
             self.camera_changed();
             self.modal = Modal::None;
             self.toast(ctx, "Camera added", format!("Viewing {name} · press I to set a keyframe"), OK);
+        }
+    }
+
+    /// The finished (or failed) export: stays until dismissed, as exports are long and often unwatched.
+    fn video_done(&mut self, ctx: &egui::Context) {
+        let Some(done) = &self.video_done else { return };
+        let r = egui::Modal::new(Id::new("video-done")).frame(theme::card()).show(ctx, |ui| {
+            ui.set_width(420.0);
+            let (title, color, text) = match done {
+                Ok(p) => ("VIDEO EXPORTED", OK, p.display().to_string()),
+                Err(e) => ("VIDEO EXPORT STOPPED", theme::BAD, e.clone()),
+            };
+            ui.label(egui::RichText::new(title).size(12.0).color(color).extra_letter_spacing(1.6));
+            ui.add_space(12.0);
+            if let Ok(p) = done {
+                ui.label(egui::RichText::new(p.file_name().unwrap_or_default().to_string_lossy()).size(16.0));
+            }
+            ui.label(egui::RichText::new(text).color(MUTED));
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if let Ok(p) = done {
+                    if ui.add(egui::Button::new(egui::RichText::new("Play video").color(BG).strong()).fill(GLOW)).clicked() {
+                        open_folder(p);
+                    }
+                    if ui.button("Show in folder").clicked()
+                        && let Some(dir) = p.parent()
+                    {
+                        open_folder(dir);
+                    }
+                }
+                ui.button("Close").clicked()
+            }).inner
+        });
+        // Only its button or Esc: a stray click outside shouldn't lose it.
+        if r.inner || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.video_done = None;
         }
     }
 

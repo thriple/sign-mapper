@@ -127,6 +127,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [ ] **Open video** (2026-12-23, no real video tried yet): Open video… or drop a video or a folder of photos; the sharpest frames are picked, their cameras found, then splats as from a scan. Measure sets the real size from one known length.
 - [ ] **Camera positions from the photos** (2026-12-23, untested on the user's computers): scans are placed by COLMAP where it works, sized by ARCore, for sharper splats.
 - [ ] **FOV slider** (2026-12-23): under the axes, 20 to 130 degrees; I keeps it in the keyframe, double-click resets it.
+- [x] A finished video export says so until closed, with Play video and Show in folder (2026-12-23).
 - [x] Short preparing card in the middle of the window (2026-12-23).
 - [x] Release builds attach `memap-desktop-N-mac.dmg` (Apple silicon) and `memap-desktop-N-windows.zip`.
 

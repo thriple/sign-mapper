@@ -140,6 +140,8 @@ pub struct App {
     tm_limit: u32,
     vid_res: usize,
     vid_fps: usize,
+    /// How the last video export ended, shown until dismissed.
+    video_done: Option<Result<PathBuf, String>>,
     video: Option<(Receiver<video::Msg>, f32, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     /// Train more's numbers, read when it opens.
     tm_info: Option<(Option<Runs>, Vec<(u32, f32)>)>,
@@ -218,6 +220,7 @@ impl App {
             vid_res: 1,
             vid_fps: 1,
             video: None,
+            video_done: None,
             tm_info: None,
             out_parent,
             clean: None,
@@ -603,13 +606,14 @@ impl App {
         }
         if let Some(r) = vdone {
             self.video = None;
-            match r {
-                Ok(path) => self.toast(ctx, "Video exported", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), OK),
-                Err(e) => {
-                    self.say(format!("Video export stopped: {e}"));
-                    self.toast(ctx, "Video export stopped", e, theme::BAD);
-                }
+            match &r {
+                Ok(path) => self.say(format!("Video exported: {}", path.display())),
+                Err(e) => self.say(format!("Video export stopped: {e}")),
             }
+            if self.modal == Modal::ExportVideo {
+                self.modal = Modal::None;
+            }
+            self.video_done = Some(r);
         }
         if self.toast.as_ref().is_some_and(|t| ctx.input(|i| i.time) > t.until) {
             self.toast = None;
