@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: |
-          uv venv -p 3.12 v; py=$(ls v/bin/python v/Scripts/python.exe 2>/dev/null | head -1)
+          uv venv -p 3.12 v; py=$(ls v/bin/python v/Scripts/python.exe 2>/dev/null | head -1 || true)
           uv pip install --python "$py" --only-binary :all: --require-hashes -r desktop/video/requirements.txt
           "$py" -I desktop/video/selftest.py make self.mp4
           case ${{ matrix.threads }} in omp1) export OMP_NUM_THREADS=1;; blas1) export OPENBLAS_NUM_THREADS=1;; esac
