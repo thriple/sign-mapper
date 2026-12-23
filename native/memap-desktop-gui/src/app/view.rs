@@ -35,6 +35,9 @@ fn fov_control(ui: &mut Ui, pose: &mut Pose, width: f32) -> egui::Response {
     } else if resp.changed() {
         pose.set_fov(fov);
     }
+    if resp.has_focus() {
+        resp.surrender_focus(); // or the timeline's arrow keys would move it too
+    }
     resp
 }
 
@@ -83,7 +86,7 @@ impl App {
             }
         }
         // Keys: WASD/QE fly (Shift faster).
-        if self.modal == Modal::None && !ctx.egui_wants_keyboard_input() {
+        if self.modal == Modal::None && !ctx.text_edit_focused() {
             let dt = ctx.input(|i| i.stable_dt).min(0.1);
             let speed = self.radius.max(0.5) * 0.5 * if shift { 3.0 } else { 1.0 } * dt;
             let k = |key| ctx.input(|i| i.key_down(key));
@@ -335,7 +338,7 @@ impl App {
 
     fn keys(&mut self, ctx: &egui::Context) {
         self.sync_clean_history();
-        if self.modal != Modal::None || ctx.egui_wants_keyboard_input() {
+        if self.modal != Modal::None || ctx.text_edit_focused() {
             return;
         }
         let (i, one, space, save, esc) = ctx.input(|i| {

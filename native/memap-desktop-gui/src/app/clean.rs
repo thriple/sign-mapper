@@ -216,7 +216,7 @@ impl App {
             Mode::Repair => self.repair_input(ui, resp, rect, ctx, &view),
             Mode::Brush => {
                 // Brush size: [ and ].
-                if !ctx.egui_wants_keyboard_input() {
+                if !ctx.text_edit_focused() {
                     let (smaller, bigger) = ctx.input(|i| (i.key_pressed(Key::OpenBracket), i.key_pressed(Key::CloseBracket)));
                     if smaller {
                         self.brush_r = (self.brush_r / 1.25).max(4.0);

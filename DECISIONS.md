@@ -1386,7 +1386,7 @@ explains the veil with small splats close to the lens, which fog every other vie
 - **The user's run** (RTX 3050, Best): 2,094 s for 30,000 steps, preparing 349 s, photo mismatch 9.5 -> 0.86 px,
   109 far points. Mean loss by step: 93% of the total drop by 10,000-15,000, 98% by 15,000-20,000.
 
-## 2026-12-23: Splats from video (research, nothing built)
+## 2026-12-23: Splats from video, and photo-based camera positions
 
 - User: pick the clearest frames of a video and train splats from them, later also close-ups and GoPro.
   Missing piece: camera positions without ARCore. "ARCore instead of photogrammetry" (2026-12-10) was
@@ -1402,6 +1402,29 @@ explains the veil with small splats close to the lens, which fog every other vie
   | COLMAP, exposure kept | 18.84 | 0.529 |
   | COLMAP, no exposure (like a video) | 19.84 | 0.578 |
 
-  So it may help normal scans too. Desk, and our poses without exposure, are being run.
-- Memap Desktop would have to ship COLMAP: official Windows zips (about 119 MB, 322 MB with CUDA, for 4.1.0);
-  none found for the Mac, so it would be built in CI.
+  Our own poses without exposure score 0.461, so most of the gain is the positions, not the exposure. On Desk
+  (1,000 steps, 13 photos) there is no gain: ours 0.731, COLMAP 0.724, without exposure 0.720.
+- **Built (user: "build video import please", "then the rest")**, `desktop/video/video.py`, run by `Video.kt`:
+  - Picks frames: up to 15 a second are looked at, movement is followed by optical flow (75th percentile:
+    circling a subject keeps the middle still), and the sharpest frame of every 8% of the picture's width is
+    kept, 60 to 300 of them, at most 1920 px. COLMAP (RADIAL lens, global mapper) places them; pictures are
+    straightened to a plain lens. Up comes from the cameras' sideways axes.
+  - No depth maps for training from these few points: far ones would show through the gaps.
+  - **Size**: a video has none, so scans are sized to 2 m from camera to subject, which suits the trainer's
+    metre-based settings, and `metresPerUnit` in scan.json only converts the lengths shown. Scaling the files
+    instead would have upset those settings for very small or large subjects.
+  - **Shipping**: pycolmap, OpenCV and Python as `video-tools.zip` beside the jar, unpacked on first use (also
+    drops the Mac's quarantine). PyAV was ruled out: its wheels carry GPL encoders. CPU only.
+  - Test clips made from scan keyframes with two blurred copies each: Desk 95 of 95 and Platform 222 of 222
+    picked frames were sharp ones and all were placed (0.7 cm and 24 cm from our positions). A made-up room
+    through an 88 degree lens (`selftest.py`, also run by the desktop build): 57 of 60 placed, focal exact.
+    No real video tried yet.
+- **Normal scans** use the same program (`--scan`) in place of PhotoAlign: positions from the photos, sized and
+  turned to fit the phone's, then depth is fused along them as before. Left to PhotoAlign when under 80% are
+  placed or they typically differ from the phone's by over 0.5 m or 10 degrees. `-Dmemap.place=off` turns it off.
+- **Close-up scans** (phone, "Close-up" kind): autofocus (fixed focus is soft under 0.5 m), keyframes every 4 cm,
+  1 cm points, depth to 1.5 m. The desktop solves each keyframe's lens (focus changes it) and trains from the
+  photos' own points, finer than ARCore's 1-2 cm depth error. Desktop side checked on Desk marked as close-up:
+  102 of 102 placed, 0.4 cm from the shared-lens result. The phone side is untested.
+- **FOV slider** (user request): the lens was already part of every camera keyframe, so the slider only sets it.
+  Shortcuts now ignore only text boxes: any slider used to keep the keyboard until a click elsewhere.
