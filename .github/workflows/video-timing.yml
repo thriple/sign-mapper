@@ -1,0 +1,27 @@
+# Temporary: why the video tools take 15 minutes on Windows.
+name: video-timing
+on:
+  push:
+    paths: [.github/workflows/video-timing.yml]
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        threads: [default, omp1, blas1]
+        exclude: [{os: macos-latest, threads: omp1}, {os: macos-latest, threads: blas1}]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv venv -p 3.12 v; py=$(ls v/bin/python v/Scripts/python.exe 2>/dev/null | head -1)
+          uv pip install --python "$py" --only-binary :all: --require-hashes -r desktop/video/requirements.txt
+          "$py" -I desktop/video/selftest.py make self.mp4
+          case ${{ matrix.threads }} in omp1) export OMP_NUM_THREADS=1;; blas1) export OPENBLAS_NUM_THREADS=1;; esac
+          SECONDS=0; mkdir out
+          PYTHONUNBUFFERED=1 "$py" desktop/video/video.py self.mp4 out | grep --line-buffered -v PROGRESS | while read -r l; do echo "T $SECONDS $l"; done
+          echo "T $SECONDS end"; find out -name log.txt -exec cp {} log.txt \; ; grep -i 'elapsed\|time\|=====\|thread' log.txt | tail -60
