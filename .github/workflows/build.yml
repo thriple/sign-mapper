@@ -152,7 +152,7 @@ jobs:
           mkdir -p "$lib/models"
           rev=1c577acef500bd9654d8d4d6b97ff7633eda4254
           for f in aliked-n16rot-top2k-640.onnx lightglue_for_aliked.onnx; do
-            curl -sSfL --retry 4 -o "$lib/models/$f" "https://huggingface.co/bukuroo/ALIKED-LightGlue-ONNX/resolve/$rev/$f"
+            curl -sSfL --retry 8 --retry-all-errors --retry-delay 15 -o "$lib/models/$f" "https://huggingface.co/bukuroo/ALIKED-LightGlue-ONNX/resolve/$rev/$f"
           done
           python3 - "$lib" "${{ matrix.platform }}" <<'PY'
           import hashlib, sys, zipfile, glob, os
