@@ -1457,5 +1457,6 @@ explains the veil with small splats close to the lens, which fog every other vie
   | 5 | 17.88 | 0.406 | 3% |
   | 3 | 17.89 | 0.405 | 1% |
 
-- Still off by default (2026-12-22); 5 is proposed to the user. Not tested in a full run from scratch.
+- **On by default at 5** (user: "Limit on and release"), phone and desktop; replaces "stays off" of 2026-12-22.
+  Not tested in a full run from scratch.
 

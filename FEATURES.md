@@ -128,6 +128,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [ ] **Camera positions from the photos** (2026-12-23, untested on the user's computers): scans are placed by COLMAP where it works, sized by ARCore, for sharper splats.
 - [ ] **FOV slider** (2026-12-23): under the axes, 20 to 130 degrees; I keeps it in the keyframe, double-click resets it.
 - [x] A finished video export says so until closed, with Play video and Show in folder (2026-12-23).
+- [ ] **Needle limit** (2026-12-23, phone and desktop, not tried in a full run): training keeps splats from growing over 5 times longer than wide.
 - [x] Short preparing card in the middle of the window (2026-12-23).
 - [x] Release builds attach `memap-desktop-N-mac.dmg` (Apple silicon) and `memap-desktop-N-windows.zip`.
 
