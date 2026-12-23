@@ -1419,6 +1419,10 @@ explains the veil with small splats close to the lens, which fog every other vie
     picked frames were sharp ones and all were placed (0.7 cm and 24 cm from our positions). A made-up room
     through an 88 degree lens (`selftest.py`, also run by the desktop build): 57 of 60 placed, focal exact.
     No real video tried yet.
+  - **Matching is ours** (NumPy, exact search), COLMAP only verifies: its own search took 71 s for 200 pairs on
+    GitHub's Windows machine against 17 s for ours (6 s and 10 s here on Linux).
+  - **Pairs need 50 good matches** (15 only when under 80% of pictures get placed): false pairs with under 30
+    turned the whole Desk result inside out in 1 run of 4.
 - **Normal scans** use the same program (`--scan`) in place of PhotoAlign: positions from the photos, sized and
   turned to fit the phone's, then depth is fused along them as before. Left to PhotoAlign when under 80% are
   placed or they typically differ from the phone's by over 0.5 m or 10 degrees. `-Dmemap.place=off` turns it off.
@@ -1428,3 +1432,30 @@ explains the veil with small splats close to the lens, which fog every other vie
   102 of 102 placed, 0.4 cm from the shared-lens result. The phone side is untested.
 - **FOV slider** (user request): the lens was already part of every camera keyframe, so the slider only sets it.
   Shortcuts now ignore only text boxes: any slider used to keep the keyboard until a click elsewhere.
+- **Photo-based positions, splat scores** (320 px, held-out photos, gain and offset fitted per photo):
+
+  | | steps | photos | old PSNR / SSIM | new PSNR / SSIM | better by SSIM |
+  |---|---|---|---|---|---|
+  | Desk | 1,000 | 13 | 20.58 / 0.731 | 21.61 / 0.784 | 13 |
+  | Platform | 1,500 | 33 | 17.73 / 0.438 | 18.21 / 0.547 | 31 |
+  | Boulders | 1,000 | 18 | 17.21 / 0.444 | 17.59 / 0.468 | 12 |
+  | Tree 2 | 1,000 | 16 | 17.28 / 0.434 | 17.97 / 0.489 | 11 |
+
+  User saw echoes from misaligned photos on Boulders and Tree 2; the doubled edges are visibly less.
+
+## 2026-12-23: Needle splats (stretch limit measures length against width)
+
+- User: straw-like splats, on Boulders for example. On their 30,000-step Platform run 22% of solid splats are
+  over 5 times longer than wide; runs of 1,000 steps have under 1%, so they grow in long training.
+- `stretch-limit` compared the longest axis with the shortest, which also punished the flat discs surfaces are
+  made of (the "softer, puffier" look of 2026-12-18). It now compares the longest with the middle axis.
+- **Test**: 600 more steps from the user's Platform splats, 33 held-out photos:
+
+  | | PSNR | SSIM | over 5:1 |
+  |---|---|---|---|
+  | off | 17.76 | 0.401 | 23% |
+  | 5 | 17.88 | 0.406 | 3% |
+  | 3 | 17.89 | 0.405 | 1% |
+
+- Still off by default (2026-12-22); 5 is proposed to the user. Not tested in a full run from scratch.
+

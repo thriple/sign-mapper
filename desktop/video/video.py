@@ -22,6 +22,10 @@ import struct
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+
+# match() runs several pairs at once, so each multiplication stays on one core.
+os.environ["OPENBLAS_NUM_THREADS"] = os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
 
 import cv2
 import numpy as np
@@ -199,6 +203,36 @@ def pairs(n, ordered):
     return sorted(p)
 
 
+def match(db, p):
+    """Matches the SIFT features of picture pairs, with COLMAP's default limits. COLMAP's own search takes four times as long on Windows."""
+    with pycolmap.Database.open(db) as d:
+        ids = {i.name: i.image_id for i in d.read_all_images()}
+        feats = {}
+        for n in {n for q in p for n in q}:
+            x = d.read_descriptors(ids[n]).data.astype(np.float32)
+            feats[n] = x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
+
+        def one(q):
+            a, b = feats[q[0]], feats[q[1]]
+            if len(a) < 2 or len(b) < 2:
+                return np.zeros((0, 2), np.uint32)
+            s = a @ b.T
+            j = s.argmax(1)
+            best = s[np.arange(len(a)), j]
+            k = np.flatnonzero(best >= s.max(0)[j])  # each other's best
+            s[k, j[k]] = -1
+            near, second = (np.arccos(np.clip(v, -1, 1)) for v in (best[k], s[k].max(1)))
+            k = k[(near < 0.7) & (near < 0.8 * second)]
+            return np.stack([k, j[k]], 1).astype(np.uint32)
+
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 4)) as pool:
+            for n, (q, m) in enumerate(zip(p, pool.map(one, p))):
+                if len(m) >= 15:
+                    d.write_matches(ids[q[0]], ids[q[1]], m)
+                if n % 20 == 0:
+                    progress(2, n / len(p))
+
+
 def place(work, names, ordered, model="RADIAL", params="", refocused=False):
     """COLMAP on work/img: the biggest reconstruction. params: the lens, when it is roughly known; refocused: it differs a little each time."""
     img = os.path.join(work, "img")
@@ -220,17 +254,23 @@ def place(work, names, ordered, model="RADIAL", params="", refocused=False):
     with open(lst, "w") as f:
         f.write("\n".join("%s %s" % (names[i], names[j]) for i, j in p))
     say("Matching %d pairs of frames" % len(p))
-    o = pycolmap.ImportedPairingOptions()
-    o.match_list_path = lst
-    o.block_size = max(50, len(p) // 40)  # each block finished moves the progress bar
-    with Watch(log, 2, "Processing block"):
-        pycolmap.match_image_pairs(db, pairing_options=o)
+    match(db, [(names[i], names[j]) for i, j in p])
+    pycolmap.verify_matches(db, lst)
     say("Working out where each frame was taken from")
     progress(3, 0)
-    out = os.path.join(work, "sparse")
-    os.makedirs(out)
-    models = pycolmap.global_mapping(db, img, out)
-    return max(models.values(), key=lambda m: m.num_reg_images()) if models else None
+    best = None
+    # Pairs with few matches can be false ones, and a handful turned the whole result inside out: used only if needed.
+    for least in (50, 15):
+        o = pycolmap.GlobalPipelineOptions()
+        o.min_num_matches = least
+        out = os.path.join(work, "sparse%d" % least)
+        os.makedirs(out)
+        for m in pycolmap.global_mapping(db, img, out, options=o).values():
+            if best is None or m.num_reg_images() > best.num_reg_images():
+                best = m
+        if best and best.num_reg_images() >= 0.8 * len(names):
+            break
+    return best
 
 
 def upright(rots):
