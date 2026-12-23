@@ -122,8 +122,8 @@ pub struct TrainConfig {
     pub depth_weight: f32,
 
     /// (Memap) Stretch limit: splats longer than this many times their width are pulled back
-    /// (loss on log(longest / shortest axis) beyond log(limit)), so few-view areas don't grow
-    /// needles. 0 turns it off.
+    /// (loss on log(longest / middle axis) beyond log(limit)), so few-view areas don't grow
+    /// needles. Flat discs are left alone. 0 turns it off.
     #[arg(long, help_heading = "Training options", default_value = "0.0")]
     pub stretch_limit: f32,
 
