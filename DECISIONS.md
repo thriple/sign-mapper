@@ -1385,3 +1385,23 @@ explains the veil with small splats close to the lens, which fog every other vie
   scan look no better. Those stay messy with any of these: no photo covers that side.
 - **The user's run** (RTX 3050, Best): 2,094 s for 30,000 steps, preparing 349 s, photo mismatch 9.5 -> 0.86 px,
   109 far points. Mean loss by step: 93% of the total drop by 10,000-15,000, 98% by 15,000-20,000.
+
+## 2026-12-23: Splats from video (research, nothing built)
+
+- User: pick the clearest frames of a video and train splats from them, later also close-ups and GoPro.
+  Missing piece: camera positions without ARCore. "ARCore instead of photogrammetry" (2026-12-10) was
+  about the phone; this would run on the desktop.
+- **COLMAP** (BSD, 4.2.1, global mapper, SIFT, our keyframes at 1280 px, ARCore poses hidden): Desk 102/102
+  placed, median 0.7 cm from ours, 94 s; Platform 257/257, 8.4 cm, 338 s (4 CPU cores).
+- **Splats from COLMAP poses and points only** (no ARCore depth), Platform, 1,500 steps, 320 px, one
+  seed, 33 held-out photos, gain and offset fitted per photo:
+
+  | | PSNR | SSIM |
+  |---|---|---|
+  | our scan pipeline | 17.73 | 0.438 |
+  | COLMAP, exposure kept | 18.84 | 0.529 |
+  | COLMAP, no exposure (like a video) | 19.84 | 0.578 |
+
+  So it may help normal scans too. Desk, and our poses without exposure, are being run.
+- Memap Desktop would have to ship COLMAP: official Windows zips (about 119 MB, 322 MB with CUDA, for 4.1.0);
+  none found for the Mac, so it would be built in CI.

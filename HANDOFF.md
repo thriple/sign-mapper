@@ -4,6 +4,7 @@ _Last updated: 2026-12-22_
 
 ## Where we are
 
+- **Splats from video: research only (2026-12-23, DECISIONS.md)**: COLMAP places all photos of Platform and Desk without ARCore, and Platform splats from it beat our own pipeline's. Waiting for the user's go-ahead and a test clip.
 - **Size limit in the trainer (2026-12-22, DECISIONS.md "Size limit")**: `size-limit` 0.1 stops the giant spikes of the user's long Platform run. Checked by continuing from the user's splats: solid splats over 1 m 522 -> 2, photo match slightly lower (18.28 -> 18.01 dB). Not tested in a full run from scratch. Released in build 284.
 - **Desktop view opens from a photo's position, R returns there (2026-12-22, DECISIONS.md)**: tests pass, released in build 284, not seen in the window yet. Next: the spikes on the user's Best run of Platform; see the size limit above.
 - **Near-lens haze cleared in training (2026-12-22, DECISIONS.md "Haze in front of the lens")**: `lens-clearance` 0.5 m, on phone and desktop. Checked on Platform (the fogged view clears) and Desk (nothing removed, no harm). Released in build 279 (276 has the points fix only). Untested on the phone and the user's computers.
