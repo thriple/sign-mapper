@@ -1487,3 +1487,19 @@ User, asked whether the curves editor should cover speed only or everything: "Sp
 - "Hold here for 1 s" (right-click): a copy of the keyframe 1 s later, later ones move along. Between equal
   keyframes the camera stands still, eases into and out of it, and their points move together in the view.
 - Saved as `speed` on the keyframe in cameras.json, only when set.
+
+## 2026-12-24: Focus point (desktop window)
+
+User: the camera's turning is "sometimes too fast or too slow"; drop a point to look at, keyframeable and
+draggable, Shift toggling a translation widget, default behaviour until one is dropped.
+- Tool "Focus point" (T, crosshair icon, `app/focus.rs`), one + per camera. `Cam::at` keeps the path's position
+  and FOV and aims at `Cam::focus_at(t)`; keyframes keep their own aim, used again when the point is removed.
+- One focus keyframe: fixed for the whole path. Clicking or dragging at another time adds one there, and the
+  point glides between them (at rest at the first and last). To only correct it, go to its + in the timeline first.
+- Focus keyframes are in cameras.json (`focus`, only when there are any) and in their own lane under the
+  camera's: click, drag, right-click for time or Delete. "Hold here" moves later ones along. If the point still
+  moves after the path ends, the video goes on until it stops.
+- Dragging the + follows the surface under the pointer. A tap of Shift switches the X/Y/Z arrows; Shift-drag
+  still pans. Through the camera it is click only, because moving the point turns that view.
+- With a focus point the keyframes' own turning no longer counts in the speed curve.
+- Known limit: passing right over or under the point spins the camera quickly, as pitch stops short of vertical.

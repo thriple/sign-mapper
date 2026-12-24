@@ -130,6 +130,7 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - [x] A finished video export says so until closed, with Play video and Show in folder (2026-12-23).
 - [ ] **Needle limit** (2026-12-23, phone and desktop, not tried in a full run): training keeps splats from growing over 5 times longer than wide.
 - [ ] **Camera paths in the view** (2026-12-24, untested on the user's computers): in the Default view, each camera's path and a stand-in at the playhead; drag keyframes and their curve handles.
+- [ ] **Focus point** (2026-12-24, untested on the user's computers): a + the camera keeps looking at along its path, with its own keyframes; drag it or use the Shift arrows.
 - [ ] **Speed curve** (2026-12-24, untested on the user's computers): graph under the timeline, drag a keyframe's dot to slow, stop or speed up; Hold here for 1 s.
 - [x] Short preparing card in the middle of the window (2026-12-23).
 - [x] Release builds attach `memap-desktop-N-mac.dmg` (Apple silicon) and `memap-desktop-N-windows.zip`.

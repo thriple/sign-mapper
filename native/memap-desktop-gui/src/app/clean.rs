@@ -15,6 +15,7 @@ pub(super) enum Mode {
     Filter,
     Repair,
     Pen,
+    Focus,
 }
 
 /// Cleanup of the splats being viewed.
@@ -213,6 +214,7 @@ impl App {
         match self.mode {
             Mode::Measure => self.measure_input(resp, rect, ctx, &view),
             Mode::Pen => self.pen_input(resp, rect, ctx, &view),
+            Mode::Focus => self.focus_input(resp, rect, ctx, &view),
             Mode::Repair => self.repair_input(ui, resp, rect, ctx, &view),
             Mode::Brush => {
                 // Brush size: [ and ].
@@ -367,6 +369,12 @@ impl App {
                         ui.label(egui::RichText::new("MEASURE").size(11.0).color(MUTED).extra_letter_spacing(1.4));
                         ui.add_space(6.0);
                         self.measure_card(ui);
+                        return;
+                    }
+                    if self.mode == Mode::Focus {
+                        ui.label(egui::RichText::new("FOCUS POINT").size(11.0).color(MUTED).extra_letter_spacing(1.4));
+                        ui.add_space(6.0);
+                        self.focus_card(ui, ctx);
                         return;
                     }
                     if matches!(self.mode, Mode::Pen | Mode::Repair) {

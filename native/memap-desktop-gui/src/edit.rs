@@ -237,6 +237,13 @@ impl Projector {
     pub fn slide(&self, d: Vec2, depth: f32) -> Vec3 {
         (self.right * d.x - self.up * d.y) * (depth / self.f)
     }
+    /// How far along `axis` (unit) from `p` the pointer at `s` is; None when the axis points at the viewer.
+    pub fn along(&self, p: Vec3, axis: Vec3, s: Vec2) -> Option<f32> {
+        let (o, d) = self.ray(s);
+        let (w, b) = (p - o, axis.dot(d));
+        let k = 1.0 - b * b;
+        (k > 1e-3).then(|| (b * d.dot(w) - axis.dot(w)) / k)
+    }
     /// The ray (origin, unit direction) through screen point `s`.
     pub fn ray(&self, s: Vec2) -> (Vec3, Vec3) {
         let d = self.fwd + self.right * ((s.x - self.half.x) / self.f) - self.up * ((s.y - self.half.y) / self.f);
@@ -440,6 +447,17 @@ mod tests {
             }
         }
         b
+    }
+
+    #[test]
+    fn along_an_axis() {
+        let pose = Pose { pos: [1.0, 1.0, 4.0], yaw: 0.3, pitch: -0.2, lens: 24.0 };
+        let view = Projector::new(&pose, Vec2::new(800.0, 600.0));
+        let p = Vec3::new(0.2, 0.1, 0.0);
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let (s, _) = view.project(p + axis * 0.7).unwrap();
+            assert!((view.along(p, axis, s).unwrap() - 0.7).abs() < 1e-3);
+        }
     }
 
     #[test]

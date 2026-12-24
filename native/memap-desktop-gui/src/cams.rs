@@ -155,6 +155,13 @@ const TURN: f32 = 0.1;
 /// Steps a curve is measured in.
 const PIECES: usize = 32;
 
+/// Where a camera's focus point is at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FocusKey {
+    pub t: f32,
+    pub pos: [f32; 3],
+}
+
 fn automatic(h: &[Option<[f32; 3]>; 2]) -> bool {
     h.iter().all(Option::is_none)
 }
@@ -170,16 +177,72 @@ pub struct Cam {
     pub smoothing: f32,
     /// Playback speed (1 = keyframe times as set).
     pub speed: f32,
+    /// The point the camera keeps looking at, sorted by `t`. One: it stays there. More: it moves
+    /// between them. None: the camera looks where its keyframes look.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus: Vec<FocusKey>,
 }
 
 impl Cam {
     pub fn new(name: String, pose: Pose) -> Self {
-        Self { name, keys: Vec::new(), pose, smoothing: 0.5, speed: 1.0 }
+        Self { name, keys: Vec::new(), pose, smoothing: 0.5, speed: 1.0, focus: Vec::new() }
     }
 
-    /// Path length in seconds at speed 1.
+    /// Length in seconds at speed 1: to the last keyframe, of the camera or of a moving focus point.
     pub fn length(&self) -> f32 {
+        let focus = if self.focus.len() >= 2 { self.focus[self.focus.len() - 1].t } else { 0.0 };
+        self.path_end().max(focus)
+    }
+
+    /// When the camera's own path ends.
+    pub fn path_end(&self) -> f32 {
         self.keys.last().map_or(0.0, |k| k.t)
+    }
+
+    /// The focus point at `t`: gliding through its keyframes, at rest before the first, after the last
+    /// and between two in the same place.
+    pub fn focus_at(&self, t: f32) -> Option<Vec3> {
+        let f = &self.focus;
+        let (first, last) = (f.first()?, f.last()?);
+        if t <= first.t || f.len() == 1 {
+            return Some(first.pos.into());
+        }
+        if t >= last.t {
+            return Some(last.pos.into());
+        }
+        let i = f.windows(2).position(|w| t < w[1].t).unwrap_or(0);
+        let at = |k: usize| Vec3::from(f[k].pos);
+        // Velocity at a keyframe: from the one before to the one after; none at the ends or next to a rest.
+        let v = |k: usize| {
+            if k == 0 || k + 1 == f.len() || at(k) == at(k - 1) || at(k) == at(k + 1) {
+                Vec3::ZERO
+            } else {
+                (at(k + 1) - at(k - 1)) / (f[k + 1].t - f[k - 1].t).max(1e-3)
+            }
+        };
+        let dt = (f[i + 1].t - f[i].t).max(1e-3);
+        let u = (t - f[i].t) / dt;
+        let (u2, u3) = (u * u, u * u * u);
+        Some(at(i) * (2.0 * u3 - 3.0 * u2 + 1.0) + v(i) * (dt * (u3 - 2.0 * u2 + u)) + at(i + 1) * (3.0 * u2 - 2.0 * u3) + v(i + 1) * (dt * (u3 - u2)))
+    }
+
+    /// The focus keyframe at `t` if one is within `tol` seconds, else a new one where the point is then
+    /// (`pos` if there's no point yet). Returns its index.
+    pub fn focus_key(&mut self, t: f32, tol: f32, pos: Vec3) -> usize {
+        if let Some(i) = self.focus.iter().position(|k| (k.t - t).abs() <= tol) {
+            return i;
+        }
+        let pos = self.focus_at(t).unwrap_or(pos);
+        let i = self.focus.partition_point(|k| k.t < t);
+        self.focus.insert(i, FocusKey { t: t.max(0.0), pos: pos.into() });
+        i
+    }
+
+    /// Sets focus keyframe `i`'s time, kept between its neighbours.
+    pub fn set_focus_time(&mut self, i: usize, t: f32) {
+        let lo = if i > 0 { self.focus[i - 1].t + MIN_GAP } else { 0.0 };
+        let hi = self.focus.get(i + 1).map_or(f32::MAX, |k| k.t - MIN_GAP);
+        self.focus[i].t = t.min(hi).max(lo);
     }
 
     /// The keyframe at `t`, if one is within `tol` seconds.
@@ -292,7 +355,18 @@ impl Cam {
     /// The pose at `t` seconds (speed 1): on a cubic Bezier through the keyframes, at the speed the
     /// speed curve has. Positions follow the keys' handles; the rest has them a third of the way to the
     /// neighbours' tangent (Catmull-Rom) scaled by smoothing.
+    /// With a focus point the camera looks at it from there, whatever its keyframes look at.
     pub fn at(&self, t: f32) -> Pose {
+        let mut pose = self.on_path(t);
+        if let Some(to) = self.focus_at(t).map(|f| f - pose.position())
+            && to.length() > 1e-3
+        {
+            pose.look_along(to);
+        }
+        pose
+    }
+
+    fn on_path(&self, t: f32) -> Pose {
         let k = &self.keys;
         match k.len() {
             0 => return self.pose,
@@ -336,7 +410,9 @@ impl Cam {
         let mut a = self.keys[i].pose;
         for n in 1..=PIECES {
             let b = self.curve(i, n as f32 / PIECES as f32);
-            let turn = Vec3::new((b.yaw - a.yaw) * a.pitch.cos(), b.pitch - a.pitch, (b.fov() - a.fov()).to_radians());
+            // The keyframes' turning doesn't show when the camera looks at a focus point.
+            let aim = if self.focus.is_empty() { 1.0 } else { 0.0 };
+            let turn = Vec3::new((b.yaw - a.yaw) * a.pitch.cos() * aim, (b.pitch - a.pitch) * aim, (b.fov() - a.fov()).to_radians());
             out[n] = out[n - 1] + (b.position().distance_squared(a.position()) + (TURN * turn).length_squared()).sqrt();
             a = b;
         }
@@ -394,6 +470,10 @@ impl Cam {
         self.keys[i].handles[1] = None;
         for k in &mut self.keys[i + 1..] {
             k.t += secs;
+        }
+        let from = self.keys[i].t;
+        for f in self.focus.iter_mut().filter(|f| f.t > from) {
+            f.t += secs;
         }
         self.keys.insert(i + 1, copy);
     }
@@ -561,6 +641,43 @@ mod tests {
         }
         let xs: Vec<f32> = (0..=400).map(|i| c.at(i as f32 / 100.0).pos[0]).collect();
         assert!(xs.windows(2).all(|w| w[1] >= w[0] - 1e-4));
+    }
+
+    #[test]
+    fn focus_point_aims_the_camera() {
+        let mut c = Cam::new("Camera 1".into(), pose(0.0, 0.0));
+        for (t, x, yaw) in [(0.0, -2.0, 2.0), (1.0, 0.0, -1.0), (2.0, 2.0, 0.5)] {
+            c.set_key(t, pose(x, yaw), 0.05);
+        }
+        assert!(!serde_json::to_string(&c).unwrap().contains("focus"));
+        let path: Vec<Vec3> = (0..=20).map(|i| c.at(i as f32 / 10.0).position()).collect();
+        let aims = |c: &Cam, t: f32, at: Vec3| {
+            let p = c.at(t);
+            p.forward().dot((at - p.position()).normalize()) > 0.99999
+        };
+        // One point: looked at all the way, from the same path.
+        let spot = Vec3::new(0.0, 0.5, -3.0);
+        assert_eq!(c.focus_key(1.3, 0.08, spot), 0);
+        for (i, was) in path.iter().enumerate() {
+            let t = i as f32 / 10.0;
+            assert!(aims(&c, t, spot) && c.at(t).position().distance(*was) < 0.05, "{t}");
+        }
+        // Another time adds a keyframe where the point is; the point then moves between them.
+        let i = c.focus_key(0.3, 0.08, Vec3::ZERO);
+        assert_eq!((i, c.focus.len(), c.focus[0].pos), (0, 2, spot.into()));
+        c.focus[0].pos = [2.0, 0.0, -3.0];
+        assert_eq!(c.focus_at(0.0), Some(Vec3::new(2.0, 0.0, -3.0)));
+        assert_eq!(c.focus_at(1.3), Some(spot));
+        assert!(c.focus_at(0.8).unwrap().distance(Vec3::new(1.0, 0.25, -3.0)) < 1e-4);
+        assert!(aims(&c, 0.8, c.focus_at(0.8).unwrap()));
+        assert_eq!(c.focus_key(1.35, 0.08, Vec3::ZERO), 1);
+        // Times keep their order; a point still moving after the path ends makes it longer.
+        c.set_focus_time(0, 9.0);
+        assert!(c.focus[0].t < c.focus[1].t);
+        c.set_focus_time(1, 3.0);
+        assert_eq!((c.length(), c.path_end()), (3.0, 2.0));
+        let back: Cam = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.focus, c.focus);
     }
 
     #[test]

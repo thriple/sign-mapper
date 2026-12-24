@@ -2,15 +2,15 @@
 
 use super::*;
 
-const AXES: [(Vec3, &str, Color32); 3] = [
+pub(super) const AXES: [(Vec3, &str, Color32); 3] = [
     (Vec3::X, "X", Color32::from_rgb(0xe5, 0x53, 0x4b)),
     (Vec3::Y, "Y", Color32::from_rgb(0x7b, 0xe0, 0x8a)),
     (Vec3::Z, "Z", Color32::from_rgb(0x58, 0xa6, 0xff)),
 ];
 
 /// Tool bar: icon, tip, and the tool it picks (None: not a tool of its own). An empty icon is drawn
-/// ([eraser_icon]): the bundled fonts have no eraser.
-const TOOLS: [(&str, &str, Option<Mode>); 8] = [
+/// ([eraser_icon], [focus_icon]): the bundled fonts have none.
+const TOOLS: [(&str, &str, Option<Mode>); 9] = [
     ("⟲", "Orbit: drag to turn, right-drag to look, wheel to zoom, WASD to fly, R for the starting view", Some(Mode::Orbit)),
     ("📏", "Measure (M): click two points for the length between them", Some(Mode::Measure)),
     ("⛶", "Crop box (C): keep what's inside", Some(Mode::Crop)),
@@ -18,6 +18,7 @@ const TOOLS: [(&str, &str, Option<Mode>); 8] = [
     ("◑", "Faint & huge splats (F)", Some(Mode::Filter)),
     ("🔧", "Repair holes (H): paint over a hole to fill it", Some(Mode::Repair)),
     ("✏", "Pen plane (P): click round a hole, close the shape to fill it", Some(Mode::Pen)),
+    ("", "Focus point (T): click a spot for the camera to keep looking at", Some(Mode::Focus)),
     ("✋", "Pan: middle-drag or Shift-drag", None),
 ];
 
@@ -129,6 +130,7 @@ impl App {
         self.island(ui, rect, ctx);
         if self.stage == Stage::Viewing {
             self.draw_paths(ui, rect);
+            self.draw_focus(ui, rect);
             self.draw_measures(ui, rect, ctx);
             self.draw_fill(ui, rect, ctx);
             self.toolbar(ui, rect);
@@ -139,6 +141,8 @@ impl App {
                 (Mode::Repair, _) => "Paint over a hole · Shift-drag pans · right-drag to look".into(),
                 (Mode::Measure, _) => "Click two points · drag an end to move it · Delete removes the selected line · Ctrl Z undo".into(),
                 (Mode::Crop, _) => "Drag a dot to move that side · drag elsewhere to turn · Ctrl Z undo".into(),
+                (Mode::Focus, None) => "Click a spot for the camera to look at · drag the + to move it at the playhead · tap Shift for arrows · Shift-drag pans".into(),
+                (Mode::Focus, Some(_)) => "Click a spot for this camera to look at · 1 goes back to the default view to drag it".into(),
                 (_, Some(i)) => format!("Viewing {} · I sets a keyframe at {} (or updates the one there), FOV too · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
                 (Mode::Orbit, None) if !self.cams.is_empty() => "Drag a point or handle to shape the path · Alt moves one handle alone · right-click a point for more · drag elsewhere to turn".into(),
                 _ => "Drag to turn · right-drag to look · wheel to zoom · WASD QE to fly · Shift faster · R back to the start".into(),
@@ -258,7 +262,9 @@ impl App {
                 ui.painter().rect_filled(r, CornerRadius::same(9), Color32::from_white_alpha(10));
             }
             let color = if active { GLOW } else if tool.is_some() { TEXT } else { FAINT };
-            if icon.is_empty() {
+            if *tool == Some(Mode::Focus) {
+                focus_icon(ui.painter(), r.center(), color);
+            } else if icon.is_empty() {
                 eraser_icon(ui.painter(), r.center(), color);
             } else {
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, *icon, FontId::proportional(17.0), color);
@@ -346,8 +352,8 @@ impl App {
         let (i, one, space, save, esc) = ctx.input(|i| {
             (i.key_pressed(Key::I), i.key_pressed(Key::Num1), i.key_pressed(Key::Space), shortcut(i, Key::S, false), i.key_pressed(Key::Escape))
         });
-        // Cleanup: Ctrl Z undo, Ctrl Shift Z or Ctrl Y redo, M / C / B / F pick a tool (again: Orbit).
-        let (undo, redo, crop, brush, filter, measure, pen, repair) = ctx.input(|i| {
+        // Cleanup: Ctrl Z undo, Ctrl Shift Z or Ctrl Y redo, M / C / B / F / T pick a tool (again: Orbit).
+        let (undo, redo, crop, brush, filter, measure, pen, repair, focus) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             (
                 shortcut(i, Key::Z, false),
@@ -358,6 +364,7 @@ impl App {
                 !cmd && i.key_pressed(Key::M),
                 !cmd && i.key_pressed(Key::P),
                 !cmd && i.key_pressed(Key::H),
+                !cmd && i.key_pressed(Key::T),
             )
         });
         if undo || redo {
@@ -370,7 +377,7 @@ impl App {
         }
         // Timeline keys (arrows, Home/End, [ ] and Delete) when no cleanup tool is open: the brush
         // uses [ ] for its size.
-        if self.mode == Mode::Orbit && self.stage == Stage::Viewing && self.timeline_keys(ctx) {
+        if matches!(self.mode, Mode::Orbit | Mode::Focus) && self.stage == Stage::Viewing && self.timeline_keys(ctx) {
             return; // Esc cleared the keyframe selection
         }
         if self.mode == Mode::Measure && self.measure_keys(ctx) {
@@ -379,7 +386,7 @@ impl App {
         if self.mode == Mode::Pen && self.pen_keys(ctx) {
             return;
         }
-        for (pressed, m) in [(measure, Mode::Measure), (crop, Mode::Crop), (brush, Mode::Brush), (filter, Mode::Filter), (pen, Mode::Pen), (repair, Mode::Repair)] {
+        for (pressed, m) in [(measure, Mode::Measure), (crop, Mode::Crop), (brush, Mode::Brush), (filter, Mode::Filter), (pen, Mode::Pen), (repair, Mode::Repair), (focus, Mode::Focus)] {
             if pressed {
                 self.set_mode(m);
             }
@@ -400,7 +407,7 @@ impl App {
         if one {
             match self.through {
                 Some(_) => self.view_through(None),
-                None => match self.last_cam.filter(|c| *c < self.cams.len()) {
+                None => match self.last_cam.or(Some(self.tl_cam)).filter(|c| *c < self.cams.len()) {
                     Some(c) => self.view_through(Some(c)),
                     None => self.toast(ctx, "No camera yet", "Add camera makes one from this view", MUTED),
                 },
@@ -526,7 +533,7 @@ impl App {
             let cam = self.cams.get(self.tl_cam);
             let secs = cam.map_or(0.0, |c| c.length() / c.speed);
             let frames = (secs * RATES[self.vid_fps] as f32).ceil() as u32;
-            let ok = cam.is_some_and(|c| c.keys.len() >= 2);
+            let ok = secs > 0.0;
             ui.label(egui::RichText::new(if ok {
                 format!("Length {} at {}× · {} frames", theme::clock(secs), cam.map_or(1.0, |c| c.speed), theme::n(frames as u64))
             } else {
@@ -703,7 +710,7 @@ impl eframe::App for App {
                     _ if self.log_open => 270.0,
                     true => 200.0,
                     false => 120.0,
-                };
+                } + if self.stage == Stage::Viewing { self.focus_lane() } else { 0.0 };
                 let rest = ui.available_rect_before_wrap();
                 let canvas = Rect::from_min_max(rest.min, pos2(rest.right(), rest.bottom() - bottom_h));
                 let mut c = ui.new_child(UiBuilder::new().max_rect(canvas));
@@ -802,6 +809,16 @@ fn gain(loss: &[(u32, f32)], add: u32) -> (String, Color32) {
         (format!("Small gain: about {pct:.1}% less photo error"), GLOW)
     } else {
         ("Little gain: the photo error has levelled off".into(), MUTED)
+    }
+}
+
+/// A crosshair: a ring with four ticks across it and a dot.
+fn focus_icon(p: &egui::Painter, c: Pos2, color: Color32) {
+    let s = Stroke::new(1.5, color);
+    p.circle_stroke(c, 6.0, s);
+    p.circle_filled(c, 1.5, color);
+    for d in [vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0), vec2(0.0, -1.0)] {
+        p.line_segment([c + d * 4.0, c + d * 10.0], s);
     }
 }
 

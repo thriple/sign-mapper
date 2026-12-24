@@ -40,7 +40,7 @@ struct Drag {
 
 impl App {
     fn paths_shown(&self) -> bool {
-        self.stage == Stage::Viewing && self.through.is_none() && self.mode == Mode::Orbit
+        self.stage == Stage::Viewing && self.through.is_none() && matches!(self.mode, Mode::Orbit | Mode::Focus)
     }
 
     /// Handle offset as shown: a zero one (Smoothing at 0) is put a third of the way along, to be grabbed.
@@ -77,7 +77,7 @@ impl App {
 
     /// The canvas's mouse over the paths; true while something of theirs is dragged (no turning then).
     pub(super) fn path_input(&mut self, resp: &egui::Response, rect: Rect, ctx: &egui::Context) -> bool {
-        if !self.paths_shown() || self.cams.is_empty() {
+        if !self.paths_shown() || self.mode != Mode::Orbit || self.cams.is_empty() {
             if self.path.drag.take().is_some() {
                 self.camera_changed();
             }

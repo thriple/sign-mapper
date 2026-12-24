@@ -4,7 +4,7 @@
 //! Fit; arrow / Home / End / [ ] keys; and the undo history shared with the cleanup tools.
 
 use super::*;
-use crate::cams::Key as CamKey;
+use crate::cams::{FocusKey, Key as CamKey};
 use super::view::elide;
 
 /// Keys within this many seconds of the playhead count as "at" it (I updates instead of adding).
@@ -18,6 +18,10 @@ const KEY_HIT_PX: f32 = 8.0;
 pub(super) struct Tl {
     /// Selected keyframes of the timeline's camera (indices, in any order).
     pub sel: Vec<usize>,
+    /// Selected focus keyframe (never along with `sel`).
+    pub focus_sel: Option<usize>,
+    /// The focus keyframe the right-click menu is for.
+    focus_menu: Option<usize>,
     drag: Option<Drag>,
     /// The speed curve is folded away.
     curve_off: bool,
@@ -47,6 +51,8 @@ enum Drag {
     /// Moving the selected keys: every key's time when it began, the one under the pointer, and
     /// the pointer's time then.
     Keys { orig: Vec<f32>, grab: usize, from_t: f32 },
+    /// Moving a focus keyframe: its index, and how far its time was from the pointer's.
+    Focus { i: usize, off: f32, moved: bool },
     Playhead,
     Pan { from_x: f32, from_start: f32 },
     Box { from: Pos2 },
@@ -66,6 +72,7 @@ struct KeysSnap {
     keys: Vec<CamKey>,
     /// Where it is without keyframes.
     pose: Pose,
+    focus: Vec<FocusKey>,
 }
 
 /// Ruler steps (seconds); the smallest at least 60 px apart is used.
@@ -167,11 +174,15 @@ impl App {
 
     /// The track: ruler, path, keyframes and playhead, and everything the mouse does there.
     fn track(&mut self, ui: &mut Ui, ctx: &egui::Context, fit: bool) {
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click_and_drag());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0 + self.focus_lane()), Sense::click_and_drag());
         let c = self.tl_cam;
         let len = self.cams.get(c).map_or(0.0, Cam::length);
         let nkeys = self.cams.get(c).map_or(0, |cam| cam.keys.len());
         self.tl.sel.retain(|&i| i < nkeys);
+        let focus: Vec<f32> = self.cams.get(c).map(|cam| cam.focus.iter().map(|k| k.t).collect()).unwrap_or_default();
+        if !self.tl.sel.is_empty() || self.tl.focus_sel.is_some_and(|i| i >= focus.len()) {
+            self.tl.focus_sel = None;
+        }
         if self.tl.fitted != Some(c) || fit || self.tl.span <= 0.0 {
             if self.tl.fitted != Some(c) {
                 self.tl.sel.clear();
@@ -188,21 +199,30 @@ impl App {
         let (start, span) = (self.tl.start, self.tl.span);
         let x_of = |t: f32| left + width * (t - start) / span;
         let t_of = |x: f32| start + (x - left) / width * span;
-        let key_y = rect.top() + RULER_H + (rect.height() - RULER_H) / 2.0;
+        let key_y = rect.top() + RULER_H + (56.0 - RULER_H) / 2.0;
+        // Focus keyframes have a lane of their own under the camera's, once there is one.
+        let focus_top = rect.top() + 54.0;
+        let focus_y = focus_top + 8.0;
         let (shift, command) = ctx.input(|i| (i.modifiers.shift, i.modifiers.command));
         let times = self.cams.get(c).map(Cam::times).unwrap_or_default();
         let key_at = |p: Pos2| -> Option<usize> {
-            if p.y < rect.top() + RULER_H {
+            if p.y < rect.top() + RULER_H || p.y >= focus_top {
                 return None;
             }
             times.iter().enumerate().map(|(i, t)| (i, (x_of(*t) - p.x).abs())).filter(|(_, d)| *d <= KEY_HIT_PX).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+        };
+        let focus_at = |p: Pos2| -> Option<usize> {
+            if p.y < focus_top {
+                return None;
+            }
+            (0..focus.len()).map(|i| (i, (x_of(focus[i]) - p.x).abs())).filter(|(_, d)| *d <= KEY_HIT_PX).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
         };
         // The playhead snaps to keyframes a few pixels away (Shift: free).
         let snap_playhead = |t: f32| -> f32 {
             if shift {
                 return t;
             }
-            times.iter().copied().filter(|k| (x_of(*k) - x_of(t)).abs() <= SNAP_PX).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs())).unwrap_or(t)
+            times.iter().chain(&focus).copied().filter(|k| (x_of(*k) - x_of(t)).abs() <= SNAP_PX).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs())).unwrap_or(t)
         };
         let t_max = (start + span).max(len);
 
@@ -214,7 +234,14 @@ impl App {
         } else if resp.clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
+            self.tl.focus_sel = focus_at(p);
             match key_at(p) {
+                _ if self.tl.focus_sel.is_some() => {
+                    self.tl.sel.clear();
+                    self.t = focus[self.tl.focus_sel.unwrap_or(0)];
+                    self.playing = false;
+                    self.follow_path();
+                }
                 Some(k) if shift => {
                     if let Some(at) = self.tl.sel.iter().position(|&i| i == k) {
                         self.tl.sel.remove(at);
@@ -242,7 +269,12 @@ impl App {
             && let Some(p) = resp.interact_pointer_pos()
         {
             self.tl.menu_key = key_at(p);
+            self.tl.focus_menu = focus_at(p);
             self.tl.menu_recorded = false;
+            if self.tl.focus_menu.is_some() {
+                self.tl.sel.clear();
+                self.tl.focus_sel = self.tl.focus_menu;
+            }
             if let Some(k) = self.tl.menu_key {
                 self.tl.sel = vec![k];
             }
@@ -252,7 +284,14 @@ impl App {
         } else if resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(p) = origin
         {
+            let on_focus = focus_at(p);
+            self.tl.focus_sel = on_focus;
             self.tl.drag = match key_at(p) {
+                _ if let Some(i) = on_focus => {
+                    self.tl.sel.clear();
+                    self.tl_record();
+                    Some(Drag::Focus { i, off: focus[i] - t_of(p.x), moved: false })
+                }
                 Some(k) => {
                     if !self.tl.sel.contains(&k) {
                         if shift {
@@ -293,6 +332,21 @@ impl App {
                 self.playing = false;
                 self.follow_path();
             }
+            (Some(Drag::Focus { i, off, .. }), Some(p)) => {
+                let (i, off) = (*i, *off);
+                let mut t = t_of(p.x) + off;
+                if !shift {
+                    t = (t / SNAP_S).round() * SNAP_S;
+                }
+                if let Some(cam) = self.cams.get_mut(c) {
+                    cam.set_focus_time(i, t);
+                    self.t = cam.focus[i].t;
+                    self.tl.drag = Some(Drag::Focus { i, off, moved: self.t != focus[i] || matches!(self.tl.drag, Some(Drag::Focus { moved: true, .. })) });
+                    tip = Some((pos2(x_of(self.t), focus_y - 16.0), format!("{:.2} s", self.t)));
+                }
+                self.playing = false;
+                self.follow_path();
+            }
             (Some(Drag::Playhead), Some(p)) => {
                 self.t = snap_playhead(t_of(p.x)).clamp(0.0, t_max);
                 self.playing = false;
@@ -309,14 +363,17 @@ impl App {
             _ => {}
         }
         if resp.drag_stopped() {
-            if let Some(Drag::Keys { orig, .. }) = self.tl.drag.take() {
+            let drag = self.tl.drag.take();
+            if let Some(Drag::Focus { moved, .. }) = drag {
+                if moved { self.camera_changed() } else { self.tl_forget() }
+            }
+            if let Some(Drag::Keys { orig, .. }) = drag {
                 if self.cams.get(c).is_some_and(|cam| cam.times() == orig) {
                     self.tl_forget(); // didn't actually move
                 } else {
                     self.camera_changed();
                 }
             }
-            self.tl.drag = None;
         }
         // Wheel: zoom about the pointer; Shift-wheel (or a sideways wheel) scrolls.
         if let Some(h) = resp.hover_pos() {
@@ -331,7 +388,9 @@ impl App {
             }
         }
         // Right-click menu on a keyframe.
-        if self.tl.menu_key.is_some() {
+        if self.tl.focus_menu.is_some() {
+            resp.context_menu(|ui| self.focus_menu(ui));
+        } else if self.tl.menu_key.is_some() {
             resp.context_menu(|ui| self.key_menu(ui, ctx));
         }
 
@@ -362,7 +421,7 @@ impl App {
             }
             Some(cam) => {
                 // The path's extent, then the keys.
-                let (a, b) = (x_of(cam.keys[0].t), x_of(cam.length()));
+                let (a, b) = (x_of(cam.keys[0].t), x_of(cam.path_end()));
                 p.line_segment([pos2(a, key_y), pos2(b, key_y)], Stroke::new(2.0, Color32::from_rgb(0x2a, 0x33, 0x38)));
                 let hover = resp.hover_pos().and_then(key_at);
                 for (i, k) in cam.keys.iter().enumerate() {
@@ -376,6 +435,21 @@ impl App {
                     let (fill, stroke) = if selected { (TEXT, Stroke::new(2.0, OK)) } else { (OK, Stroke::NONE) };
                     p.add(egui::Shape::convex_polygon(shape, fill, stroke));
                 }
+            }
+        }
+        if let Some(cam) = self.cams.get(c).filter(|cam| !cam.focus.is_empty()) {
+            p.hline(rect.x_range(), focus_top, Stroke::new(1.0, Color32::from_rgb(0x1c, 0x22, 0x27)));
+            if x_of(0.0) >= left - 1.0 {
+                // Clear of the marks: at the right end.
+                p.text(pos2(rect.right() - 6.0, focus_y), Align2::RIGHT_CENTER, "focus", FontId::proportional(10.0), FAINT);
+            }
+            if cam.focus.len() >= 2 {
+                p.line_segment([pos2(x_of(cam.focus[0].t), focus_y), pos2(x_of(cam.focus[cam.focus.len() - 1].t), focus_y)], Stroke::new(2.0, Color32::from_rgb(0x2a, 0x33, 0x38)));
+            }
+            let hover = resp.hover_pos().and_then(focus_at);
+            for (i, k) in cam.focus.iter().enumerate() {
+                let selected = self.tl.focus_sel == Some(i);
+                super::focus::plus(&p, pos2(x_of(k.t), focus_y), if selected || hover == Some(i) { 7.0 } else { 5.5 }, 2.0, if selected { TEXT } else { super::focus::COLOR });
             }
         }
         if let (Some(Drag::Box { from }), Some(q)) = (&self.tl.drag, pointer) {
@@ -414,7 +488,7 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::click_and_drag());
         let cam = &self.cams[c];
         let curve = cam.speeds(24);
-        let mean = (0..cam.keys.len() - 1).map(|i| cam.pace(i) * (cam.keys[i + 1].t - cam.keys[i].t)).sum::<f32>() / cam.length().max(1e-6);
+        let mean = (0..cam.keys.len() - 1).map(|i| cam.pace(i) * (cam.keys[i + 1].t - cam.keys[i].t)).sum::<f32>() / cam.path_end().max(1e-6);
         let top = match self.tl.speed_drag {
             Some((_, top)) => top,
             None => curve.iter().map(|p| p.1).fold(mean * 1.2, f32::max) * 1.25,
@@ -600,6 +674,33 @@ impl App {
         }
     }
 
+    /// Right-click menu for one focus keyframe.
+    fn focus_menu(&mut self, ui: &mut Ui) {
+        let c = self.tl_cam;
+        let Some(i) = self.tl.focus_menu.filter(|&i| self.cams.get(c).is_some_and(|cam| i < cam.focus.len())) else {
+            ui.close();
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label("Time");
+            let mut t = self.cams[c].focus[i].t;
+            if ui.add(egui::DragValue::new(&mut t).speed(0.05).range(0.0..=3600.0).max_decimals(2).suffix(" s")).changed() {
+                if !self.tl.menu_recorded {
+                    self.tl_record();
+                    self.tl.menu_recorded = true;
+                }
+                self.cams[c].set_focus_time(i, t);
+                self.camera_changed();
+                self.follow_path();
+            }
+        });
+        ui.separator();
+        if ui.button(egui::RichText::new("Delete").color(theme::BAD)).clicked() {
+            self.remove_focus(Some(i));
+            ui.close();
+        }
+    }
+
     // ----- keyboard -----
 
     /// Timeline keys, with no dialog open. Returns true when Esc was used (clearing the selection).
@@ -620,7 +721,9 @@ impl App {
             )
         });
         let len = cam.length();
-        let times = cam.times();
+        let mut times = cam.times();
+        times.extend(cam.focus.iter().map(|k| k.t));
+        times.sort_by(f32::total_cmp);
         let mut moved = None;
         if left || right {
             let step = if shift { 1.0 } else { 1.0 / 30.0 };
@@ -655,8 +758,13 @@ impl App {
             self.camera_changed();
             self.toast(ctx, if n == 1 { "Keyframe removed".to_string() } else { format!("{n} keyframes removed") }, "Ctrl Z brings back", OK);
         }
-        if esc && !self.tl.sel.is_empty() {
+        if del && self.tl.sel.is_empty() && let Some(i) = self.tl.focus_sel {
+            self.remove_focus(Some(i));
+            self.toast(ctx, "Focus keyframe removed", "Ctrl Z brings back", OK);
+        }
+        if esc && (!self.tl.sel.is_empty() || self.tl.focus_sel.is_some()) {
             self.tl.sel.clear();
+            self.tl.focus_sel = None;
             return true;
         }
         false
@@ -681,7 +789,7 @@ impl App {
     pub(super) fn tl_record(&mut self) {
         let c = self.tl_cam;
         let Some(cam) = self.cams.get(c) else { return };
-        self.tl.undo.push(KeysSnap { cam: c, keys: cam.keys.clone(), pose: cam.pose });
+        self.tl.undo.push(KeysSnap { cam: c, keys: cam.keys.clone(), pose: cam.pose, focus: cam.focus.clone() });
         self.tl.redo.clear();
         self.tl.hist.push(Who::Timeline);
         self.tl.future.clear();
@@ -736,9 +844,10 @@ impl App {
                     && let Some(cam) = self.cams.get_mut(s.cam)
                 {
                     let now = std::mem::replace(&mut cam.keys, s.keys);
-                    let back = KeysSnap { cam: s.cam, keys: now, pose: std::mem::replace(&mut cam.pose, s.pose) };
+                    let back = KeysSnap { cam: s.cam, keys: now, pose: std::mem::replace(&mut cam.pose, s.pose), focus: std::mem::replace(&mut cam.focus, s.focus) };
                     if redo { self.tl.undo.push(back) } else { self.tl.redo.push(back) }
                     self.tl.sel.clear();
+                    self.tl.focus_sel = None;
                     self.camera_changed();
                     self.follow_path();
                     self.toast(ctx, if redo { "Timeline change redone" } else { "Timeline change undone" }, "", OK);
