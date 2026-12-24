@@ -1460,3 +1460,16 @@ explains the veil with small splats close to the lens, which fog every other vie
 - **On by default at 5** (user: "Limit on and release"), phone and desktop; replaces "stays off" of 2026-12-22.
   Not tested in a full run from scratch.
 
+## 2026-12-24: Camera paths edited in the view (desktop window)
+
+User: show the path and a camera stand-in in the Default view, with the points and Bezier handles on it to drag.
+- `app/path.rs`, Orbit tool only (the other tools use the left button). Every camera's path and a pyramid as wide
+  as its FOV, where it is at the playhead; the timeline's camera in lime with its keyframes and handles.
+- Points and handles move parallel to the screen: look along an axis (the axes top right) to keep one fixed.
+  Only the position moves; where a keyframe looks and its FOV are still set by looking through it and pressing I.
+- A keyframe's handles are automatic (Smoothing) until one is moved; then both are stored on the keyframe
+  (`handles` in cameras.json, offsets in scan units) and Smoothing leaves them alone. "Automatic curve" in the
+  right-click menu forgets them. Two handles in line stay in line; Alt moves one alone.
+- A longer handle also moves the camera faster near its keyframe: position is still one Bezier over the
+  time between two keyframes.
+- Not built: a curves editor (value or speed graphs over time); its scope is a question to the user.

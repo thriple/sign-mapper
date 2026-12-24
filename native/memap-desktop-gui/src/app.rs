@@ -126,6 +126,8 @@ pub struct App {
     tl_cam: usize,
     /// Timeline selection, zoom, drags and the shared undo order (app/timeline.rs).
     tl: timeline::Tl,
+    /// Editing the path in the default view (app/path.rs).
+    path: path::PathEdit,
     t: f32,
     playing: bool,
     log_open: bool,
@@ -207,6 +209,7 @@ impl App {
             free: None,
             tl_cam: 0,
             tl: Default::default(),
+            path: Default::default(),
             t: 0.0,
             playing: false,
             log_open: false,
@@ -1416,6 +1419,7 @@ fn rounded_outline(r: Rect, rad: f32) -> Vec<Pos2> {
 mod clean;
 mod fill;
 mod measure;
+mod path;
 mod points;
 mod timeline;
 mod view;

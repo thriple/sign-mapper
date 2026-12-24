@@ -1,9 +1,10 @@
 # Handoff
 
-_Last updated: 2026-12-23_
+_Last updated: 2026-12-24_
 
 ## Where we are
 
+- **Camera paths edited in the view (2026-12-24, DECISIONS.md)**: path, stand-in, points and Bezier handles in the Default view. Checked in the window here; not released yet. Next: the user's answer on what a curves editor should do.
 - **Videos, photo-based positions, close-up scans, FOV slider (2026-12-23, DECISIONS.md "Splats from video")**: Memap Desktop opens videos and photo folders (Open video…, or drop), a video's size is set from one measured line, normal scans get their camera positions from the photos (COLMAP), the view has a keyframeable FOV slider, and the preparing card is short. The phone has a Close-up scan kind. Released in build 299. Checked here with made-up clips and in the window; not tried with a real video, on the phone, or on the user's computers. Next: a GoPro clip from the user (Linear lens, HyperSmooth off, locked white balance), and how full runs of Boulders and Tree 2 look (echoes, needles). The needle limit (`stretch-limit` 5, DECISIONS.md "Needle splats") is on by default.
 - **Size limit in the trainer (2026-12-22, DECISIONS.md "Size limit")**: `size-limit` 0.1 stops the giant spikes of the user's long Platform run. Checked by continuing from the user's splats: solid splats over 1 m 522 -> 2, photo match slightly lower (18.28 -> 18.01 dB). Not tested in a full run from scratch. Released in build 284.
 - **Desktop view opens from a photo's position, R returns there (2026-12-22, DECISIONS.md)**: tests pass, released in build 284, not seen in the window yet. Next: the spikes on the user's Best run of Platform; see the size limit above.

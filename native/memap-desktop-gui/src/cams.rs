@@ -139,6 +139,14 @@ pub struct Key {
     /// Seconds along the path (at speed 1).
     pub t: f32,
     pub pose: Pose,
+    /// The path's Bezier handles before and after this keyframe, as offsets from its position.
+    /// None: automatic, from the neighbours and the camera's smoothing.
+    #[serde(default, skip_serializing_if = "automatic")]
+    pub handles: [Option<[f32; 3]>; 2],
+}
+
+fn automatic(h: &[Option<[f32; 3]>; 2]) -> bool {
+    h.iter().all(Option::is_none)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -178,7 +186,7 @@ impl Cam {
         } else {
             let t = t.max(0.0);
             let i = self.keys.partition_point(|k| k.t < t);
-            self.keys.insert(i, Key { t, pose });
+            self.keys.insert(i, Key { t, pose, handles: [None; 2] });
             (i, false)
         }
     }
@@ -235,8 +243,40 @@ impl Cam {
         (0..self.keys.len()).filter(|&i| self.keys[i].t >= a && self.keys[i].t <= b).collect()
     }
 
-    /// The pose at `t` seconds (speed 1): a cubic Bezier through the keyframes, the handles a third
-    /// of the way to the neighbours' tangent (Catmull-Rom) scaled by smoothing.
+    /// Key `i`'s handle before (0) or after (1) it, as an offset from its position: the one set by
+    /// hand, else the automatic one. None where the path ends.
+    pub fn handle(&self, i: usize, side: usize) -> Option<Vec3> {
+        let k = &self.keys;
+        if i >= k.len() || (side == 0 && i == 0) || (side == 1 && i + 1 == k.len()) {
+            return None;
+        }
+        Some(k[i].handles[side].map_or_else(
+            || {
+                let (prev, next) = (&k[i.saturating_sub(1)], &k[(i + 1).min(k.len() - 1)]);
+                let along = (next.pose.position() - prev.pose.position()) * (self.smoothing / 3.0);
+                if side == 0 { -along } else { along }
+            },
+            Vec3::from,
+        ))
+    }
+
+    /// Moves key `i`'s handle on `side` to `to`. `from` is both handles when the drag began: unless
+    /// `alone`, two that were in line stay in line, so the path keeps no kink there.
+    pub fn set_handle(&mut self, i: usize, side: usize, to: Vec3, from: [Option<Vec3>; 2], alone: bool) {
+        let mut other = from[1 - side].filter(|o| o.length() > 1e-6);
+        if let (Some(o), Some(h)) = (other, from[side])
+            && !alone
+            && o.normalize_or_zero().dot(h.normalize_or_zero()) < -0.999
+        {
+            other = Some(-to.normalize_or(-o.normalize()) * o.length());
+        }
+        self.keys[i].handles[side] = Some(to.into());
+        self.keys[i].handles[1 - side] = other.map(Into::into);
+    }
+
+    /// The pose at `t` seconds (speed 1): a cubic Bezier through the keyframes. Positions follow the
+    /// keys' handles; the rest has them a third of the way to the neighbours' tangent (Catmull-Rom)
+    /// scaled by smoothing.
     pub fn at(&self, t: f32) -> Pose {
         let k = &self.keys;
         match k.len() {
@@ -263,8 +303,11 @@ impl Cam {
             // Angles: take the short way round from a.
             let fix = |x: f32| if j == 3 { pa[3] + wrap(x - pa[3]) } else { x };
             let (p0, p3, pm, pq) = (pa[j], fix(pb[j]), fix(pp[j]), fix(pn[j]));
-            let c1 = p0 + (p3 - pm) * s;
-            let c2 = p3 - (pq - p0) * s;
+            let (mut c1, mut c2) = (p0 + (p3 - pm) * s, p3 - (pq - p0) * s);
+            if j < 3 {
+                c1 = p0 + self.handle(i, 1).map_or(0.0, |h| h[j]);
+                c2 = p3 + self.handle(i + 1, 0).map_or(0.0, |h| h[j]);
+            }
             let w = 1.0 - u;
             out[j] = w * w * w * p0 + 3.0 * w * w * u * c1 + 3.0 * w * u * u * c2 + u * u * u * p3;
         }
@@ -346,6 +389,39 @@ mod tests {
         assert_eq!(c.keys.len(), 3);
         assert_eq!(c.keys[1].pose.pos[0], 9.0);
         assert_eq!(c.keys[1].t, 2.0);
+    }
+
+    #[test]
+    fn handles_shape_the_path() {
+        let mut c = Cam::new("Camera 1".into(), pose(0.0, 0.0));
+        for t in [0.0, 1.0, 2.0] {
+            c.set_key(t, pose(t * 2.0, 0.0), 0.05);
+        }
+        assert!(c.handle(0, 0).is_none() && c.handle(2, 1).is_none());
+        // Automatic handles: along the path, in line, and not saved.
+        assert!(c.handle(1, 1).unwrap().distance(Vec3::X * (4.0 * 0.5 / 3.0)) < 1e-5);
+        assert_eq!(c.handle(1, 0).unwrap(), -c.handle(1, 1).unwrap());
+        assert!(!serde_json::to_string(&c).unwrap().contains("handles"));
+        // Fixing them where they are doesn't change the path.
+        let from = [c.handle(1, 0), c.handle(1, 1)];
+        let before: Vec<Pose> = (0..=20).map(|i| c.at(i as f32 / 10.0)).collect();
+        c.set_handle(1, 1, from[1].unwrap(), from, false);
+        for (i, b) in before.iter().enumerate() {
+            assert!(c.at(i as f32 / 10.0).position().distance(b.position()) < 1e-5);
+        }
+        // Turned up: the other one turns down, keeping its length; the path still goes through the key.
+        c.set_handle(1, 1, Vec3::Y, from, false);
+        assert!(c.handle(1, 0).unwrap().distance(-Vec3::Y * from[0].unwrap().length()) < 1e-5);
+        assert_eq!(c.at(1.0).pos, [2.0, 0.0, 0.0]);
+        assert!(c.at(1.3).pos[1] > 0.1 && c.at(0.7).pos[1] < -0.05);
+        // Alone: the other stays.
+        c.set_handle(1, 1, Vec3::Z, from, true);
+        assert!(c.handle(1, 0).unwrap().distance(from[0].unwrap()) < 1e-5);
+        // Saved and read back; files from before have none.
+        let back: Cam = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.keys[1].handles, c.keys[1].handles);
+        let old: Key = serde_json::from_str(r#"{"t":1,"pose":{"pos":[0,0,0],"yaw":0,"pitch":0,"lens":24}}"#).unwrap();
+        assert!(automatic(&old.handles));
     }
 
     #[test]

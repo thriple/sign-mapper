@@ -24,8 +24,8 @@ pub(super) struct Tl {
     span: f32,
     fitted: Option<usize>,
     /// The keyframe the right-click menu is for.
-    menu_key: Option<usize>,
-    menu_recorded: bool,
+    pub menu_key: Option<usize>,
+    pub menu_recorded: bool,
     undo: Vec<KeysSnap>,
     redo: Vec<KeysSnap>,
     /// Which tool each undo step belongs to, oldest first (timeline and cleanup share Ctrl Z).
@@ -58,6 +58,8 @@ enum Who {
 struct KeysSnap {
     cam: usize,
     keys: Vec<CamKey>,
+    /// Where it is without keyframes.
+    pose: Pose,
 }
 
 /// Ruler steps (seconds); the smallest at least 60 px apart is used.
@@ -117,7 +119,7 @@ impl App {
                     c.speed = speed;
                     ui.label(egui::RichText::new("Speed").color(MUTED));
                     ui.add_space(10.0);
-                    changed |= ui.add(egui::Slider::new(&mut c.smoothing, 0.0..=1.0).show_value(false)).on_hover_text("Path smoothing").changed();
+                    changed |= ui.add(egui::Slider::new(&mut c.smoothing, 0.0..=1.0).show_value(false)).on_hover_text("Path smoothing (keyframes whose handles you moved keep their own curve)").changed();
                     ui.label(egui::RichText::new("Smoothing").color(MUTED));
                     if changed {
                         self.camera_changed();
@@ -387,7 +389,7 @@ impl App {
     }
 
     /// Right-click menu for one keyframe.
-    fn key_menu(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+    pub(super) fn key_menu(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let c = self.tl_cam;
         let Some(k) = self.tl.menu_key.filter(|&k| self.cams.get(c).is_some_and(|cam| k < cam.keys.len())) else {
             ui.close();
@@ -427,6 +429,13 @@ impl App {
                 self.camera_changed();
             }
         });
+        if self.cams[c].keys[k].handles != [None; 2] && ui.button("Automatic curve").on_hover_text("Forget the handles set by hand").clicked() {
+            self.tl_record();
+            self.cams[c].keys[k].handles = [None; 2];
+            self.camera_changed();
+            self.follow_path();
+            ui.close();
+        }
         ui.separator();
         if ui.button(egui::RichText::new("Delete").color(theme::BAD)).clicked() {
             self.tl_record();
@@ -518,7 +527,7 @@ impl App {
     pub(super) fn tl_record(&mut self) {
         let c = self.tl_cam;
         let Some(cam) = self.cams.get(c) else { return };
-        self.tl.undo.push(KeysSnap { cam: c, keys: cam.keys.clone() });
+        self.tl.undo.push(KeysSnap { cam: c, keys: cam.keys.clone(), pose: cam.pose });
         self.tl.redo.clear();
         self.tl.hist.push(Who::Timeline);
         self.tl.future.clear();
@@ -543,7 +552,7 @@ impl App {
     }
 
     /// Drops the last [`tl_record`](Self::tl_record) (nothing changed after all).
-    fn tl_forget(&mut self) {
+    pub(super) fn tl_forget(&mut self) {
         self.tl.undo.pop();
         if let Some(at) = self.tl.hist.iter().rposition(|w| matches!(w, Who::Timeline)) {
             self.tl.hist.remove(at);
@@ -573,7 +582,7 @@ impl App {
                     && let Some(cam) = self.cams.get_mut(s.cam)
                 {
                     let now = std::mem::replace(&mut cam.keys, s.keys);
-                    let back = KeysSnap { cam: s.cam, keys: now };
+                    let back = KeysSnap { cam: s.cam, keys: now, pose: std::mem::replace(&mut cam.pose, s.pose) };
                     if redo { self.tl.undo.push(back) } else { self.tl.redo.push(back) }
                     self.tl.sel.clear();
                     self.camera_changed();

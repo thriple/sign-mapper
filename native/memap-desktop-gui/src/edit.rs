@@ -233,6 +233,10 @@ impl Projector {
         let z = d.dot(self.fwd);
         (z > 1e-3).then(|| (self.half + Vec2::new(d.dot(self.right), -d.dot(self.up)) * (self.f / z), z))
     }
+    /// How far a move of `d` pixels on screen carries a point `depth` ahead of the camera, facing the view.
+    pub fn slide(&self, d: Vec2, depth: f32) -> Vec3 {
+        (self.right * d.x - self.up * d.y) * (depth / self.f)
+    }
     /// The ray (origin, unit direction) through screen point `s`.
     pub fn ray(&self, s: Vec2) -> (Vec3, Vec3) {
         let d = self.fwd + self.right * ((s.x - self.half.x) / self.f) - self.up * ((s.y - self.half.y) / self.f);

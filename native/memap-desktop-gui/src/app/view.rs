@@ -62,7 +62,7 @@ impl App {
         }
 
         // Cleanup tools take the left button when they use it (painting, a crop box dot).
-        let used = self.cleanup_input(ui, &resp, rect, ctx);
+        let used = self.cleanup_input(ui, &resp, rect, ctx) || self.path_input(&resp, rect, ctx);
         // Mouse: left drag turns round the orbit point, right drag looks, middle (or Shift) pans, wheel zooms.
         let before = self.view.pose;
         let scale = 0.006;
@@ -128,6 +128,7 @@ impl App {
         self.gizmo(ui, rect, ctx);
         self.island(ui, rect, ctx);
         if self.stage == Stage::Viewing {
+            self.draw_paths(ui, rect);
             self.draw_measures(ui, rect, ctx);
             self.draw_fill(ui, rect, ctx);
             self.toolbar(ui, rect);
@@ -139,6 +140,7 @@ impl App {
                 (Mode::Measure, _) => "Click two points · drag an end to move it · Delete removes the selected line · Ctrl Z undo".into(),
                 (Mode::Crop, _) => "Drag a dot to move that side · drag elsewhere to turn · Ctrl Z undo".into(),
                 (_, Some(i)) => format!("Viewing {} · I sets a keyframe at {} (or updates the one there), FOV too · 1 swaps views", self.cams[i].name, theme::clock(self.t)),
+                (Mode::Orbit, None) if !self.cams.is_empty() => "Drag a point or handle to shape the path · Alt moves one handle alone · right-click a point for more · drag elsewhere to turn".into(),
                 _ => "Drag to turn · right-drag to look · wheel to zoom · WASD QE to fly · Shift faster · R back to the start".into(),
             };
             let galley = painter.layout_no_wrap(hint, FontId::monospace(11.0), MUTED);
