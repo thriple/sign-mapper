@@ -34,6 +34,8 @@ struct Drag {
     depth: f32,
     /// The keyframe's handles then.
     handles: [Option<Vec3>; 2],
+    /// Keyframes that move together: the one grabbed and those holding the camera at the same place.
+    together: Vec<usize>,
 }
 
 impl App {
@@ -49,7 +51,8 @@ impl App {
             return Some(h);
         }
         let next = if side == 0 { i - 1 } else { i + 1 };
-        Some((cam.keys[next].pose.position() - cam.keys[i].pose.position()) / 3.0)
+        let along = cam.keys[next].pose.position() - cam.keys[i].pose.position();
+        (along.length() > 1e-4).then_some(along / 3.0)
     }
 
     /// Everything that can be grabbed, and where it is.
@@ -116,8 +119,15 @@ impl App {
                     self.tl_cam = i;
                 }
                 self.playing = false;
+                let mut together = Vec::new();
+                if let Grab::Key(i) = what {
+                    let keys = &self.cams[c].keys;
+                    let same = |k: &usize| keys[*k].pose.pos == keys[i].pose.pos;
+                    together.extend((0..=i).rev().take_while(same));
+                    together.extend((i + 1..keys.len()).take_while(same));
+                }
                 self.tl_record();
-                self.path.drag = Some(Drag { what, from: q, at, depth, handles });
+                self.path.drag = Some(Drag { what, from: q, at, depth, handles, together });
             }
         }
         if let Some(d) = &self.path.drag {
@@ -126,7 +136,11 @@ impl App {
                 let alone = ctx.input(|i| i.modifiers.alt);
                 let cam = &mut self.cams[self.tl_cam];
                 match d.what {
-                    Grab::Key(i) => cam.keys[i].pose.pos = to.into(),
+                    Grab::Key(_) => {
+                        for &k in &d.together {
+                            cam.keys[k].pose.pos = to.into();
+                        }
+                    }
                     Grab::Handle(i, side) => {
                         let off = to - cam.keys[i].pose.position();
                         cam.set_handle(i, side, off, d.handles, alone);
@@ -198,8 +212,8 @@ impl App {
             let cam = &self.cams[c];
             let current = c == self.tl_cam;
             let color = if current { GLOW } else { MUTED };
-            for w in cam.keys.windows(2) {
-                let at = |n: usize| cam.at(w[0].t + (w[1].t - w[0].t) * n as f32 / PIECES as f32).position();
+            for i in 0..cam.keys.len().saturating_sub(1) {
+                let at = |n: usize| cam.curve(i, n as f32 / PIECES as f32).position();
                 for n in 0..PIECES {
                     line(at(n), at(n + 1), if current { 2.0 } else { 1.5 }, color);
                 }

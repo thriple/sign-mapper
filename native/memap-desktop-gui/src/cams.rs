@@ -143,7 +143,17 @@ pub struct Key {
     /// None: automatic, from the neighbours and the camera's smoothing.
     #[serde(default, skip_serializing_if = "automatic")]
     pub handles: [Option<[f32; 3]>; 2],
+    /// Speed here on the speed curve, as a share of the automatic one: 0 stops, None is 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f32>,
 }
+
+/// The most [`Key::speed`] can be.
+pub const MAX_SPEED: f32 = 3.0;
+/// Turning or zooming by a radian counts as this much distance.
+const TURN: f32 = 0.1;
+/// Steps a curve is measured in.
+const PIECES: usize = 32;
 
 fn automatic(h: &[Option<[f32; 3]>; 2]) -> bool {
     h.iter().all(Option::is_none)
@@ -186,7 +196,7 @@ impl Cam {
         } else {
             let t = t.max(0.0);
             let i = self.keys.partition_point(|k| k.t < t);
-            self.keys.insert(i, Key { t, pose, handles: [None; 2] });
+            self.keys.insert(i, Key { t, pose, handles: [None; 2], speed: None });
             (i, false)
         }
     }
@@ -252,6 +262,11 @@ impl Cam {
         }
         Some(k[i].handles[side].map_or_else(
             || {
+                // Only turning, or standing still: no curve to leave the spot by.
+                let other = if side == 0 { i - 1 } else { i + 1 };
+                if k[other].pose.pos == k[i].pose.pos {
+                    return Vec3::ZERO;
+                }
                 let (prev, next) = (&k[i.saturating_sub(1)], &k[(i + 1).min(k.len() - 1)]);
                 let along = (next.pose.position() - prev.pose.position()) * (self.smoothing / 3.0);
                 if side == 0 { -along } else { along }
@@ -274,9 +289,9 @@ impl Cam {
         self.keys[i].handles[1 - side] = other.map(Into::into);
     }
 
-    /// The pose at `t` seconds (speed 1): a cubic Bezier through the keyframes. Positions follow the
-    /// keys' handles; the rest has them a third of the way to the neighbours' tangent (Catmull-Rom)
-    /// scaled by smoothing.
+    /// The pose at `t` seconds (speed 1): on a cubic Bezier through the keyframes, at the speed the
+    /// speed curve has. Positions follow the keys' handles; the rest has them a third of the way to the
+    /// neighbours' tangent (Catmull-Rom) scaled by smoothing.
     pub fn at(&self, t: f32) -> Pose {
         let k = &self.keys;
         match k.len() {
@@ -291,8 +306,102 @@ impl Cam {
             return k[k.len() - 1].pose;
         }
         let i = k.windows(2).position(|w| t >= w[0].t && t <= w[1].t).unwrap_or(0);
+        if self.holds(i) || k[i + 1].t <= k[i].t {
+            return k[i].pose;
+        }
+        let x = (t - k[i].t) / (k[i + 1].t - k[i].t);
+        if x >= 1.0 {
+            return k[i + 1].pose;
+        }
+        let (m0, m1) = self.ease(i, self.pace(i), self.key_speed(i), self.key_speed(i + 1));
+        // The share of the way covered by now, then where on the curve that is.
+        let share = ((m0 + m1 - 2.0) * x + (3.0 - 2.0 * m0 - m1)) * x * x + m0 * x;
+        let way = self.way(i);
+        let goal = share.clamp(0.0, 1.0) * way[PIECES];
+        let n = way.partition_point(|w| *w < goal).clamp(1, PIECES);
+        let step = way[n] - way[n - 1];
+        let part = if step > 0.0 { (goal - way[n - 1]) / step } else { 0.0 };
+        self.curve(i, (n as f32 - 1.0 + part) / PIECES as f32)
+    }
+
+    /// Whether the camera stands still from key `i` to the next (both the same).
+    pub fn holds(&self, i: usize) -> bool {
+        self.keys[i].pose == self.keys[i + 1].pose
+    }
+
+    /// Distance covered along the curve from key `i`, at even steps of its parameter. Turning and
+    /// zooming count a little, so a camera that only turns has a speed too.
+    fn way(&self, i: usize) -> [f32; PIECES + 1] {
+        let mut out = [0.0; PIECES + 1];
+        let mut a = self.keys[i].pose;
+        for n in 1..=PIECES {
+            let b = self.curve(i, n as f32 / PIECES as f32);
+            let turn = Vec3::new((b.yaw - a.yaw) * a.pitch.cos(), b.pitch - a.pitch, (b.fov() - a.fov()).to_radians());
+            out[n] = out[n - 1] + (b.position().distance_squared(a.position()) + (TURN * turn).length_squared()).sqrt();
+            a = b;
+        }
+        out
+    }
+
+    /// Average speed (distance per second) from key `i` to the next.
+    pub fn pace(&self, i: usize) -> f32 {
+        let dt = self.keys[i + 1].t - self.keys[i].t;
+        if self.holds(i) || dt <= 0.0 { 0.0 } else { self.way(i)[PIECES] / dt }
+    }
+
+    /// Speed at key `k`: the slower of the paces on its two sides, times what the speed curve has
+    /// there. So nothing speeds up on its own, and next to a hold the camera comes to a stop.
+    pub fn key_speed(&self, k: usize) -> f32 {
+        self.plain_speed(k) * self.keys[k].speed.unwrap_or(1.0).clamp(0.0, MAX_SPEED)
+    }
+    pub fn plain_speed(&self, k: usize) -> f32 {
+        let before = (k > 0).then(|| self.pace(k - 1));
+        let after = (k + 1 < self.keys.len()).then(|| self.pace(k));
+        match (before, after) {
+            (Some(a), Some(b)) => a.min(b),
+            (a, b) => a.or(b).unwrap_or(0.0),
+        }
+    }
+
+    /// The speeds at both ends of segment `i` as shares of its pace. The speed between them is the
+    /// parabola that covers the distance in the time; up to 3 it never goes backwards.
+    fn ease(&self, i: usize, pace: f32, v0: f32, v1: f32) -> (f32, f32) {
+        debug_assert!(i + 1 < self.keys.len());
+        if pace <= 0.0 { (0.0, 0.0) } else { ((v0 / pace).min(MAX_SPEED), (v1 / pace).min(MAX_SPEED)) }
+    }
+
+    /// The speed curve: (seconds, speed), `per` points from each key to the next.
+    pub fn speeds(&self, per: usize) -> Vec<(f32, f32)> {
+        let at_key: Vec<f32> = (0..self.keys.len()).map(|k| self.key_speed(k)).collect();
+        let mut out = Vec::new();
+        for i in 0..self.keys.len().saturating_sub(1) {
+            let pace = self.pace(i);
+            let (m0, m1) = self.ease(i, pace, at_key[i], at_key[i + 1]);
+            for n in 0..=per {
+                let x = n as f32 / per as f32;
+                let v = 3.0 * (m0 + m1 - 2.0) * x * x + 2.0 * (3.0 - 2.0 * m0 - m1) * x + m0;
+                out.push((self.keys[i].t + (self.keys[i + 1].t - self.keys[i].t) * x, pace * v.max(0.0)));
+            }
+        }
+        out
+    }
+
+    /// Stands still at key `i` for `secs`: a copy that much later, and everything after it moved along.
+    pub fn hold(&mut self, i: usize, secs: f32) {
+        let mut copy = self.keys[i];
+        copy.t += secs;
+        copy.handles[0] = None;
+        self.keys[i].handles[1] = None;
+        for k in &mut self.keys[i + 1..] {
+            k.t += secs;
+        }
+        self.keys.insert(i + 1, copy);
+    }
+
+    /// The pose at `u` (0..1) of the curve from key `i` to the next.
+    pub fn curve(&self, i: usize, u: f32) -> Pose {
+        let k = &self.keys;
         let (a, b) = (&k[i], &k[i + 1]);
-        let u = if b.t > a.t { (t - a.t) / (b.t - a.t) } else { 0.0 };
         let prev = if i > 0 { &k[i - 1] } else { a };
         let next = if i + 2 < k.len() { &k[i + 2] } else { b };
         let v = |p: &Pose| [p.pos[0], p.pos[1], p.pos[2], p.yaw, p.pitch, p.lens];
@@ -422,6 +531,58 @@ mod tests {
         assert_eq!(back.keys[1].handles, c.keys[1].handles);
         let old: Key = serde_json::from_str(r#"{"t":1,"pose":{"pos":[0,0,0],"yaw":0,"pitch":0,"lens":24}}"#).unwrap();
         assert!(automatic(&old.handles));
+    }
+
+    #[test]
+    fn speed_curve() {
+        let mut c = Cam::new("Camera 1".into(), pose(0.0, 0.0));
+        // 1 a second, then 3 a second, whatever the handles.
+        for (t, x) in [(0.0, 0.0), (2.0, 2.0), (4.0, 8.0)] {
+            c.set_key(t, pose(x, 0.0), 0.05);
+        }
+        let speed = |c: &Cam, t: f32| (c.at(t + 0.01).position() - c.at(t - 0.01).position()).length() / 0.02;
+        assert!((c.pace(0) - 1.0).abs() < 1e-3 && (c.pace(1) - 3.0).abs() < 1e-3);
+        // Even at first, and no jump at the key.
+        assert!((speed(&c, 1.0) - 1.0).abs() < 0.03 && (speed(&c, 1.97) - speed(&c, 2.03)).abs() < 0.15);
+        // The curve drawn is the speed there really is, and covers the distance.
+        c.keys[0].speed = Some(0.0);
+        c.keys[1].speed = Some(2.0);
+        let curve = c.speeds(50);
+        for &(t, v) in curve.iter().filter(|p| p.0 > 0.05 && (p.0 - 2.0).abs() > 0.05 && p.0 < 3.95) {
+            assert!((speed(&c, t) - v).abs() < 0.08, "{t}: {} {v}", speed(&c, t));
+        }
+        let area: f32 = curve.windows(2).map(|w| (w[1].0 - w[0].0) * (w[0].1 + w[1].1) / 2.0).sum();
+        assert!((area - 8.0).abs() < 0.02, "{area}");
+        assert_eq!(c.at(2.0).pos, [2.0, 0.0, 0.0]);
+        assert!(speed(&c, 0.02) < 0.1);
+        // Never backwards at the extremes.
+        for k in &mut c.keys {
+            k.speed = Some(MAX_SPEED);
+        }
+        let xs: Vec<f32> = (0..=400).map(|i| c.at(i as f32 / 100.0).pos[0]).collect();
+        assert!(xs.windows(2).all(|w| w[1] >= w[0] - 1e-4));
+    }
+
+    #[test]
+    fn holds_stand_still() {
+        let mut c = Cam::new("Camera 1".into(), pose(0.0, 0.0));
+        for t in [0.0, 1.0, 2.0] {
+            c.set_key(t, pose(t, t), 0.05);
+        }
+        c.hold(1, 1.5);
+        assert_eq!(c.times(), vec![0.0, 1.0, 2.5, 3.5]);
+        for t in [1.0, 1.3, 2.0, 2.5] {
+            assert_eq!(c.at(t), c.keys[1].pose);
+        }
+        // Comes to a stop and starts again gently.
+        assert!(c.at(1.0).pos[0] - c.at(0.95).pos[0] < 0.02 && c.at(2.55).pos[0] - c.at(2.5).pos[0] < 0.02);
+        // Only turning keeps the spot, and still has a speed.
+        let mut c = Cam::new("Camera 2".into(), pose(0.0, 0.0));
+        for (t, x, yaw) in [(0.0, 0.0, 0.0), (1.0, 1.0, 0.0), (2.0, 1.0, 1.0)] {
+            c.set_key(t, pose(x, yaw), 0.05);
+        }
+        assert!(c.at(1.5).position().distance(Vec3::X) < 1e-5);
+        assert!(c.pace(1) > 0.0 && c.at(1.5).yaw > 0.2 && c.at(1.5).yaw < 0.8);
     }
 
     #[test]

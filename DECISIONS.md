@@ -1470,6 +1470,20 @@ User: show the path and a camera stand-in in the Default view, with the points a
 - A keyframe's handles are automatic (Smoothing) until one is moved; then both are stored on the keyframe
   (`handles` in cameras.json, offsets in scan units) and Smoothing leaves them alone. "Automatic curve" in the
   right-click menu forgets them. Two handles in line stay in line; Alt moves one alone.
-- A longer handle also moves the camera faster near its keyframe: position is still one Bezier over the
-  time between two keyframes.
-- Not built: a curves editor (value or speed graphs over time); its scope is a question to the user.
+
+## 2026-12-24: Speed curve (desktop window)
+
+User, asked whether the curves editor should cover speed only or everything: "Speed curve only".
+- Graph under the timeline (button "Speed curve" hides it), same time scale. It draws the camera's real
+  speed along its path, with one dot per keyframe. Dragging a dot changes the speed there (0 to 3 times the
+  automatic one; catches at a stop and at automatic, Shift: free). Keyframe times never change, so slowing at
+  one keyframe speeds up the stretch beside it.
+- Shape and timing are now separate: `Cam::at` measures the curve and moves along it by distance, so handles
+  bend the path without changing speed. Turning or zooming by a radian counts as 0.1 of distance, so a camera
+  that only turns has a speed too. Between keyframes speed is a parabola covering the distance in the time.
+- Automatic speed at a keyframe is the slower of the average speeds on its two sides: even within a stretch, no
+  sudden jump. **Cameras made before this play with slightly different timing between keyframes** (same path and
+  keyframe times).
+- "Hold here for 1 s" (right-click): a copy of the keyframe 1 s later, later ones move along. Between equal
+  keyframes the camera stands still, eases into and out of it, and their points move together in the view.
+- Saved as `speed` on the keyframe in cameras.json, only when set.

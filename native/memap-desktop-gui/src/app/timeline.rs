@@ -19,6 +19,10 @@ pub(super) struct Tl {
     /// Selected keyframes of the timeline's camera (indices, in any order).
     pub sel: Vec<usize>,
     drag: Option<Drag>,
+    /// The speed curve is folded away.
+    curve_off: bool,
+    /// A dot of the speed curve being dragged: its keyframe, and the graph's top speed meanwhile.
+    speed_drag: Option<(usize, f32)>,
     /// Visible range: `span` seconds from `start`. Fitted when a camera is first shown, then kept.
     start: f32,
     span: f32,
@@ -26,6 +30,8 @@ pub(super) struct Tl {
     /// The keyframe the right-click menu is for.
     pub menu_key: Option<usize>,
     pub menu_recorded: bool,
+    /// The right-click menu is open on the speed curve.
+    curve_menu: Option<usize>,
     undo: Vec<KeysSnap>,
     redo: Vec<KeysSnap>,
     /// Which tool each undo step belongs to, oldest first (timeline and cleanup share Ctrl Z).
@@ -66,6 +72,11 @@ struct KeysSnap {
 const STEPS: [f32; 11] = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0];
 
 impl App {
+    /// The speed curve is under the track (it takes two keyframes to have a speed).
+    pub(super) fn speed_shown(&self) -> bool {
+        !self.tl.curve_off && self.cams.get(self.tl_cam).is_some_and(|c| c.keys.len() >= 2)
+    }
+
     /// Timeline: camera, play, time, smoothing and speed, the track with keyframes, and the folded log.
     pub(super) fn timeline(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         ui.add_space(8.0);
@@ -106,6 +117,9 @@ impl App {
             }
             ui.label(egui::RichText::new(format!("{} / {}", theme::clock(self.t), theme::clock(len))).monospace().color(MUTED));
             fit = ui.button("Fit").on_hover_text("Show the whole path (or double-click the ruler)").clicked();
+            if ui.selectable_label(!self.tl.curve_off, "Speed curve").on_hover_text("Show or hide how fast the camera moves along its path").clicked() {
+                self.tl.curve_off = !self.tl.curve_off;
+            }
             if !self.tl.sel.is_empty() {
                 let n = self.tl.sel.len();
                 ui.label(egui::RichText::new(format!("{n} keyframe{} selected · Delete removes", if n == 1 { "" } else { "s" })).size(11.0).color(FAINT));
@@ -128,6 +142,10 @@ impl App {
             });
         });
         self.track(ui, ctx, fit);
+        if self.speed_shown() {
+            ui.add_space(4.0);
+            self.speed_graph(ui, ctx);
+        }
         // Folded log.
         ui.add_space(4.0);
         let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
@@ -388,6 +406,127 @@ impl App {
         }
     }
 
+    /// The speed curve under the track, on the same time scale: a dot on each keyframe to drag up
+    /// (faster) or down (slower, to a stop at the bottom).
+    fn speed_graph(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        const DOT_PX: f32 = 10.0;
+        let c = self.tl_cam;
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::click_and_drag());
+        let cam = &self.cams[c];
+        let curve = cam.speeds(24);
+        let mean = (0..cam.keys.len() - 1).map(|i| cam.pace(i) * (cam.keys[i + 1].t - cam.keys[i].t)).sum::<f32>() / cam.length().max(1e-6);
+        let top = match self.tl.speed_drag {
+            Some((_, top)) => top,
+            None => curve.iter().map(|p| p.1).fold(mean * 1.2, f32::max) * 1.25,
+        }
+        .max(1e-6);
+        let (left, width) = (rect.left() + 12.0, (rect.width() - 24.0).max(1.0));
+        let (start, span) = (self.tl.start, self.tl.span);
+        let (low, high) = (rect.bottom() - 8.0, rect.top() + 6.0);
+        let at = |t: f32, v: f32| pos2(left + width * (t - start) / span, low - (low - high) * v / top);
+        let dots: Vec<Pos2> = cam.keys.iter().enumerate().map(|(k, key)| at(key.t, cam.key_speed(k))).collect();
+        let near = |q: Pos2| (0..dots.len()).filter(|&k| dots[k].distance(q) <= DOT_PX).min_by(|&a, &b| dots[a].distance(q).total_cmp(&dots[b].distance(q)));
+
+        // ----- mouse -----
+        if resp.drag_started_by(egui::PointerButton::Primary)
+            && let Some(k) = ctx.input(|i| i.pointer.press_origin()).and_then(near)
+        {
+            self.tl.sel = vec![k];
+            self.playing = false;
+            self.tl_record();
+            self.tl.speed_drag = Some((k, top));
+        }
+        let mut tip = None;
+        if let Some((k, _)) = self.tl.speed_drag {
+            if let Some(q) = resp.interact_pointer_pos()
+                && let Some(cam) = self.cams.get_mut(c)
+                && k < cam.keys.len()
+            {
+                let plain = cam.plain_speed(k);
+                let px = (low - high) * plain / top; // the automatic speed's height
+                let mut speed = if px > 0.5 { ((low - q.y) / px).clamp(0.0, crate::cams::MAX_SPEED) } else { 1.0 };
+                // Catches at a stop and at the automatic speed (Shift: free).
+                if !ctx.input(|i| i.modifiers.shift) {
+                    for stop in [0.0, 1.0] {
+                        if (speed - stop).abs() * px < 5.0 {
+                            speed = stop;
+                        }
+                    }
+                }
+                cam.keys[k].speed = (speed != 1.0).then_some(speed);
+                tip = Some(match speed {
+                    _ if px <= 0.5 => "Stands still here".to_string(),
+                    0.0 => "Stops here".into(),
+                    1.0 => "Automatic".into(),
+                    s => format!("{:.0}% of average", s * plain / mean.max(1e-6) * 100.0),
+                });
+                self.follow_path();
+            }
+            if resp.drag_stopped() {
+                self.tl.speed_drag = None;
+                self.camera_changed();
+            }
+        } else if resp.clicked()
+            && let Some(q) = resp.interact_pointer_pos()
+        {
+            self.playing = false;
+            match near(q) {
+                Some(k) => {
+                    self.tl.sel = vec![k];
+                    self.t = self.cams[c].keys[k].t;
+                }
+                None => self.t = (start + (q.x - left) / width * span).max(0.0),
+            }
+            self.follow_path();
+        }
+        if resp.secondary_clicked() {
+            self.tl.curve_menu = resp.interact_pointer_pos().and_then(near);
+            if let Some(k) = self.tl.curve_menu {
+                self.tl.sel = vec![k];
+                self.tl.menu_key = Some(k);
+                self.tl.menu_recorded = false;
+            }
+        }
+        if self.tl.curve_menu.is_some() {
+            resp.context_menu(|ui| self.key_menu(ui, ctx));
+        }
+
+        // ----- drawing -----
+        let Some(cam) = self.cams.get(c) else { return };
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, CornerRadius::same(8), BUTTON);
+        let rule = Stroke::new(1.0, Color32::from_rgb(0x1c, 0x22, 0x27));
+        p.hline(rect.x_range(), low, rule);
+        p.hline(rect.x_range(), at(0.0, mean).y, rule);
+        let line: Vec<Pos2> = cam.speeds(24).into_iter().map(|(t, v)| at(t, v)).collect();
+        p.add(egui::Shape::line(line, Stroke::new(2.0, GLOW)));
+        let small = |y: f32, text: &str| p.text(pos2(rect.right() - 6.0, y), Align2::RIGHT_BOTTOM, text, FontId::proportional(10.0), FAINT);
+        small(at(0.0, mean).y, "average speed");
+        small(low, "stopped");
+        let hover = resp.hover_pos().and_then(near);
+        for (k, key) in cam.keys.iter().enumerate() {
+            let q = at(key.t, cam.key_speed(k));
+            let selected = self.tl.sel.contains(&k);
+            let (fill, edge) = if selected { (TEXT, Stroke::new(2.0, OK)) } else { (OK, Stroke::new(1.0, Color32::BLACK)) };
+            p.circle(q, if selected || hover == Some(k) { 6.0 } else { 4.5 }, fill, edge);
+            if let (Some(text), true) = (&tip, selected) {
+                let g = p.layout_no_wrap(text.clone(), FontId::proportional(11.0), TEXT);
+                let size = g.size() + vec2(10.0, 4.0);
+                let x = if q.x + 12.0 + size.x > rect.right() { q.x - 12.0 - size.x } else { q.x + 12.0 };
+                let r = Rect::from_min_size(pos2(x, (q.y - size.y / 2.0).clamp(rect.top() + 2.0, rect.bottom() - size.y - 2.0)), size);
+                p.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(10, 12, 14, 230));
+                p.galley(r.min + vec2(5.0, 2.0), g, TEXT);
+            }
+        }
+        let x = at(self.t, 0.0).x;
+        if x >= rect.left() && x <= rect.right() {
+            p.vline(x, rect.y_range(), Stroke::new(1.5, GLOW.linear_multiply(0.6)));
+        }
+        if self.tl.speed_drag.is_none() {
+            resp.on_hover_text("Drag a dot down to slow the camera there (all the way: it stops), up to speed it up · the times of the keyframes stay · right-click for more");
+        }
+    }
+
     /// Right-click menu for one keyframe.
     pub(super) fn key_menu(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let c = self.tl_cam;
@@ -429,6 +568,21 @@ impl App {
                 self.camera_changed();
             }
         });
+        if ui.button("Hold here for 1 s").on_hover_text("The camera stands still; later keyframes move along. Drag the copy to change how long.").clicked() {
+            self.tl_record();
+            self.cams[c].hold(k, 1.0);
+            self.tl.sel = vec![k + 1];
+            self.camera_changed();
+            self.follow_path();
+            ui.close();
+        }
+        if self.cams[c].keys[k].speed.is_some() && ui.button("Automatic speed").on_hover_text("Forget the speed set on the speed curve").clicked() {
+            self.tl_record();
+            self.cams[c].keys[k].speed = None;
+            self.camera_changed();
+            self.follow_path();
+            ui.close();
+        }
         if self.cams[c].keys[k].handles != [None; 2] && ui.button("Automatic curve").on_hover_text("Forget the handles set by hand").clicked() {
             self.tl_record();
             self.cams[c].keys[k].handles = [None; 2];

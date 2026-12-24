@@ -699,7 +699,11 @@ impl eframe::App for App {
             Stage::Preparing | Stage::Ready => self.ui_setup(ui),
             Stage::Training | Stage::Viewing => {
                 self.header(ui, &ctx);
-                let bottom_h = if self.log_open { 270.0 } else { 120.0 };
+                let bottom_h = match self.stage == Stage::Viewing && self.speed_shown() {
+                    _ if self.log_open => 270.0,
+                    true => 200.0,
+                    false => 120.0,
+                };
                 let rest = ui.available_rect_before_wrap();
                 let canvas = Rect::from_min_max(rest.min, pos2(rest.right(), rest.bottom() - bottom_h));
                 let mut c = ui.new_child(UiBuilder::new().max_rect(canvas));
