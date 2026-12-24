@@ -22,6 +22,12 @@ _Last updated: 2026-12-24_
 
 ## Start here next session
 
+**Before the next release: build number in Memap Desktop's title and on its programs** (user, 2026-12-24: "put the version number in the title of the app and on all the executables the next time we make a build"; desktop only, the phone already shows it). Not built yet. Plan:
+- `build.yml`: `MEMAP_BUILD: ${{ github.run_number }}` on the Rust build step; `main.rs` uses it (`option_env!`) for the window title, "Memap Desktop 308". Keep the name given to `eframe::run_native` as it is: the settings folder is named after it.
+- Package step: jpackage `--name "Memap Desktop $n"` (also in the 7z line), and on the Mac `--mac-package-name "Memap $n"` (16 characters at most). Copy the two helpers in as `memap-desktop-gui-$n` and `memap-splat-train-$n` (`.exe` on Windows).
+- `Main.kt` looks for both helpers by exact name (`launchWindow`, `findTrainer`): accept the number too. Also the old Swing window's title.
+- README's `Memap Desktop.exe`. Tell the user: on the Mac each version then installs beside the old one instead of replacing it.
+
 **Eraser icon, turning crop box, blown-out sky** (2026-12-21, DECISIONS.md): clean brush icon is an eraser; the crop box has a round handle that turns it about its centre (yaw only); white sky pixels in Outdoor keyframes (no sure depth, above the horizon) are written transparent for training so the sky sphere shows there. Views made before this build lack `project/keyframes/*.depth`: re-open the zip. Ask the user to retrain the Platform scan (Dec 20) and say whether the white splats are gone.
 
 **Waiting on the user** (as of build 186):
