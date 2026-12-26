@@ -1517,3 +1517,12 @@ a time and put it back. The XU GUIDs come from the USB descriptor, read through 
 does, so no driver swap (Zadig) is needed. If a control works, Memap can send the same UVC request on
 Android (USB host `controlTransfer`, XU SET_CUR) in an endoscope mode, for video capture and for
 mapping from video (the user's idea, 2026-12-26).
+
+Probe results (2026-12-26): the endoscope is a Sunplus chip (1BCF:2082). No standard or vendor control
+switched the lights; they come on at plug-in, blink off for a second, and come back on, so the chip's
+firmware probably drives them from a pin. Sunplus's vendor unit {63610682-5070-49ab-b8cc-b3855e8d221d}
+is documented by fwupd's `sunplus-camera` plugin and `wonderfulyeah/sunplus-camera-rescue`: selector 2
+picks an ASIC register (16-bit), 3 reads or writes it (8-bit, gone at unplug), 9-12 flash the firmware
+(the brick risk), 14 points into the SPI flash and 22 reads 64 bytes there. The probe now refuses to send
+9-12 and has "Read firmware" (14 + 22 only, read twice, saved to the desktop). Next: disassemble the
+8051 firmware for the pin the startup code switches, then try it through selectors 2/3.

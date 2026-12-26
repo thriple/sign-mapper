@@ -265,7 +265,12 @@ namespace UvcProbe {
             return hr >= 0 ? b : null;
         }
 
+        /** Sunplus's vendor unit: selectors 9-12 flash the firmware (fwupd sunplus-camera plugin). Never sent. */
+        public static readonly Guid Sunplus = new Guid("63610682-5070-49ab-b8cc-b3855e8d221d");
+        public bool Blocked { get { return Set == Sunplus && Selector >= 9 && Selector <= 12; } }
+
         public int Write(byte[] b) {
+            if (Blocked) return unchecked((int)0x80070005); // access denied, nothing sent
             uint returned;
             return Call(SetFlag, b, out returned);
         }
@@ -297,7 +302,9 @@ namespace UvcProbe {
                 Text = "Watch the lights while you press buttons. Vendor (extension unit) controls are undocumented: change one at a time, " +
                        "press Restore if anything odd happens, and unplug/replug the camera to reset it.",
             };
-            top.Controls.AddRange(new Control[] { cameras, open, copy, restore, hint });
+            var dump = new Button { Text = "Read firmware", Width = 110 };
+            dump.Click += delegate { DumpFirmware(); };
+            top.Controls.AddRange(new Control[] { cameras, open, copy, restore, dump, hint });
             rows.Dock = DockStyle.Fill; rows.AutoScroll = true; rows.FlowDirection = FlowDirection.TopDown; rows.WrapContents = false;
             log.Dock = DockStyle.Bottom; log.Height = 170; log.Multiline = true; log.ScrollBars = ScrollBars.Vertical; log.ReadOnly = true;
             log.Font = new Font("Consolas", 9);
@@ -454,7 +461,7 @@ namespace UvcProbe {
                 return b;
             };
             refresh();
-            row.Controls.Add(new Label { Text = x.Label + " (" + x.Length + " B)", Width = 200, TextAlign = ContentAlignment.MiddleLeft });
+            row.Controls.Add(new Label { Text = x.Label + " (" + x.Length + " B)" + (x.Blocked ? " flashing: blocked" : ""), Width = 200, TextAlign = ContentAlignment.MiddleLeft });
             row.Controls.Add(value);
             AddButton(row, "First=0", delegate { write(firstByte(0)); });
             AddButton(row, "First=1", delegate { write(firstByte(1)); });
@@ -475,6 +482,82 @@ namespace UvcProbe {
                 byte[] orig = (byte[])x.Original.Clone();
                 restoreActions.Add(delegate { x.Write(orig); });
             }
+        }
+
+        /**
+         * Reads the camera's firmware (Sunplus SPI flash) read-only: point with selector 14 (4-byte address),
+         * read 64 bytes with selector 22, as fwupd's sunplus-camera plugin verifies a flash. Read twice and
+         * compared; the size is where the flash starts repeating. Saved to the desktop.
+         */
+        void DumpFirmware() {
+            XuControl seek = null, chunk = null;
+            foreach (var x in xus) {
+                if (x.Set != XuControl.Sunplus) continue;
+                if (x.Selector == 14 && x.Length == 4) seek = x;
+                if (x.Selector == 22 && x.Length == 64) chunk = x;
+            }
+            if (seek == null || chunk == null) { Note("Press Probe camera first (needs the Sunplus unit's selectors 14 and 22)."); return; }
+            const int Max = 512 * 1024;
+            Cursor = Cursors.WaitCursor;
+            try {
+                byte[] a = ReadFlash(seek, chunk, Max, "first pass");
+                if (a == null) return;
+                int size = Max;
+                for (int n = 16 * 1024; n < Max; n *= 2) {
+                    bool same = true;
+                    for (int k = 0; k < n && same; k++) same = a[k] == a[n + k];
+                    if (same) { size = n; break; }
+                }
+                byte[] b = ReadFlash(seek, chunk, size, "second pass");
+                if (b == null) return;
+                int diff = 0;
+                for (int k = 0; k < size; k++) if (a[k] != b[k]) diff++;
+                if (diff > 0) { Note("The two passes differ in " + diff + " bytes: not saved. Try again with nothing else using the camera."); return; }
+                byte[] img = new byte[size];
+                Array.Copy(a, img, size);
+                string name = string.Format("endoscope-firmware-{0:x4}-{1:x4}.bin", Cur().Vid, Cur().Pid);
+                string path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), name);
+                System.IO.File.WriteAllBytes(path, img);
+                string hash;
+                using (var sha = System.Security.Cryptography.SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(img)).Replace("-", "").ToLowerInvariant();
+                int blank = 0;
+                foreach (byte v in img) if (v == 0xFF) blank++;
+                string msg = string.Format("Firmware saved: {0} ({1} KB, {2}% blank), SHA-256 {3}", path, size / 1024, blank * 100 / size, hash);
+                report.AppendLine(msg);
+                Note(msg);
+                Note("Send that file to Claude.");
+            } finally {
+                seek.Write(new byte[4]);
+                Cursor = Cursors.Default;
+            }
+        }
+
+        Camera Cur() { return cameras.SelectedItem as Camera ?? new Camera(); }
+
+        byte[] ReadFlash(XuControl seek, XuControl chunk, int size, string what) {
+            byte[] outp = new byte[size];
+            for (int off = 0; off < size; off += 64) {
+                int hr = seek.Write(BitConverter.GetBytes(off));
+                byte[] c = hr >= 0 ? chunk.Read(out hr) : null;
+                if (c == null) {
+                    if (off == 0) { Note(string.Format("The camera didn't answer the firmware read (0x{0:X8}).", hr)); return null; }
+                    // Past the end of the flash: keep what was read.
+                    Note(string.Format("Read stopped at {0} KB (0x{1:X8}).", off / 1024, hr));
+                    byte[] part = new byte[off];
+                    Array.Copy(outp, part, off);
+                    return part.Length >= size ? part : Pad(part, size);
+                }
+                Array.Copy(c, 0, outp, off, 64);
+                if (off % 16384 == 0) { Text = string.Format("Reading firmware ({0}): {1} KB", what, off / 1024); Application.DoEvents(); }
+            }
+            Text = "UVC control probe (find the light switch)";
+            return outp;
+        }
+
+        static byte[] Pad(byte[] b, int size) {
+            byte[] o = new byte[size];
+            Array.Copy(b, o, b.Length);
+            return o;
         }
 
         void RestoreAll() {
