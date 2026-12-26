@@ -1552,3 +1552,7 @@ possibly the firmware flash, so not to be written; 2720 on the image sensor's wi
 picture compression tables; 2880-28CF, 2C00-2C5F and 2F00-2F06 in use, purpose unknown; the rest all zero.
 Next sweep, by the user: 2F00-2F0F, 2C00-2C5F, 2880-28DF (44 numbers). If none blinks, stop looking and
 build endoscope mode with the lights always on.
+
+Lights search closed (2026-12-26): the user saw no dimming or switching in any sweep or freeze, only at
+unplug and the moment after replugging. Treat the lights as always on. Next: a test clip of the endoscope
+(OBS, 1280x720) opened in Memap Desktop, to see whether its video maps, before building endoscope mode.
