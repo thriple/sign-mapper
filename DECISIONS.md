@@ -1556,3 +1556,10 @@ build endoscope mode with the lights always on.
 Lights search closed (2026-12-26): the user saw no dimming or switching in any sweep or freeze, only at
 unplug and the moment after replugging. Treat the lights as always on. Next: a test clip of the endoscope
 (OBS, 1280x720) opened in Memap Desktop, to see whether its video maps, before building endoscope mode.
+
+**The endoscope stopped working after the sweeps (2026-12-26). Don't run the register sweep on any camera.**
+The user ran 2F00, 2C00-2C5F and 2880-28DF last; after that it no longer comes up as a camera on the PC (a
+device blinks on and vanishes) or gives a picture on the phone, though the lights are on. Likely cause: a
+flipped register damaged the stored firmware; which one isn't known, nor is the damage confirmed. "Register
+writes are gone at unplug" above is true of the registers only, not of what they can set off. The 64 KB
+firmware copy is intact (SHA-256 4ad945dd...0b42). Next: which USB ID it shows now, before any repair.
