@@ -1563,3 +1563,9 @@ device blinks on and vanishes) or gives a picture on the phone, though the light
 flipped register damaged the stored firmware; which one isn't known, nor is the damage confirmed. "Register
 writes are gone at unplug" above is true of the registers only, not of what they can set off. The 64 KB
 firmware copy is intact (SHA-256 4ad945dd...0b42). Next: which USB ID it shows now, before any repair.
+
+Correction (2026-12-26): the endoscope's firmware is NOT damaged. Read out again after the failure, it's
+byte-identical (same SHA-256). After a full power-off it comes up as 1BCF:2082 with no driver problem, but
+sends no video (OBS, fresh source); lights on. Cause unknown: the image sensor or its connection, or a
+connection problem. Don't rewrite the firmware. Next: phone again, then the 2000-2FFF list (read only)
+compared with the one from before the last sweeps.
