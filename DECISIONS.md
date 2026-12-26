@@ -1526,3 +1526,10 @@ picks an ASIC register (16-bit), 3 reads or writes it (8-bit, gone at unplug), 9
 (the brick risk), 14 points into the SPI flash and 22 reads 64 bytes there. The probe now refuses to send
 9-12 and has "Read firmware" (14 + 22 only, read twice, saved to the desktop). Next: disassemble the
 8051 firmware for the pin the startup code switches, then try it through selectors 2/3.
+
+Firmware read (2026-12-26): 64 KB, code in the first 28 KB, SHA-256 4ad945dd...0b42, kept by the user
+(don't commit it). Not disassembled. Instead the probe has a spoken register sweep (user: count out loud,
+the camera is by the PC tower): for each ASIC register in a range (default 2000-20FF) it says a number,
+flips all bits through selectors 2/3, waits, and restores. It never writes the reset registers 2030-2034
+or the download state 2501. The register map isn't public, so the range is a guess, and some register
+could in theory reach the flash controller. Checked here against simulated registers only.

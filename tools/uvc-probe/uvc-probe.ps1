@@ -288,6 +288,11 @@ namespace UvcProbe {
         TextBox log = new TextBox();
         object filter;
         StringBuilder report = new StringBuilder();
+        TextBox regStart = new TextBox { Width = 50, Text = "2000" };
+        TextBox regEnd = new TextBox { Width = 50, Text = "20FF" };
+        TextBox regDelay = new TextBox { Width = 40, Text = "1.5" };
+        bool stopSweep, sweeping;
+        object voice;
 
         static readonly string[] AmpNames = { "Brightness", "Contrast", "Hue", "Saturation", "Sharpness", "Gamma", "ColorEnable", "WhiteBalance", "BacklightCompensation", "Gain", "PowerlineFrequency" };
         static readonly string[] CamNames = { "Pan", "Tilt", "Roll", "Zoom", "Exposure", "Iris", "Focus", "ScanMode", "Privacy" };
@@ -295,7 +300,7 @@ namespace UvcProbe {
         public ProbeForm() {
             Text = "UVC control probe (find the light switch)";
             Width = 1000; Height = 760;
-            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 66, Padding = new Padding(6) };
+            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 112, Padding = new Padding(6) };
             cameras.Width = 360; cameras.DropDownStyle = ComboBoxStyle.DropDownList;
             var open = new Button { Text = "Probe camera", Width = 110 };
             open.Click += delegate { Probe(); };
@@ -310,7 +315,17 @@ namespace UvcProbe {
             };
             var dump = new Button { Text = "Read firmware", Width = 110 };
             dump.Click += delegate { DumpFirmware(); };
-            top.Controls.AddRange(new Control[] { cameras, open, copy, restore, dump, hint });
+            var scan = new Button { Text = "Read registers", Width = 110 };
+            scan.Click += delegate { ReadRegisters(); };
+            var sweep = new Button { Text = "Start spoken sweep", Width = 130 };
+            sweep.Click += delegate { Sweep(); };
+            var stop = new Button { Text = "STOP", Width = 80 };
+            stop.Click += delegate { stopSweep = true; };
+            var voiceTest = new Button { Text = "Test voice", Width = 90 };
+            voiceTest.Click += delegate { Say("One"); };
+            top.Controls.AddRange(new Control[] { cameras, open, copy, restore, dump, Caption("Registers"), regStart, Caption("to"), regEnd,
+                Caption("seconds each"), regDelay, voiceTest, scan, sweep, stop, hint });
+            FormClosing += delegate { stopSweep = true; };
             rows.Dock = DockStyle.Fill; rows.AutoScroll = true; rows.FlowDirection = FlowDirection.TopDown; rows.WrapContents = false;
             log.Dock = DockStyle.Bottom; log.Height = 170; log.Multiline = true; log.ScrollBars = ScrollBars.Vertical; log.ReadOnly = true;
             log.Font = new Font("Consolas", 9);
@@ -350,6 +365,7 @@ namespace UvcProbe {
         readonly List<XuControl> xus = new List<XuControl>();
 
         void Probe() {
+            if (sweeping) { Note("Press STOP first."); return; }
             var cam = cameras.SelectedItem as Camera;
             if (cam == null) return;
             rows.Controls.Clear(); xus.Clear(); report.Clear();
@@ -496,6 +512,7 @@ namespace UvcProbe {
          * compared; the size is where the flash starts repeating. Saved to the desktop.
          */
         void DumpFirmware() {
+            if (sweeping) { Note("Press STOP first."); return; }
             XuControl seek = null, chunk = null;
             foreach (var x in xus) {
                 if (x.Set != XuControl.Sunplus) continue;
@@ -566,7 +583,104 @@ namespace UvcProbe {
             return o;
         }
 
+        static Label Caption(string s) { return new Label { Text = s, AutoSize = true, Margin = new Padding(6, 8, 0, 0) }; }
+
+        /** Says [s] aloud and waits until it's said. Loaded by name, so this compiles without System.Speech. */
+        void Say(string s) {
+            try {
+                if (voice == null) {
+                    var asm = System.Reflection.Assembly.Load("System.Speech, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35");
+                    voice = Activator.CreateInstance(asm.GetType("System.Speech.Synthesis.SpeechSynthesizer"));
+                }
+                voice.GetType().GetMethod("Speak", new[] { typeof(string) }).Invoke(voice, new object[] { s });
+            } catch (Exception ex) { Note("No voice: " + ex.Message); }
+        }
+
+        void Pause(int ms) {
+            var w = System.Diagnostics.Stopwatch.StartNew();
+            while (w.ElapsedMilliseconds < ms && !stopSweep) { Application.DoEvents(); System.Threading.Thread.Sleep(15); }
+        }
+
+        /** Selector 2 (register address) and 3 (its value) of the Sunplus unit, and the range typed in. */
+        bool Registers(out XuControl addr, out XuControl data, out int from, out int to) {
+            addr = null; data = null; from = 0; to = 0;
+            foreach (var x in xus) {
+                if (x.Set != XuControl.Sunplus) continue;
+                if (x.Selector == 2 && x.Length == 2) addr = x;
+                if (x.Selector == 3 && x.Length == 1) data = x;
+            }
+            if (addr == null || data == null) { Note("Press Probe camera first."); return false; }
+            try { from = Convert.ToInt32(regStart.Text.Trim(), 16); to = Convert.ToInt32(regEnd.Text.Trim(), 16); } catch { from = -1; }
+            if (from < 0 || to > 0xFFFF || to < from) { Note("Registers are hex, like 2000 to 20FF."); return false; }
+            return true;
+        }
+
+        static int ReadReg(XuControl addr, XuControl data, int reg) {
+            if (addr.Write(new[] { (byte)reg, (byte)(reg >> 8) }) < 0) return -1;
+            int hr;
+            byte[] b = data.Read(out hr);
+            return b == null ? -1 : b[0];
+        }
+
+        static bool WriteReg(XuControl addr, XuControl data, int reg, int value) {
+            return addr.Write(new[] { (byte)reg, (byte)(reg >> 8) }) >= 0 && data.Write(new[] { (byte)value }) >= 0;
+        }
+
+        /** Lists the range without changing anything. */
+        void ReadRegisters() {
+            XuControl addr, data; int from, to;
+            if (sweeping || !Registers(out addr, out data, out from, out to)) return;
+            var sb = new StringBuilder();
+            for (int reg = from; reg <= to; reg++) {
+                if ((reg - from) % 16 == 0) sb.Append(sb.Length > 0 ? "\r\n" : "").Append(reg.ToString("X4")).Append(":");
+                int v = ReadReg(addr, data, reg);
+                sb.Append(v < 0 ? " --" : " " + v.ToString("X2"));
+            }
+            report.AppendLine("Registers:\r\n" + sb);
+            Note(sb.ToString());
+        }
+
+        /** The chip's reset registers (fwupd's soft reset) and its firmware download state: never written. */
+        static bool SkipReg(int reg) { return (reg >= 0x2030 && reg <= 0x2034) || reg == 0x2501; }
+
+        /**
+         * Says a number, flips every bit of one register, waits, and puts it back, for each register in the
+         * range. The log pairs each number with its register. Stops if the camera stops answering.
+         */
+        void Sweep() {
+            XuControl addr, data; int from, to;
+            if (sweeping || !Registers(out addr, out data, out from, out to)) return;
+            double seconds;
+            if (!double.TryParse(regDelay.Text, out seconds) || seconds < 0.2 || seconds > 30) seconds = 1.5;
+            sweeping = true; stopSweep = false;
+            int count = 0;
+            string end = "Done";
+            try {
+                for (int reg = from; reg <= to && !stopSweep; reg++) {
+                    if (SkipReg(reg)) continue;
+                    int old = ReadReg(addr, data, reg);
+                    if (old < 0) { Note("The camera stopped answering at register " + reg.ToString("X4") + "."); end = "Camera stopped answering"; break; }
+                    count++;
+                    Note(count + " = register " + reg.ToString("X4") + ", " + old.ToString("X2") + " -> " + (old ^ 0xFF).ToString("X2"));
+                    Say(count.ToString());
+                    Application.DoEvents();
+                    if (stopSweep) break;
+                    bool ok;
+                    try {
+                        ok = WriteReg(addr, data, reg, old ^ 0xFF);
+                        Pause((int)(seconds * 1000));
+                    } finally { WriteReg(addr, data, reg, old); }
+                    if (!ok) Note("   (not accepted)");
+                    Pause(300);
+                }
+            } finally { sweeping = false; }
+            if (stopSweep) end = "Stopped";
+            Note(end + " after " + count + ".");
+            if (!IsDisposed) Say(end);
+        }
+
         void RestoreAll() {
+            if (sweeping) { Note("Press STOP first."); return; }
             foreach (var a in restoreActions) { try { a(); } catch { } }
             Note("Restored every control to its value when probed.");
         }
