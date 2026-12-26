@@ -1545,3 +1545,10 @@ Sweep result (2026-12-26): the user ran 2001-20FF on the real endoscope, no blin
 the camera up when all bits are flipped (a replug recovers it): 2001, 2003, 2004, 2009, 2011, 20EE, 20EF,
 20F9 (2000 probably too). The replug-and-carry-on works. Next: a read-only list of 2000-2FFF to see which
 registers exist before flipping any more; keep away from 25xx (firmware download state is 2501).
+
+Register list 2000-2FFF read (2026-12-26). Guesses from the values, nothing documented: 21xx-24xx picture
+settings (tables, 640x480 sizes); 25xx the USB side (2560 holds the request being answered); 26xx unknown,
+possibly the firmware flash, so not to be written; 2720 on the image sensor's window (656x484); 2800-287F
+picture compression tables; 2880-28CF, 2C00-2C5F and 2F00-2F06 in use, purpose unknown; the rest all zero.
+Next sweep, by the user: 2F00-2F0F, 2C00-2C5F, 2880-28DF (44 numbers). If none blinks, stop looking and
+build endoscope mode with the lights always on.
