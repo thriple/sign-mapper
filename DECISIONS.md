@@ -1533,3 +1533,10 @@ the camera is by the PC tower): for each ASIC register in a range (default 2000-
 flips all bits through selectors 2/3, waits, and restores. It never writes the reset registers 2030-2034
 or the download state 2501. The register map isn't public, so the range is a guess, and some register
 could in theory reach the flash controller. Checked here against simulated registers only.
+
+Sweep reworked (2026-12-26, user): the first version froze at "one" (register 2000 or the voice, not known
+which) and would have taken 11 minutes. Now each spoken number is a batch of 5 registers flipped in quick
+succession, with a rest every 15 numbers; "Check this number slowly" then goes through that batch and the
+one before it, one register at a time. It runs on its own thread with its own camera connection, starts at
+2001, and asks aloud for a replug if the camera locks up, then carries on after that register. Checked
+with a simulated camera, lock-up included; not on the real one.

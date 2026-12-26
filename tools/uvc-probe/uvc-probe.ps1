@@ -288,11 +288,14 @@ namespace UvcProbe {
         TextBox log = new TextBox();
         object filter;
         StringBuilder report = new StringBuilder();
-        TextBox regStart = new TextBox { Width = 50, Text = "2000" };
+        TextBox regStart = new TextBox { Width = 50, Text = "2001" };
         TextBox regEnd = new TextBox { Width = 50, Text = "20FF" };
-        TextBox regDelay = new TextBox { Width = 40, Text = "1.5" };
-        bool stopSweep, sweeping;
+        TextBox regDelay = new TextBox { Width = 40, Text = "0.25" };
+        TextBox firstNumber = new TextBox { Width = 30, Text = "1" };
+        TextBox batchSize = new TextBox { Width = 30, Text = "5" };
+        volatile bool stopSweep, sweeping;
         object voice;
+        readonly object voiceLock = new object();
 
         static readonly string[] AmpNames = { "Brightness", "Contrast", "Hue", "Saturation", "Sharpness", "Gamma", "ColorEnable", "WhiteBalance", "BacklightCompensation", "Gain", "PowerlineFrequency" };
         static readonly string[] CamNames = { "Pan", "Tilt", "Roll", "Zoom", "Exposure", "Iris", "Focus", "ScanMode", "Privacy" };
@@ -300,7 +303,7 @@ namespace UvcProbe {
         public ProbeForm() {
             Text = "UVC control probe (find the light switch)";
             Width = 1000; Height = 760;
-            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 112, Padding = new Padding(6) };
+            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 132, Padding = new Padding(6) };
             cameras.Width = 360; cameras.DropDownStyle = ComboBoxStyle.DropDownList;
             var open = new Button { Text = "Probe camera", Width = 110 };
             open.Click += delegate { Probe(); };
@@ -318,13 +321,16 @@ namespace UvcProbe {
             var scan = new Button { Text = "Read registers", Width = 110 };
             scan.Click += delegate { ReadRegisters(); };
             var sweep = new Button { Text = "Start spoken sweep", Width = 130 };
-            sweep.Click += delegate { Sweep(); };
+            sweep.Click += delegate { Sweep(false); };
+            var narrow = new Button { Text = "Check this number slowly", Width = 170 };
+            narrow.Click += delegate { Sweep(true); };
             var stop = new Button { Text = "STOP", Width = 80 };
             stop.Click += delegate { stopSweep = true; };
             var voiceTest = new Button { Text = "Test voice", Width = 90 };
             voiceTest.Click += delegate { Say("One"); };
             top.Controls.AddRange(new Control[] { cameras, open, copy, restore, dump, Caption("Registers"), regStart, Caption("to"), regEnd,
-                Caption("seconds each"), regDelay, voiceTest, scan, sweep, stop, hint });
+                Caption("seconds each"), regDelay,
+                Caption("registers per number"), batchSize, Caption("number"), firstNumber, voiceTest, scan, sweep, stop, narrow, hint });
             FormClosing += delegate { stopSweep = true; };
             rows.Dock = DockStyle.Fill; rows.AutoScroll = true; rows.FlowDirection = FlowDirection.TopDown; rows.WrapContents = false;
             log.Dock = DockStyle.Bottom; log.Height = 170; log.Multiline = true; log.ScrollBars = ScrollBars.Vertical; log.ReadOnly = true;
@@ -337,7 +343,11 @@ namespace UvcProbe {
             }
         }
 
-        void Note(string s) { log.AppendText(s + "\r\n"); }
+        void Note(string s) {
+            if (IsDisposed) return;
+            if (InvokeRequired) { try { BeginInvoke(new Action<string>(Note), s); } catch (InvalidOperationException) { } return; }
+            log.AppendText(s + "\r\n");
+        }
 
         static List<Camera> ListCameras() {
             var list = new List<Camera>();
@@ -585,20 +595,31 @@ namespace UvcProbe {
 
         static Label Caption(string s) { return new Label { Text = s, AutoSize = true, Margin = new Padding(6, 8, 0, 0) }; }
 
-        /** Says [s] aloud and waits until it's said. Loaded by name, so this compiles without System.Speech. */
+        /** Says [s] aloud without waiting. Loaded by name, so this compiles without System.Speech. */
         void Say(string s) {
-            try {
-                if (voice == null) {
-                    var asm = System.Reflection.Assembly.Load("System.Speech, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35");
-                    voice = Activator.CreateInstance(asm.GetType("System.Speech.Synthesis.SpeechSynthesizer"));
-                }
-                voice.GetType().GetMethod("Speak", new[] { typeof(string) }).Invoke(voice, new object[] { s });
-            } catch (Exception ex) { Note("No voice: " + ex.Message); }
+            lock (voiceLock) {
+                try {
+                    if (voice == null) {
+                        var asm = System.Reflection.Assembly.Load("System.Speech, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35");
+                        voice = Activator.CreateInstance(asm.GetType("System.Speech.Synthesis.SpeechSynthesizer"));
+                    }
+                    voice.GetType().GetMethod("SpeakAsync", new[] { typeof(string) }).Invoke(voice, new object[] { s });
+                } catch (Exception ex) { Note("No voice: " + ex.Message); }
+            }
+        }
+
+        /** Waits for the voice to finish (at most 8 s, so a stuck voice can't hold the sweep up). */
+        void WaitVoice() {
+            for (int i = 0; i < 160 && !stopSweep; i++) {
+                object v = voice;
+                if (v == null || v.GetType().GetProperty("State").GetValue(v, null).ToString() == "Ready") return;
+                System.Threading.Thread.Sleep(50);
+            }
         }
 
         void Pause(int ms) {
             var w = System.Diagnostics.Stopwatch.StartNew();
-            while (w.ElapsedMilliseconds < ms && !stopSweep) { Application.DoEvents(); System.Threading.Thread.Sleep(15); }
+            while (w.ElapsedMilliseconds < ms && !stopSweep) System.Threading.Thread.Sleep(15);
         }
 
         /** Selector 2 (register address) and 3 (its value) of the Sunplus unit, and the range typed in. */
@@ -643,40 +664,126 @@ namespace UvcProbe {
         /** The chip's reset registers (fwupd's soft reset) and its firmware download state: never written. */
         static bool SkipReg(int reg) { return (reg >= 0x2030 && reg <= 0x2034) || reg == 0x2501; }
 
+        const int RestEvery = 15;
+
         /**
-         * Says a number, flips every bit of one register, waits, and puts it back, for each register in the
-         * range. The log pairs each number with its register. Stops if the camera stops answering.
+         * Opens the camera afresh and finds its register controls. The sweep does this on its own thread:
+         * these COM objects belong to the thread that made them, so using the window's would block the window.
          */
-        void Sweep() {
-            XuControl addr, data; int from, to;
-            if (sweeping || !Registers(out addr, out data, out from, out to)) return;
-            double seconds;
-            if (!double.TryParse(regDelay.Text, out seconds) || seconds < 0.2 || seconds > 30) seconds = 1.5;
-            sweeping = true; stopSweep = false;
-            int count = 0;
-            string end = "Done";
+        static bool OpenRegisters(int vid, int pid, out XuControl addr, out XuControl data) {
+            addr = null; data = null;
             try {
-                for (int reg = from; reg <= to && !stopSweep; reg++) {
-                    if (SkipReg(reg)) continue;
-                    int old = ReadReg(addr, data, reg);
-                    if (old < 0) { Note("The camera stopped answering at register " + reg.ToString("X4") + "."); end = "Camera stopped answering"; break; }
-                    count++;
-                    Note(count + " = register " + reg.ToString("X4") + ", " + old.ToString("X2") + " -> " + (old ^ 0xFF).ToString("X2"));
-                    Say(count.ToString());
-                    Application.DoEvents();
-                    if (stopSweep) break;
-                    bool ok;
-                    try {
-                        ok = WriteReg(addr, data, reg, old ^ 0xFF);
-                        Pause((int)(seconds * 1000));
-                    } finally { WriteReg(addr, data, reg, old); }
-                    if (!ok) Note("   (not accepted)");
-                    Pause(300);
+                foreach (var cam in ListCameras()) {
+                    if (cam.Vid != vid || cam.Pid != pid) continue;
+                    object f;
+                    Guid iid = Native.BaseFilter;
+                    cam.Moniker.BindToObject(null, null, ref iid, out f);
+                    var topo = f as IKsTopologyInfo;
+                    uint n;
+                    if (topo == null || topo.get_NumNodes(out n) != 0) continue;
+                    for (uint node = 0; node < n; node++) {
+                        Guid type, ksId = typeof(IKsControl).GUID;
+                        IntPtr p;
+                        if (topo.get_NodeType(node, out type) != 0 || type != Native.DevSpecificNode) continue;
+                        if (topo.CreateNodeInstance(node, ref ksId, out p) != 0 || p == IntPtr.Zero) continue;
+                        var ks = (IKsControl)Marshal.GetObjectForIUnknown(p);
+                        Marshal.Release(p);
+                        var a = new XuControl { Ks = ks, Node = node, Set = XuControl.Sunplus, Selector = 2 };
+                        var d = new XuControl { Ks = ks, Node = node, Set = XuControl.Sunplus, Selector = 3 };
+                        a.Length = a.QueryLength(); d.Length = d.QueryLength();
+                        if (a.Length == 2 && d.Length == 1) { addr = a; data = d; return true; }
+                    }
                 }
-            } finally { sweeping = false; }
-            if (stopSweep) end = "Stopped";
-            Note(end + " after " + count + ".");
-            if (!IsDisposed) Say(end);
+            } catch (Exception) { } // unplugged, or not ready yet
+            return false;
+        }
+
+        /**
+         * Says a number, then flips a batch of registers (5) one after another, each put back before the next,
+         * with a rest every 15 numbers. A blink of the lights during a number narrows it to that batch; one
+         * register per number then finds the one. Runs on its own thread, so a camera that locks up can't
+         * freeze the window; then it asks for a replug and carries on after the register that did it.
+         */
+        void Sweep(bool slow) {
+            XuControl a0, d0; int from, to, first, batch;
+            if (sweeping || !Registers(out a0, out d0, out from, out to)) return;
+            double seconds;
+            if (!double.TryParse(regDelay.Text, out seconds) || seconds < 0.05 || seconds > 30) seconds = 0.25;
+            if (!int.TryParse(firstNumber.Text, out first) || first < 1) first = 1;
+            if (!int.TryParse(batchSize.Text, out batch) || batch < 1) batch = 5;
+            if (slow) {
+                // The number stopped at and the one before it (stopping takes a moment), one register each.
+                to = Math.Min(to, from + first * batch - 1);
+                from += Math.Max(0, first - 2) * batch;
+                if (to < from) { Note("There's no number " + first + " in this range."); return; }
+                first = 1; batch = 1; seconds = 1.5;
+            }
+            int vid = Cur().Vid, pid = Cur().Pid;
+            sweeping = true; stopSweep = false; askedFor = null;
+            var t = new System.Threading.Thread(delegate() {
+                try { SweepBatches(vid, pid, from, to, first, batch, (int)(seconds * 1000), !slow); }
+                catch (Exception ex) { Note("Sweep failed: " + ex.Message); }
+                finally { sweeping = false; }
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(System.Threading.ApartmentState.MTA);
+            t.Start();
+        }
+
+        void SweepBatches(int vid, int pid, int from, int to, int first, int batch, int holdMs, bool keepNumber) {
+            XuControl addr, data;
+            if (!OpenRegisters(vid, pid, out addr, out data)) { Note("Couldn't open the camera for the sweep. Unplug it, plug it back in, press Probe camera."); return; }
+            int numbers = (to - from) / batch + 1;
+            Note(numbers + " numbers, " + batch + " registers each.");
+            Say("Get ready. " + numbers + " numbers.");
+            WaitVoice(); Pause(4000);
+            int last = 0;
+            for (int number = first; number <= numbers && !stopSweep; number++) {
+                last = number;
+                int start = from + (number - 1) * batch, stop = Math.Min(to, start + batch - 1);
+                Note(number + " = registers " + start.ToString("X4") + " to " + stop.ToString("X4"));
+                Say(number.ToString());
+                for (int reg = start; reg <= stop && !stopSweep; reg++) {
+                    if (SkipReg(reg)) continue;
+                    string where = "number " + number;
+                    int froze = reg;
+                    bool alive = false;
+                    // Says so if the camera hangs: the calls below may not return until it's unplugged.
+                    using (new System.Threading.Timer(delegate { AskReplug(where, froze); }, null, holdMs + 4000, System.Threading.Timeout.Infinite)) {
+                        int old = ReadReg(addr, data, reg);
+                        if (old >= 0) {
+                            WriteReg(addr, data, reg, old ^ 0xFF);
+                            Pause(holdMs);
+                            alive = WriteReg(addr, data, reg, old) && ReadReg(addr, data, reg) >= 0;
+                        }
+                    }
+                    if (alive) { Pause(50); continue; }
+                    if (stopSweep) break;
+                    AskReplug(where, reg);
+                    while (!stopSweep) {
+                        Pause(1500);
+                        if (OpenRegisters(vid, pid, out addr, out data) && ReadReg(addr, data, from) >= 0) break;
+                    }
+                    if (stopSweep) break;
+                    Say("Camera is back. Carrying on."); WaitVoice(); Pause(2500); // lights blink at plug-in
+                }
+                WaitVoice(); Pause(300);
+                if ((number - first + 1) % RestEvery == 0 && number < numbers && !stopSweep) { Say("Rest"); WaitVoice(); Pause(6000); }
+            }
+            // So "Check this number slowly" is ready to press.
+            if (stopSweep && keepNumber && last > 0) try { BeginInvoke(new Action(delegate { firstNumber.Text = last.ToString(); })); } catch (InvalidOperationException) { }
+            string end = stopSweep ? "Stopped at " + last : "Done";
+            Note(end + ".");
+            Say(end);
+        }
+
+        string askedFor;
+        void AskReplug(string where, int reg) {
+            string key = where + reg;
+            if (askedFor == key || stopSweep) return; // once per freeze
+            askedFor = key;
+            Note("Camera frozen at " + where + ", register " + reg.ToString("X4") + ": unplug it and plug it back in.");
+            Say("Camera froze at " + where + ". Unplug it, and plug it back in.");
         }
 
         void RestoreAll() {
