@@ -1569,3 +1569,9 @@ byte-identical (same SHA-256). After a full power-off it comes up as 1BCF:2082 w
 sends no video (OBS, fresh source); lights on. Cause unknown: the image sensor or its connection, or a
 connection problem. Don't rewrite the firmware. Next: phone again, then the 2000-2FFF list (read only)
 compared with the one from before the last sweeps.
+
+Register list read again after the failure and compared with the earlier one (2026-12-26): 388 of 4096
+bytes differ, mostly picture settings. The earlier list was in a 640x480 state, this one in a 1280x720 state
+(2320, 2724), so they aren't like for like. No sign of a stuck flip: 2F00-2F0F is identical and 2C00-2C5F
+differs in 4 bytes. So the chip took the 720p setup; whether the image sensor sends anything isn't known.
+Next: phone, Windows Camera app, then OBS with Custom resolution (the list is greyed out in Device Default).
