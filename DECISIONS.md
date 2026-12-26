@@ -1578,3 +1578,8 @@ Next: phone, Windows Camera app, then OBS with Custom resolution (the list is gr
 
 No picture on the phone either (2026-12-26), so the hub and Windows aren't the cause. Main suspect: the image
 sensor or its cable; the sweeps can't be ruled out as the cause. No more register or firmware writes.
+
+User's decision (2026-12-26): the endoscope stays unplugged overnight; if there's still no picture in the
+morning, try writing the firmware back to it, accepting the risk. This replaces "don't rewrite the firmware"
+above, for that case only. Expected gain is low (the stored 64 KB already matches the good copy). Before
+writing: settle whether it can be returned, find the write steps for this exact chip, write only the good copy.
