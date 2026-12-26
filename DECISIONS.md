@@ -1540,3 +1540,8 @@ succession, with a rest every 15 numbers; "Check this number slowly" then goes t
 one before it, one register at a time. It runs on its own thread with its own camera connection, starts at
 2001, and asks aloud for a replug if the camera locks up, then carries on after that register. Checked
 with a simulated camera, lock-up included; not on the real one.
+
+Sweep result (2026-12-26): the user ran 2001-20FF on the real endoscope, no blink. These registers lock
+the camera up when all bits are flipped (a replug recovers it): 2001, 2003, 2004, 2009, 2011, 20EE, 20EF,
+20F9 (2000 probably too). The replug-and-carry-on works. Next: a read-only list of 2000-2FFF to see which
+registers exist before flipping any more; keep away from 25xx (firmware download state is 2501).
