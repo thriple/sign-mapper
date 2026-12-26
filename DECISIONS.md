@@ -1503,3 +1503,17 @@ draggable, Shift toggling a translation widget, default behaviour until one is d
   still pans. Through the camera it is click only, because moving the point turns that view.
 - With a focus point the keyframes' own turning no longer counts in the speed curve.
 - Known limit: passing right over or under the point spins the camera quickly, as pitch stops short of vertical.
+
+## 2026-12-26: Endoscope mode (probe first)
+
+The user's USB-C endoscope shows up as a standard UVC camera ("HD WebCam"). Its lights have no button
+or dimmer, and the Android app they use (Peeky) can't turn them off. Software can't reach the light's
+"pins": USB only carries the camera's protocol, so the lights can be switched only if the camera's chip
+exposes a control for them. Usually that is a vendor extension-unit (XU) control, sometimes a misused
+standard one (backlight compensation, gain, privacy); if the LEDs run straight from USB power, nothing
+can switch them. So first a probe, on Windows because the camera already works there and PowerShell
+needs no install: `tools/uvc-probe/`. It lists every standard and XU control, with buttons to try one at
+a time and put it back. The XU GUIDs come from the USB descriptor, read through the hub as USBView
+does, so no driver swap (Zadig) is needed. If a control works, Memap can send the same UVC request on
+Android (USB host `controlTransfer`, XU SET_CUR) in an endoscope mode, for video capture and for
+mapping from video (the user's idea, 2026-12-26).
