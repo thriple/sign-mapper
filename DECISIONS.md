@@ -1575,3 +1575,6 @@ bytes differ, mostly picture settings. The earlier list was in a 640x480 state, 
 (2320, 2724), so they aren't like for like. No sign of a stuck flip: 2F00-2F0F is identical and 2C00-2C5F
 differs in 4 bytes. So the chip took the 720p setup; whether the image sensor sends anything isn't known.
 Next: phone, Windows Camera app, then OBS with Custom resolution (the list is greyed out in Device Default).
+
+No picture on the phone either (2026-12-26), so the hub and Windows aren't the cause. Main suspect: the image
+sensor or its cable; the sweeps can't be ruled out as the cause. No more register or firmware writes.
