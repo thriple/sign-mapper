@@ -1590,3 +1590,8 @@ sel 10 chunks, sel 11 XOR checksum, sel 12 finish, read back). fwupd's plugin is
 untested. It writes only the good copy (SHA-256 fixed in code), only after the user types WRITE, and offers a
 retry before unplugging. The probe still blocks sel 9-12. The dump was read to 512 KB and repeats every 64 KB,
 so the copy is all this read path reaches. Tested with a simulated camera only. The firmware file isn't in the repo.
+
+**Endoscope hunt closed (2026-12-27):** the user bought a new endoscope with its own light control, working out
+of the box. The old one stays dead; the restore tool was sent, no result reported. Never run the register
+sweep or the restore tool on the new one (the restore tool only accepts 1BCF:2082, which the new one could
+also be). Endoscope mapping goals from the user: pipes, car engines, under a stove, short dips in a pond.
