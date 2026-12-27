@@ -1583,3 +1583,10 @@ User's decision (2026-12-26): the endoscope stays unplugged overnight; if there'
 morning, try writing the firmware back to it, accepting the risk. This replaces "don't rewrite the firmware"
 above, for that case only. Expected gain is low (the stored 64 KB already matches the good copy). Before
 writing: settle whether it can be returned, find the write steps for this exact chip, write only the good copy.
+
+Firmware restore tool (2026-12-27, the user's call: still no picture after a night unplugged, and they aren't
+returning it). `tools/uvc-probe/Restore.cs`: fwupd's sunplus-camera steps (unit 4: sel 9 on, clear 2501 if set,
+sel 10 chunks, sel 11 XOR checksum, sel 12 finish, read back). fwupd's plugin is for 1BCF:2CED, so on 2082 it's
+untested. It writes only the good copy (SHA-256 fixed in code), only after the user types WRITE, and offers a
+retry before unplugging. The probe still blocks sel 9-12. The dump was read to 512 KB and repeats every 64 KB,
+so the copy is all this read path reaches. Tested with a simulated camera only. The firmware file isn't in the repo.

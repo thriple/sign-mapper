@@ -256,6 +256,13 @@ namespace UvcProbe {
             }
         }
 
+        /** What Windows answers to a zero-length read: normally "more data" and the control's length. */
+        public uint RawLength(out int hr) {
+            uint returned;
+            hr = Call(Get, null, out returned);
+            return returned;
+        }
+
         /** The control's length in bytes (Windows answers a zero-length read with it), or 0 if there's none. */
         public int QueryLength() {
             uint returned;
@@ -273,7 +280,9 @@ namespace UvcProbe {
 
         /** Sunplus's vendor unit: selectors 9-12 flash the firmware (fwupd sunplus-camera plugin). Never sent. */
         public static readonly Guid Sunplus = new Guid("63610682-5070-49ab-b8cc-b3855e8d221d");
-        public bool Blocked { get { return Set == Sunplus && Selector >= 9 && Selector <= 12; } }
+        public bool Blocked { get { return Set == Sunplus && Selector >= 9 && Selector <= 12 && !Unlocked; } }
+        /** Only the restore tool (Restore.cs) sets this, after the user types WRITE. The probe never does. */
+        internal static bool Unlocked = false;
 
         public int Write(byte[] b) {
             if (Blocked) return unchecked((int)0x80070005); // access denied, nothing sent
@@ -349,7 +358,7 @@ namespace UvcProbe {
             log.AppendText(s + "\r\n");
         }
 
-        static List<Camera> ListCameras() {
+        internal static List<Camera> ListCameras() {
             var list = new List<Camera>();
             var devEnum = (ICreateDevEnum)Activator.CreateInstance(Type.GetTypeFromCLSID(Native.SystemDeviceEnum));
             Guid cat = Native.VideoInputCategory;
