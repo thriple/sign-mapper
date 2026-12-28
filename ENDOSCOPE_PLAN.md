@@ -24,7 +24,21 @@ masking only acts where there is glare, and training learns how strong the scope
 
 ## Steps
 
-**1. Test clip first (no code).** Clips of 30-60 s, recorded with whatever app shows the picture now, opened with
+**0. Record the endoscope in Memap on the phone (user, 2026-12-28).** An "Endoscope" button on the home screen: plug into
+USB-C, allow the camera, see the live picture, Record / Stop. Saves an MP4 at the scope's largest size and a high
+bitrate, no sound, to Movies/Memap, with Share; the desktop opens it with Open video…, so no new file format.
+Also: a still button, a clock, a clear message when the scope is unplugged (the clip so far is kept), and the screen stays on.
+- Library: UVCAndroid 1.0.13 (`com.herohan:UVCAndroid`, Maven Central, Apache-2.0; bundles libusb/libuvc under their
+  own licences). Checked: its arm64 libraries are built for 16 KB pages and it has a video recorder. No root needed.
+  Its manifest asks for all-files access, storage and microphone: strip those (`tools:node="remove"`). minSdk 21, ours is 29.
+- Not used: Camera2's external cameras. Found nothing that confirms Pixels offer USB cameras to other apps that way.
+- Only standard camera requests: open, choose size, stream. No vendor controls or register writes (the old scope died
+  after those).
+- The scope fills the USB port: it runs on the phone's battery and the phone can't charge by cable meanwhile.
+- Can only be compiled on GitHub and tested on the user's phone. *Check: a 60 s clip plays, has the scope's full size, no
+  long gaps between frames, and opens in Memap Desktop; unplugging mid-recording keeps the clip.*
+
+**1. Test clip first (no code).** Clips of 30-60 s, recorded with step 0, or whatever app shows the picture now, opened with
 Open video…: an engine bay part, under the stove, a pipe, and a printed page (for the lens). The engine part twice:
 scope light off with a lamp standing still, then scope light on low. This tells us which of
 the problems above are real. *Check: share of frames placed, and does the point cloud look like the thing?*
@@ -55,9 +69,8 @@ printed scale left in view. Add "turn upright" by picking a floor or an axis.
 direction drift. Knowing the inner diameter lets the solver hold the wall to a cylinder. Extra: an unrolled flat picture
 of the wall with distance along it, which may be more useful than splats.
 
-**7. Live on the phone, last.** Recording from the endoscope inside Memap (USB video), with a "too fast / too dark /
-glare" hint, then export to the desktop. ARCore can't track the tip, so no live map. Not needed until then: other
-apps record.
+**7. Extras on the phone, last.** "Too fast / too dark / glare" hints while recording. ARCore can't track the tip, so no
+live map.
 
 ## Expected results
 
