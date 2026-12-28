@@ -17,10 +17,10 @@ pictures. The mode is that pipeline with five things changed, each because an en
 | Walls right beside the lens | Training keeps 0.5 m of the nominal 2 m clear in front of each camera (`lens-clearance`), except near starting points: it could delete the pipe wall | Scale it down for this mode (step 2) |
 | The scope rolls | "Up" is guessed from the cameras being level | Let the user turn the result (step 5) |
 
-**The scope's light can be dimmed or switched off (user, 2026-12-28).** So wherever a lamp can stand still
-(engine bay, under a stove), film with the scope's light off: the first two rows then mostly go away. They only
-matter where the scope's own light is the only light (inside pipes, deep gaps). So glare masking and step 4
-are built only if clips from such places need them.
+**The mode must work with the scope's light off, on, or mixed with other light (user, 2026-12-28: "might need the
+lights in some situations, so flexibility is key").** The light can be dimmed or switched off, and off with a lamp
+standing still is easiest, so that's the filming advice where it fits, not a requirement. No setting to pick: glare
+masking only acts where there is glare, and training learns how strong the scope's light is (step 4).
 
 ## Steps
 
@@ -30,7 +30,7 @@ scope light off with a lamp standing still, then scope light on low. This tells 
 the problems above are real. *Check: share of frames placed, and does the point cloud look like the thing?*
 Go on if at least one clip places over 70% of its frames. If none does, steps 2 and 3 come before anything else.
 
-**2. "Endoscope" choice when opening a video.** Mask any black border (and glare, if the clips need it); even out brightness for
+**2. "Endoscope" choice when opening a video.** Mask glare and any black border; even out brightness for
 matching only; learned matching (ALIKED + LightGlue); denser frames; smaller lens clearance; the lens
 solved once from the printed page clip and reused. *Check: more frames placed than in step 1 on the same clips.*
 
@@ -40,10 +40,13 @@ COLMAP points, drop what neighbouring frames disagree with, and fuse with the co
 today. The result feeds the point cloud, the splats' start, and the depth loss. *Check: hide a fifth of the COLMAP points and
 measure the depth error at them; keep it only if splats score better on held-out frames.*
 
-**4. The light in the trainer (only for places lit by the scope alone).** Each splat's colour is multiplied by a brightness for that view: falling with distance
+**4. The light in the trainer.** Each splat's colour is multiplied by a brightness for that view: a steady part (lamps,
+daylight) plus the scope's part, whose strength is learned for each frame, so off, on, mixed and turning the dimmer
+mid-video all fit. The scope's part falls with distance
 squared from the camera, times a fixed fall-off toward the picture's edges, times the per-photo exposure
 the trainer already learns. Viewing then uses even light, or a "headlamp" switch. *Check: held-out frames with
-and without it, same steps and seed.*
+and without it, same steps and seed, on the light-on and light-off clips of the same part; the light-off one must not
+get worse.*
 
 **5. Size and direction.** Real size from one known length with Measure (built): pipe diameter, a bolt head, or a small
 printed scale left in view. Add "turn upright" by picking a floor or an axis.
