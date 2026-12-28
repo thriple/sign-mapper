@@ -1,7 +1,7 @@
 # Endoscope mapping: plan
 
 _2026-12-28. Built: recording on the phone (step 0), glare in matching (part of step 2) and the light in training (step 4);
-none of it tried with a real scope yet. Scope of the work (user): record over USB-C, save to Movies, then process like any other
+the desktop part tried on two real clips (DECISIONS.md "Endoscope videos"), the phone part not yet. Scope of the work (user): record over USB-C, save to Movies, then process like any other
 video. No ARCore, no joining to scans. For the user's new endoscope (own light control). Targets: car engines, under a
 stove, pipes, short dips in a pond._
 
