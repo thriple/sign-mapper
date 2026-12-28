@@ -97,6 +97,7 @@ fun HomeScreen(
     onTakePhoto: () -> Unit,
     onPickPhoto: () -> Unit,
     onNewScan: (outdoor: Boolean, flat: Boolean, stills: Boolean, closeUp: Boolean) -> Unit,
+    onEndoscope: () -> Unit,
     onOpenScan: (String) -> Unit,
     tab: Int,
     onTab: (Int) -> Unit,
@@ -133,7 +134,7 @@ fun HomeScreen(
         }
         Spacer(Modifier.height(16.dp))
         if (tab == 1) {
-            ScansTab(scanStore, onNewScan, onOpenScan)
+            ScansTab(scanStore, onNewScan, onEndoscope, onOpenScan)
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -221,7 +222,7 @@ private sealed class GroupEdit {
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: Boolean, stills: Boolean, closeUp: Boolean) -> Unit, onOpenScan: (String) -> Unit) {
+private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: Boolean, stills: Boolean, closeUp: Boolean) -> Unit, onEndoscope: () -> Unit, onOpenScan: (String) -> Unit) {
     var scans by remember { mutableStateOf<List<Scan>>(emptyList()) }
     var groups by remember { mutableStateOf<List<ScanGroup>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
@@ -285,6 +286,7 @@ private fun ScansTab(scanStore: ScanStore, onNewScan: (outdoor: Boolean, flat: B
             }
             Switch(checked = stills, onCheckedChange = { stills = it; prefs.edit().putBoolean("stills", it).apply() })
         }
+        OutlinedButton(onClick = onEndoscope, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Endoscope video (USB-C)") }
     } else {
         // Selection bar, in place of the New scan button.
         Row(

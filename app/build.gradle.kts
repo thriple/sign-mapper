@@ -54,6 +54,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.arcore)
+  // USB cameras (endoscopes). hutool is only for its file helper, which isn't used.
+  implementation(libs.uvcandroid) { exclude(group = "cn.hutool") }
   implementation(libs.androidx.work.runtime.ktx)
   testImplementation(libs.junit)
 }

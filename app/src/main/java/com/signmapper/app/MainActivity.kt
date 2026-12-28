@@ -42,6 +42,7 @@ import com.signmapper.app.data.PhotoDoc
 import com.signmapper.app.data.PhotoStore
 import com.signmapper.app.data.ScanStore
 import com.signmapper.app.map.ScanViewerScreen
+import com.signmapper.app.scope.EndoscopeScreen
 import com.signmapper.app.ui.EditorScreen
 import com.signmapper.app.ui.HomeScreen
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +88,7 @@ private fun App() {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var live by remember { mutableStateOf<LiveScan?>(null) }
     var viewScanId by rememberSaveable { mutableStateOf<String?>(null) }
+    var endoscope by rememberSaveable { mutableStateOf(false) }
     // Home tab (Photos / Scans), kept here so it survives trips into other screens.
     var homeTab by rememberSaveable { mutableIntStateOf(0) }
     val saved = rememberSaveableStateHolder()
@@ -193,12 +195,14 @@ private fun App() {
                         ScanViewerScreen(scanStore, store, viewId, onBack = { viewScanId = null }, onOpenPhoto = { openId = it })
                     }
                 }
+                endoscope -> EndoscopeScreen(onBack = { endoscope = false })
                 else -> HomeScreen(
                     store, scanStore,
                     onOpen = { openId = it },
                     onTakePhoto = takePhoto,
                     onPickPhoto = pickPhoto,
                     onNewScan = newScan,
+                    onEndoscope = { withCamera { endoscope = true } },
                     onOpenScan = { viewScanId = it },
                     tab = homeTab,
                     onTab = { homeTab = it },
