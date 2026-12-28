@@ -371,7 +371,8 @@ impl App {
                 let (name, steps, _) = QUALITIES[self.quality];
                 // For trying the window out on a slow GPU.
                 let steps = std::env::var("MEMAP_GUI_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(steps);
-                let s = serde_json::json!({"total-train-iters": steps, "max-resolution": 4096, "max-splats": self.limit, "sh-degree": 1, "export-every": 0});
+                let mut s = serde_json::json!({"total-train-iters": steps, "max-resolution": 4096, "max-splats": self.limit, "sh-degree": 1, "export-every": 0});
+                crate::project::add_scope_light(&project, &mut s, false);
                 // The starting points, shown until the first trained splats arrive.
                 if let Some(init) = init_ply(&project) {
                     self.reset_view = true;
@@ -383,8 +384,9 @@ impl App {
                 let add = std::env::var("MEMAP_GUI_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(add);
                 let done = f.runs().map_or(0, |r| r.steps());
                 let total = done + add;
-                let s = serde_json::json!({"total-train-iters": total, "max-resolution": 4096, "max-splats": max, "sh-degree": 1, "export-every": 0,
+                let mut s = serde_json::json!({"total-train-iters": total, "max-resolution": 4096, "max-splats": max, "sh-degree": 1, "export-every": 0,
                     "resume-ply": f.splats().display().to_string(), "start-iter": done, "growth-stop-iter": if grow { done + add / 2 } else { done }});
+                crate::project::add_scope_light(&project, &mut s, true);
                 let kind = if grow { "more" } else { "more-sharpen" };
                 (s, kind.to_string(), format!("+{} STEPS", short(add)), total, done, max)
             }
@@ -432,6 +434,7 @@ impl App {
                     self.stage = if t.more { Stage::Viewing } else { Stage::Ready };
                     return;
                 }
+                f.save_scope_share(&t.out);
                 let _ = std::fs::remove_dir_all(&t.out);
                 // New splats: the cleanup is trained into them, so the old original no longer applies.
                 let _ = std::fs::remove_file(f.project().join(clean::ORIGINAL));

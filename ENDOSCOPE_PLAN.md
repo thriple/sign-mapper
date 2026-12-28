@@ -1,6 +1,8 @@
 # Endoscope mapping: plan
 
-_2026-12-28. Not started. For the user's new endoscope (own light control). Targets: car engines, under a
+_2026-12-28. Built: recording on the phone (step 0), glare in matching (part of step 2) and the light in training (step 4);
+none of it tried with a real scope yet. Scope of the work (user): record over USB-C, save to Movies, then process like any other
+video. No ARCore, no joining to scans. For the user's new endoscope (own light control). Targets: car engines, under a
 stove, pipes, short dips in a pond._
 
 ## The idea
@@ -24,10 +26,10 @@ masking only acts where there is glare, and training learns how strong the scope
 
 ## Steps
 
-**0. Record the endoscope in Memap on the phone (user, 2026-12-28).** An "Endoscope" button on the home screen: plug into
+**0. Record the endoscope in Memap on the phone (user, 2026-12-28). Built, untested on the phone.** "Endoscope video (USB-C)" in the Scans tab: plug into
 USB-C, allow the camera, see the live picture, Record / Stop. Saves an MP4 at the scope's largest size and a high
 bitrate, no sound, to Movies/Memap, with Share; the desktop opens it with Open video…, so no new file format.
-Also: a still button, a clock, a clear message when the scope is unplugged (the clip so far is kept), and the screen stays on.
+The scope has no microphone. Also: a clock, a clear message when the scope is unplugged (the clip so far is kept), and the screen stays on.
 - Library: UVCAndroid 1.0.13 (`com.herohan:UVCAndroid`, Maven Central, Apache-2.0; bundles libusb/libuvc under their
   own licences). Checked: its arm64 libraries are built for 16 KB pages and it has a video recorder. No root needed.
   Its manifest asks for all-files access, storage and microphone: strip those (`tools:node="remove"`). minSdk 21, ours is 29.
@@ -44,8 +46,9 @@ scope light off with a lamp standing still, then scope light on low. This tells 
 the problems above are real. *Check: share of frames placed, and does the point cloud look like the thing?*
 Go on if at least one clip places over 70% of its frames. If none does, steps 2 and 3 come before anything else.
 
-**2. "Endoscope" choice when opening a video.** Mask glare and any black border; even out brightness for
-matching only; learned matching (ALIKED + LightGlue); denser frames; smaller lens clearance; the lens
+**2. Matching. Built: glare is left out of matching, and lens clearance shrinks in tight places; both for every video,
+no choice to make.** Only if the test clips need it: mask a black border; even out brightness for
+matching only; learned matching (ALIKED + LightGlue); denser frames; the lens
 solved once from the printed page clip and reused. *Check: more frames placed than in step 1 on the same clips.*
 
 **3. Depth maps, for a solid point cloud.** COLMAP gives only scattered points. Run a one-picture depth model on each
@@ -54,11 +57,11 @@ COLMAP points, drop what neighbouring frames disagree with, and fuse with the co
 today. The result feeds the point cloud, the splats' start, and the depth loss. *Check: hide a fifth of the COLMAP points and
 measure the depth error at them; keep it only if splats score better on held-out frames.*
 
-**4. The light in the trainer.** Each splat's colour is multiplied by a brightness for that view: a steady part (lamps,
+**4. The light in the trainer. Built for every video (DECISIONS.md "Endoscope videos").** Each splat's colour is multiplied by a brightness for that view: a steady part (lamps,
 daylight) plus the scope's part, whose strength is learned for each frame, so off, on, mixed and turning the dimmer
 mid-video all fit. The scope's part falls with distance
 squared from the camera, times a fixed fall-off toward the picture's edges, times the per-photo exposure
-the trainer already learns. Viewing then uses even light, or a "headlamp" switch. *Check: held-out frames with
+the trainer already learns. Viewing then uses even light. *Check: held-out frames with
 and without it, same steps and seed, on the light-on and light-off clips of the same part; the light-off one must not
 get worse.*
 

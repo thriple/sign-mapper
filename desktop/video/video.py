@@ -233,7 +233,34 @@ def match(db, p):
                     progress(2, n / len(p))
 
 
-def place(work, names, ordered, model="RADIAL", params="", refocused=False):
+def mask_glare(work, names):
+    """
+    Masks for COLMAP where a picture has glare: small burnt-out spots, which slide over shiny things as
+    a light on the camera moves (an endoscope's), so the detail round their edges is false. Larger
+    burnt-out parts (a window) stay, with their edges.
+    """
+    out = os.path.join(work, "mask")
+    masks = {}
+    for n in names:
+        img = cv2.imread(os.path.join(work, "img", n))
+        h, w = img.shape[:2]
+        count, label, info, _ = cv2.connectedComponentsWithStats((img.min(2) >= 250).astype(np.uint8))
+        area = info[:, cv2.CC_STAT_AREA]
+        spots = [i for i in range(1, count) if 0.0001 * w * h <= area[i] <= 0.05 * w * h]
+        if spots:
+            r = max(2, round(0.015 * w))
+            masks[n] = cv2.dilate(np.isin(label, spots).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    if not masks:
+        return ""
+    os.makedirs(out)
+    for n in names:
+        shape = cv2.imread(os.path.join(work, "img", n), cv2.IMREAD_GRAYSCALE).shape
+        cv2.imwrite(os.path.join(out, n + ".png"), 255 * (1 - masks[n]) if n in masks else np.full(shape, 255, np.uint8))
+    say("Left out glare in %d frames" % len(masks))
+    return out
+
+
+def place(work, names, ordered, model="RADIAL", params="", refocused=False, masks=""):
     """COLMAP on work/img: the biggest reconstruction. params: the lens, when it is roughly known; refocused: it differs a little each time."""
     img = os.path.join(work, "img")
     db = os.path.join(work, "db.db")
@@ -243,6 +270,7 @@ def place(work, names, ordered, model="RADIAL", params="", refocused=False):
     # Two radial terms, so GoPro lenses other than Linear also fit; the pictures are straightened after.
     reader.camera_model = model
     reader.camera_params = params
+    reader.mask_path = masks
     ex = pycolmap.FeatureExtractionOptions()
     ex.sift.max_num_features = 4096
     shapes = {cv2.imread(os.path.join(img, n), cv2.IMREAD_GRAYSCALE).shape for n in names}
@@ -303,7 +331,7 @@ def main(src, out):
     for n in names:
         cv2.imwrite(os.path.join(work, "img", n), shrink(cv2.imread(os.path.join(frames, n)), SFM_WIDTH), [cv2.IMWRITE_JPEG_QUALITY, 95])
     say("Finding details in %d frames" % len(names))
-    rec = place(work, names, not photos)
+    rec = place(work, names, not photos, masks=mask_glare(work, names))
     placed = sorted((im for im in rec.images.values() if im.has_pose), key=lambda im: im.name) if rec else []
     say("Placed %d of %d frames" % (len(placed), len(names)))
     if len(placed) < 10:

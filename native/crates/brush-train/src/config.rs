@@ -136,6 +136,17 @@ pub struct TrainConfig {
     #[arg(long, help_heading = "Training options", default_value = "0.5")]
     pub lens_clearance: f32,
 
+    /// (Memap) A light that moves with the camera, as on an endoscope: the distance (in the scene's
+    /// units) at which splats keep their own colours. The light's strength is learned per photo, so
+    /// it may also be off. Also makes burnt-out spots count less. 0 turns it off.
+    #[arg(long, help_heading = "Training options", default_value = "0.0")]
+    pub scope_light: f32,
+
+    /// (Memap) With `scope-light`: the share of the light that comes from it, 0 to 1, to start from
+    /// (what an earlier run learned, when continuing it).
+    #[arg(long, help_heading = "Training options", default_value = "0.1")]
+    pub scope_share: f32,
+
     /// (Memap) Longest a splat may get on any axis, as a share of its distance to the nearest
     /// camera: stops the spikes long trainings grow where few photos look. 0 turns it off.
     #[arg(long, help_heading = "Training options", default_value = "0.1")]

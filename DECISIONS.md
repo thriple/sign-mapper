@@ -1503,3 +1503,14 @@ draggable, Shift toggling a translation widget, default behaviour until one is d
   still pans. Through the camera it is click only, because moving the point turns that view.
 - With a focus point the keyframes' own turning no longer counts in the speed curve.
 - Known limit: passing right over or under the point spins the camera quickly, as pitch stops short of vertical.
+
+## 2026-12-28: Endoscope videos
+
+- **Record on the phone, then an ordinary video (user).** "Just the normal OTG connection, record to movies, and process like other videos then." *Ruled out by the user:* ARCore alongside the scope, joining to scans, and anything for repairing the old scope.
+- **UVCAndroid 1.0.13** (Apache-2.0) reads the USB camera. Not Camera2's external cameras: nothing found confirms that Pixels offer USB cameras to apps that way. Only standard requests (open, size, stream), no vendor controls. The library's microphone and all-files permissions are stripped; the scope has no microphone.
+- **The light may be off, on or mixed, and there is no setting (user: "flexibility is key").** For every video the trainer learns what share of each photo's light comes from the lens (`scope-light`, `scope_light.rs`): that part falls with distance squared and toward the picture's edges, the rest is steady, and the splats keep evenly lit colours. Train more and Repair holes go on from the share found (`scopeShare` in the project's scan.json). Phone scans don't use it.
+- **Glare**: small burnt-out spots are left out of the photo matching, and count a tenth in training as far as the light is found to be on, so a bright window in an ordinary video is trained as before.
+- **Lens clearance in videos** is at most half the distance to what is typically nearest, so a pipe wall isn't cleared away.
+- **Checked on a made-up scene** (plain surfaces, a third of them shiny; 60 photos 200 px wide, 600 steps, one run each; held-out photos against the evenly lit truth, dB / SSIM, without and with the light): off 30.60 / 0.836 and 30.58 / 0.834; on 23.20 / 0.766 and 24.00 / 0.782; mixed 25.84 / 0.806 and 27.98 / 0.818. With strongly textured surfaces (an earlier build of the same day, 320 px, 1,200 steps), light on: 17.62 / 0.354 and 18.74 / 0.426. Share found: about 5% with it off, 45% with it on (really 100%), so it corrects part of the effect.
+- **Matching on the same scene**: light on, 30 of 50 frames placed before and 50 of 50 with glare left out; mixed, 52 of 52 both ways, middle position error 2.8 cm before and 1.4 cm after (subject about 2 m away); light off, unchanged within noise (0.76 and 0.83 cm).
+- **Not known yet**: how it does on real metal, the scope's real beam and its automatic exposure.

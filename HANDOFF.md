@@ -22,7 +22,7 @@ _Last updated: 2026-12-28_
 
 ## Start here next session
 
-**Endoscope mapping**: plan in `ENDOSCOPE_PLAN.md` (2026-12-28), not started. Next: recording the endoscope over USB-C in the phone app (step 0, waiting for the user's go-ahead), then test clips (step 1). The old endoscope's probe and repair tools stay on `claude/intelligent-wright-4596xi`; the user doesn't want them here.
+**Endoscope videos** (`ENDOSCOPE_PLAN.md`, DECISIONS.md 2026-12-28): the phone records the scope to Movies/Memap, and Memap Desktop's training of videos handles the scope's light and glare. The phone part compiles and its tests pass on CI but has never run on a phone or with a scope; the desktop part is checked with made-up clips only. Not in a release yet. Next: the user's test clips (step 1: an engine part with the light off and on, under a stove, a pipe, a printed page). The old endoscope's probe and repair tools stay on `claude/intelligent-wright-4596xi`; the user doesn't want them here.
 
 **Before the next release: build number in Memap Desktop's title and on its programs** (user, 2026-12-24: "put the version number in the title of the app and on all the executables the next time we make a build"; desktop only, the phone already shows it). Not built yet. Plan:
 - `build.yml`: `MEMAP_BUILD: ${{ github.run_number }}` on the Rust build step; `main.rs` uses it (`option_env!`) for the window title, "Memap Desktop 308". Keep the name given to `eframe::run_native` as it is: the settings folder is named after it.

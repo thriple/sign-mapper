@@ -10,6 +10,7 @@ mod adam_scaled;
 mod multinomial;
 mod near_lens;
 mod quat_vec;
+mod scope_light;
 mod stats;
 
 mod splat_init;
