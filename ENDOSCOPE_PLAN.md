@@ -24,6 +24,10 @@ lights in some situations, so flexibility is key").** The light can be dimmed or
 standing still is easiest, so that's the filming advice where it fits, not a requirement. No setting to pick: glare
 masking only acts where there is glare, and training learns how strong the scope's light is (step 4).
 
+**Going into tight spaces, between things, is the purpose (user, 2026-12-28).** So the test that counts is a path from
+outside, through a gap, to the inside and back, not one object filmed all round (that clip is only a comparison). The
+first dark clip broke exactly at the way in (DECISIONS.md "Endoscope videos"): holding the path together there comes first.
+
 ## Steps
 
 **0. Record the endoscope in Memap on the phone (user, 2026-12-28). Built, untested on the phone.** "Endoscope video (USB-C)" in the Scans tab: plug into
@@ -85,7 +89,8 @@ live map.
 
 ## How to film
 
-Sideways and around, not only forward: depth comes from the sideways movement. Slow, about a hand's width in five
+Going in: slow down at the opening, and sway a little side to side on the way through, so the outside and the inside are
+seen together for a few seconds. Sideways movement is what gives depth; straight forward gives little. Slow, about a hand's width in five
 seconds. Overlap everything, end where you began. Scope light off and a lamp or two standing still wherever that
 works; otherwise the scope's light low and at one setting. Stay in the scope's focus range. Don't twist the cable on purpose.
 
