@@ -155,3 +155,4 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - Label size control per photo.
 - Joining scans into one combined map (the user prefers groups; the Linked view already shows marker-linked scans together).
 - Apple Quick Look format (USDZ) for iPhones; see DECISIONS.md.
+- Endoscope mapping (depth, point cloud, splats from endoscope video): plan in `ENDOSCOPE_PLAN.md`, waiting for test clips.
