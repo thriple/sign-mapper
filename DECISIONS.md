@@ -1595,3 +1595,21 @@ so the copy is all this read path reaches. Tested with a simulated camera only. 
 of the box. The old one stays dead; the restore tool was sent, no result reported. Never run the register
 sweep or the restore tool on the new one (the restore tool only accepts 1BCF:2082, which the new one could
 also be). Endoscope mapping goals from the user: pipes, car engines, under a stove, short dips in a pond.
+
+## 2026-12-31: Sky mask (blue and white sky, not only blown out)
+
+User: a cloud of pale splats over their Jeep Cherokee scan (Outdoor, bright day, few shots looking down at
+the tall roof). Only 156 of 237 pictures had any blown-out sky, and the blue sky was trained into splats.
+- **Depth alone doesn't find sky**: "no sure depth, above the horizon" also takes car windows, white walls and
+  the car body (ARCore has no depth on glass and plain white). Checked on the Jeep keyframes.
+- **`Far.skyMask`** (desktop `matchFrameColours`, replaces `blownSky` there; `-Dmemap.skymask=blown` for the
+  old one): above the horizon, sky colours (blue over red, or white/grey with little colour, not dark), no sure
+  depth, and no cell of the scan's points there (the picture in 60 cells across, 4+ points makes a cell solid,
+  plus its neighbours); kept only when joined to such a pixel 15° or more above level, then grown into bright
+  neighbours, and joined with `blownSky`. White walls at eye level and car roofs stay; the top of a white wall
+  that meets the sky can go (the sky sphere shows it). Mask edges are blocky (cells), on the safe side.
+- **Test, Jeep** (prepared here like the Mac: 237 of 237 placed by photos), 1,500 steps, 480 px, 150k splats:
+  pictures with a mask 156 → 210, share of picture masked 0.1% → 16%. A render from above one side shows the
+  blue cloud over the cabin gone with the new mask (old left, new right); light-blue
+  splat area over the car 3.25 → 1.62 m². Not run at full length (the user's cloud grew by step 2,700 at
+  full size); the photo PSNR isn't comparable between the two (different targets).

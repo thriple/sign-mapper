@@ -521,7 +521,7 @@ class Pipeline(
             ColorMatch.frameGains(pts, colors, f.pose, kk, w, h, px)
         }.toList()
         val gains = ColorMatch.normalise(raw) { frames[it].exposure > 0f }
-        // Outdoor scans with a sky: blown-out sky is left transparent (PNG alpha) so it isn't trained into white splats.
+        // Outdoor scans with a sky: the sky is left transparent (PNG alpha) so it isn't trained into splats (Far.skyMask).
         val sky = ScanRefine.maxDepthMm(dir) == DepthImage.OUTDOOR_MM && File(dir, "sky.jpg").exists()
         val masked = java.util.concurrent.atomic.AtomicInteger()
         val out = File(dir, "splat/frames").apply { mkdirs() }
@@ -534,7 +534,8 @@ class Pipeline(
             val blown = if (sky) File(dir, f.file.removeSuffix(".jpg") + ".depth").takeIf { it.exists() }?.let { df ->
                 val d = runCatching { DepthImage.fromBytes(df.readBytes()) }.getOrNull() ?: return@let null
                 val sx = w.toFloat() / f.width; val sy = h.toFloat() / f.height
-                Far.blownSky(px, w, h, floatArrayOf(f.intrinsics[0] * sx, f.intrinsics[1] * sy, f.intrinsics[2] * sx, f.intrinsics[3] * sy), f.pose, d)
+                val kk = floatArrayOf(f.intrinsics[0] * sx, f.intrinsics[1] * sy, f.intrinsics[2] * sx, f.intrinsics[3] * sy)
+                if (System.getProperty("memap.skymask") == "blown") Far.blownSky(px, w, h, kk, f.pose, d) else Far.skyMask(px, w, h, kk, f.pose, d, pts)
             } else null
             for (j in px.indices) {
                 val c = px[j]
@@ -556,7 +557,7 @@ class Pipeline(
                 "$stem.jpg".also { writeJpeg(dst, File(out, it), 0.92f) }
             }
             KeyframeInfo("splat/frames/$name", f.pose, f.intrinsics, f.width, f.height, f.timestampNs, f.sharpness, f.exposure)
-        }.toList().also { if (sky) log("Blown-out sky left transparent in ${masked.get()} of ${frames.size} pictures") }
+        }.toList().also { if (sky) log("Sky left transparent in ${masked.get()} of ${frames.size} pictures") }
     }
 
     /** A keyframe picture in grey at about [width] px wide (decoded at a half or less, which is quick). */

@@ -186,6 +186,96 @@ object Far {
         return out
     }
 
+    /**
+     * Sky in a keyframe photo, blue or white, not only blown out (DECISIONS.md "Sky mask"): pixels above
+     * [HORIZON] with sky colours ([skyColour]), no sure depth reading within range, and no cell of the
+     * scan's [points] (x y z ...) there; kept only when joined to such a pixel well above the horizon
+     * ([SKY_SEED]), so white walls and windows at eye level stay. Then grown into bright neighbours,
+     * and joined with [blownSky]. Depth alone isn't enough: glass, white walls and car bodies often
+     * have none. Null when there's no sky.
+     */
+    fun skyMask(px: IntArray, w: Int, h: Int, k: FloatArray, pose: FloatArray, depth: DepthImage, points: FloatArray): BooleanArray? {
+        val r = Tsdf.rotation(pose)
+        val d = depth
+        // Cells of the picture with scan points in them (and their neighbours): something is there.
+        val cell = max(1, w / SKY_CELLS)
+        val cw = (w + cell - 1) / cell; val ch = (h + cell - 1) / cell
+        val count = IntArray(cw * ch)
+        for (i in 0 until points.size / 3) {
+            val dx = points[i * 3] - pose[0]; val dy = points[i * 3 + 1] - pose[1]; val dz = points[i * 3 + 2] - pose[2]
+            val cx = r[0] * dx + r[3] * dy + r[6] * dz; val cy = r[1] * dx + r[4] * dy + r[7] * dz; val z = -(r[2] * dx + r[5] * dy + r[8] * dz)
+            if (z < 0.2f || z > DepthImage.OUTDOOR_MM / 1000f) continue
+            val u = k[2] + k[0] * cx / z; val v = k[3] - k[1] * cy / z
+            if (u < 0f || v < 0f || u >= w || v >= h) continue
+            count[(v.toInt() / cell) * cw + u.toInt() / cell]++
+        }
+        val solidCell = BooleanArray(cw * ch)
+        for (y in 0 until ch) for (x in 0 until cw) {
+            if (count[y * cw + x] < SKY_CELL_POINTS) continue
+            for (yy in max(0, y - 1)..min(ch - 1, y + 1)) for (xx in max(0, x - 1)..min(cw - 1, x + 1)) solidCell[yy * cw + xx] = true
+        }
+        val solid = BooleanArray(w * h)
+        val cand = BooleanArray(w * h)
+        val seed = ArrayDeque<Int>()
+        for (py in 0 until h) for (x in 0 until w) {
+            val i = py * w + x
+            if (solidCell[(py / cell) * cw + x / cell]) { solid[i] = true; continue }
+            val rx = (x + 0.5f - k[2]) / k[0]; val ry = (k[3] - (py + 0.5f)) / k[1]
+            val du = (d.cx + d.fx * rx).toInt(); val dv = (d.cy - d.fy * ry).toInt()
+            if (du in 0 until d.width && dv in 0 until d.height) {
+                val di = dv * d.width + du
+                val mm = d.mm[di].toInt() and 0xFFFF
+                if (mm in 200..DepthImage.OUTDOOR_MM && (d.conf[di].toInt() and 0xFF) >= BLOWN_DEPTH_CONF) { solid[i] = true; continue }
+            }
+            val wx = r[0] * rx + r[1] * ry - r[2]; val wy = r[3] * rx + r[4] * ry - r[5]; val wz = r[6] * rx + r[7] * ry - r[8]
+            val up = wy / sqrt(wx * wx + wy * wy + wz * wz)
+            if (up < HORIZON || !skyColour(px[i])) continue
+            cand[i] = true
+            if (up >= SKY_SEED) seed.addLast(i)
+        }
+        val out = BooleanArray(w * h)
+        var any = false
+        for (i in seed) out[i] = true
+        while (seed.isNotEmpty()) { // joined to the sky well above the horizon (8 neighbours)
+            val i = seed.removeFirst(); val x = i % w; val y = i / w
+            any = true
+            for (yy in max(0, y - 1)..min(h - 1, y + 1)) for (xx in max(0, x - 1)..min(w - 1, x + 1)) {
+                val j = yy * w + xx
+                if (cand[j] && !out[j]) { out[j] = true; seed.addLast(j) }
+            }
+        }
+        if (any) repeat(GROW) {
+            val grown = out.copyOf()
+            for (py in 0 until h) for (x in 0 until w) {
+                val i = py * w + x
+                if (out[i] || solid[i] || lum(px[i]) < SKY_GLOW) continue
+                if ((x > 0 && out[i - 1]) || (x < w - 1 && out[i + 1]) || (py > 0 && out[i - w]) || (py < h - 1 && out[i + w])) grown[i] = true
+            }
+            System.arraycopy(grown, 0, out, 0, out.size)
+        }
+        val blown = blownSky(px, w, h, k, pose, depth)
+        if (blown != null) for (i in out.indices) if (blown[i]) { out[i] = true; any = true }
+        return if (any) out else null
+    }
+
+    /** Blue sky (blue above red, not below green) or white and grey cloud, not dark. */
+    fun skyColour(c: Int): Boolean {
+        val r = c shr 16 and 255; val g = c shr 8 and 255; val b = c and 255
+        if (lum(c) < 110) return false
+        val lo = minOf(r, g, b); val hi = maxOf(r, g, b)
+        return (b >= r + 10 && b >= g - 5) || (lo >= 185 && hi - lo <= 40)
+    }
+
+    private fun lum(c: Int) = ((c shr 16 and 255) * 77 + (c shr 8 and 255) * 150 + (c and 255) * 29) shr 8
+
+    /** Sky must join a pixel this far above level (sin of 15°). */
+    private const val SKY_SEED = 0.26f
+    /** The picture's width in point cells, and the points that make a cell solid. */
+    private const val SKY_CELLS = 60
+    private const val SKY_CELL_POINTS = 4
+    /** Bright edge pixels the sky mask grows into. */
+    private const val SKY_GLOW = 150
+
     /** White enough in every channel to be clipped. */
     const val BLOWN = 245
     /** Depth confidence that keeps a white pixel solid (as the fuzzy layer's). */

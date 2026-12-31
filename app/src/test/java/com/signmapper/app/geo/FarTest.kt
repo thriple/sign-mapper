@@ -55,4 +55,34 @@ class FarTest {
         val sky = p.sky()!!
         assertEquals(0x4080C0, sky.px[Far.skyBin(0f, 0.2f, -1f)] and 0xFFFFFF)
     }
+
+    @Test
+    fun skyMaskKeepsThingsWithPointsAndWhiteNotJoinedToSky() {
+        // Level camera at the origin looking down -Z, 120 x 60 picture (row 30 is the horizon), no depth anywhere.
+        val w = 120; val h = 60
+        val pose = floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 1f)
+        val k = floatArrayOf(60f, 60f, 60f, 30f)
+        val depth = DepthImage(16, 8, 8f, 8f, 8f, 4f, ShortArray(16 * 8), ByteArray(16 * 8))
+        val blue = 0xFF6496E6.toInt(); val white = 0xFFF0F0F0.toInt(); val grey = 0xFF5A5A5A.toInt()
+        val px = IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            when {
+                x in 50..70 && y in 10..45 -> white // a white car, measured by the scan's points
+                y in 24..29 && x in 100..110 -> white // a white wall at eye level, under grey roof edge
+                y in 20..29 && x >= 90 -> grey
+                y < 30 -> blue
+                else -> grey
+            }
+        }
+        // Points on the car, 3 m ahead.
+        val pts = ArrayList<Float>()
+        for (y in 10..45) for (x in 50..70) { pts += (x + 0.5f - 60f) / 60f * 3f; pts += (30f - y - 0.5f) / 60f * 3f; pts += -3f }
+        val m = Far.skyMask(px, w, h, k, pose, depth, pts.toFloatArray())!!
+        assertTrue(m[5 * w + 10]) // blue high up
+        assertTrue(m[25 * w + 20]) // blue near the horizon, joined to it
+        assertFalse(m[20 * w + 60]) // the car
+        assertFalse(m[26 * w + 105]) // the white wall
+        assertFalse(m[40 * w + 10]) // below the horizon
+        assertNull(Far.skyMask(IntArray(w * h) { grey }, w, h, k, pose, depth, FloatArray(0)))
+    }
 }
