@@ -156,3 +156,6 @@ Phase 1 compiles and its unit tests pass in CI; nothing has been verified on a p
 - Label size control per photo.
 - Joining scans into one combined map (the user prefers groups; the Linked view already shows marker-linked scans together).
 - Apple Quick Look format (USDZ) for iPhones; see DECISIONS.md.
+- [ ] **Endoscope video on the phone** (2026-12-28, untested on the phone): Endoscope video (USB-C) in the Scans tab shows the scope's picture and records it to Movies/Memap; unplugging keeps the clip so far.
+- [ ] **Scope light and glare in videos** (2026-12-28, tried on two real clips: glare masking helps, the light in training made no difference yet): Memap Desktop copes with the scope's light off, on or mixed with a lamp, without a setting.
+- Endoscope mapping, further steps (depth maps, pipes): `ENDOSCOPE_PLAN.md`, waiting for test clips.

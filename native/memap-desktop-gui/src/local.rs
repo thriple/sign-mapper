@@ -267,7 +267,7 @@ pub fn prepare(project: &Path, splats: &Path, region: &Region, steps: u32) -> Re
     let out = local.join("out");
     std::fs::create_dir_all(&out)?;
     let path = |name: &str| local.join(name).display().to_string();
-    let settings = serde_json::json!({
+    let mut settings = serde_json::json!({
         "total-train-iters": steps,
         "max-resolution": 4096,
         "max-splats": ((trained + seeds) * 4).max(50_000),
@@ -281,6 +281,7 @@ pub fn prepare(project: &Path, splats: &Path, region: &Region, steps: u32) -> Re
         "view-color-lr": 0.0,
         "blur-tolerance": 0.0,
     });
+    crate::project::add_scope_light(project, &mut settings, true);
     Ok(Job { dataset: local, out, settings: settings.to_string(), views, seeds, trained })
 }
 

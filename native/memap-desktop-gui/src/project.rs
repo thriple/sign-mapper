@@ -127,6 +127,12 @@ impl Folder {
     pub fn save_size(&self, metres_per_unit: f32) -> std::io::Result<()> {
         self.set_scan_key("metresPerUnit", metres_per_unit.into())
     }
+    /// Keeps the light share a training found (`memap_splat::LIGHT_NAME` in `out`), for [`add_scope_light`].
+    pub fn save_scope_share(&self, out: &Path) {
+        if let Some(share) = read_json::<Value>(&out.join(memap_splat::LIGHT_NAME)).and_then(|v| v["share"].as_f64()) {
+            let _ = self.set_scan_key("scopeShare", share.into());
+        }
+    }
     /// Sets switches in the prepared scan's scan.json ("farFill", "sky": what the view and training use).
     pub fn set_scan_flag(&self, key: &str, on: bool) -> std::io::Result<()> {
         self.set_scan_key(key, Value::Bool(on))
@@ -139,6 +145,19 @@ impl Folder {
             write_json(&path, &v)?;
         }
         Ok(())
+    }
+}
+
+/// Videos may be lit by a light on the camera (an endoscope's): the trainer then learns how strong it
+/// is in each picture, off included. 2 is the usual distance to the subject (video.py's NOMINAL_M).
+/// `go_on`: the training continues from splats an earlier one made, with the share it found.
+pub fn add_scope_light(project: &Path, settings: &mut Value, go_on: bool) {
+    let scan = read_json::<Value>(&project.join("scan.json")).unwrap_or(Value::Null);
+    if scan["source"] == "video" {
+        settings["scope-light"] = 2.0.into();
+        if let Some(share) = scan["scopeShare"].as_f64().filter(|_| go_on) {
+            settings["scope-share"] = share.into();
+        }
     }
 }
 
@@ -163,5 +182,23 @@ mod tests {
         assert_eq!(r.splats(), 580000);
         let back = serde_json::to_string(&r).unwrap();
         assert!(back.contains("\"maxSplats\":600000"));
+    }
+
+    #[test]
+    fn only_videos_get_the_scope_light() {
+        let dir = std::env::temp_dir().join(format!("memap-scope-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = |scan: &str, go_on: bool| {
+            std::fs::write(dir.join("scan.json"), scan).unwrap();
+            let mut s = serde_json::json!({});
+            add_scope_light(&dir, &mut s, go_on);
+            s.to_string()
+        };
+        assert_eq!(settings(r#"{"name":"Desk"}"#, false), "{}");
+        assert_eq!(settings(r#"{"source":"video"}"#, true), r#"{"scope-light":2.0}"#);
+        assert_eq!(settings(r#"{"source":"video","scopeShare":0.5}"#, true), r#"{"scope-light":2.0,"scope-share":0.5}"#);
+        // Trained again from the start: found anew.
+        assert_eq!(settings(r#"{"source":"video","scopeShare":0.5}"#, false), r#"{"scope-light":2.0}"#);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -144,6 +144,8 @@ pub enum Outcome {
 
 pub const CHECKPOINT_NAME: &str = "checkpoint.ply";
 pub const FINAL_NAME: &str = "splats.ply";
+/// With `scope-light`: `{"share": 0.9}`, the middle photo's learned share of the light that moves with the camera.
+pub const LIGHT_NAME: &str = "scope_light.json";
 
 fn burn_options() -> RuntimeOptions {
     RuntimeOptions {
@@ -349,13 +351,28 @@ pub async fn train_with(
         if !keep_going && !last {
             splats = trainer.limit_sizes(splats);
             write_ply(&splats, out_dir, CHECKPOINT_NAME, up_axis, units).await?;
+            write_light(&trainer, out_dir).await?;
             return Ok(Outcome::Cancelled);
         }
     }
 
+    write_light(&trainer, out_dir).await?;
     write_ply(&splats, out_dir, FINAL_NAME, up_axis, units).await?;
     let _ = tokio::fs::remove_file(out_dir.join(CHECKPOINT_NAME)).await;
     Ok(Outcome::Finished)
+}
+
+/// Writes [`LIGHT_NAME`], when the training had a light at the lens.
+async fn write_light(trainer: &SplatTrainer, out_dir: &Path) -> Result<()> {
+    let mut shares = trainer.light_shares().await;
+    if shares.is_empty() {
+        return Ok(());
+    }
+    shares.sort_by(f32::total_cmp);
+    let at = |tenth: usize| shares[tenth * (shares.len() - 1) / 10];
+    log::info!("share of the light that moves with the camera: {:.2} ({:.2} to {:.2} for most photos)", at(5), at(1), at(9));
+    tokio::fs::write(out_dir.join(LIGHT_NAME), serde_json::json!({"share": at(5)}).to_string()).await?;
+    Ok(())
 }
 
 async fn run_eval(

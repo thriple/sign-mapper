@@ -7,6 +7,7 @@ use crate::{
     multinomial::multinomial_sample,
     near_lens::NearLens,
     quat_vec::quaternion_vec_multiply,
+    scope_light::ScopeLight,
     splat_init::bounds_from_pos,
     stats::RefineRecord,
 };
@@ -92,6 +93,8 @@ pub struct SplatTrainer {
     near_lens: Option<NearLens>,
     /// (Memap) Per-view colour correction, see [`ViewColor`].
     view_color: Option<ViewColor>,
+    /// (Memap) A light at the lens (`scope-light`), see [`ScopeLight`].
+    scope_light: Option<ScopeLight>,
     /// (Memap) Local training: fixed splats drawn with the trained ones, see [`LocalContext`].
     context: Option<LocalContext>,
 }
@@ -141,7 +144,7 @@ const VIEW_COLOR_REG: f32 = 0.01;
 /// Largest offset in linear log units (about ×2 or ½ on screen).
 const VIEW_COLOR_MAX: f32 = 1.5;
 /// Renders are display values, about linear light to the power 1 / 2.2.
-const DISPLAY_GAMMA: f32 = 2.2;
+pub(crate) const DISPLAY_GAMMA: f32 = 2.2;
 
 /// 1 where a ground-truth colour channel is clipped (≥ 250), for r, g, b; 0 for alpha.
 fn clipped_mask(gt_packed: &Tensor<2, Int>) -> Tensor<3> {
@@ -159,6 +162,18 @@ fn clipped_mask(gt_packed: &Tensor<2, Int>) -> Tensor<3> {
         .collect();
     planes.push(Tensor::zeros([h, w, 1], &gt_packed.device()));
     Tensor::cat(planes, 2)
+}
+
+/// How much of the loss burnt-out spots lose with `scope-light`; the rest keeps things that are white in every photo white.
+const GLARE_IGNORED: f32 = 0.9;
+
+/// 1 where the photo is burnt out in all three colours, and up to 3 px round it, for r, g, b; 0 for alpha.
+fn glare_mask(gt_packed: &Tensor<2, Int>) -> Tensor<3> {
+    let [h, w] = gt_packed.dims();
+    let clipped = clipped_mask(gt_packed).slice(s![.., .., 0..3]).min_dim(2).reshape([1, 1, h, w]);
+    let around = burn::tensor::ops::MaxPoolOptions { stride: [1, 1], padding: [(3, 3), (3, 3)], ..burn::tensor::ops::MaxPoolOptions::new([7, 7]) };
+    let wide = burn::tensor::module::max_pool2d(clipped, around).reshape([h, w, 1]);
+    Tensor::cat(vec![wide.repeat_dim(2, 3), Tensor::zeros([h, w, 1], &gt_packed.device())], 2)
 }
 
 impl ViewColor {
@@ -286,6 +301,7 @@ impl SplatTrainer {
             view_cams: Vec::new(),
             near_lens: None,
             view_color: None,
+            scope_light: None,
             context: None,
         }
     }
@@ -298,6 +314,8 @@ impl SplatTrainer {
     /// (Memap) Number of training views, to give each its learned colour correction
     /// (`view_color_lr` > 0). Batches carry their view index.
     pub fn set_view_count(&mut self, views: usize, device: &Device) {
+        self.scope_light = (self.config.scope_light > 0.0 && views > 0)
+            .then(|| ScopeLight::new(views, self.config.scope_light, self.config.scope_share, &device.clone().inner()));
         if self.config.view_color_lr <= 0.0 || views == 0 {
             self.view_color = None;
             return;
@@ -310,6 +328,14 @@ impl SplatTrainer {
             v: zeros(),
             steps: vec![0; views],
         });
+    }
+
+    /// (Memap) The learned share of the light that moves with the camera, per photo; empty without `scope-light`.
+    pub async fn light_shares(&self) -> Vec<f32> {
+        match &self.scope_light {
+            Some(l) => l.shares().await,
+            None => Vec::new(),
+        }
     }
 
     /// Percentile bounding box of the splats, refreshed on each refine.
@@ -326,7 +352,16 @@ impl SplatTrainer {
     /// (Memap) Keeps the space in front of the cameras clear (`lens-clearance`), except near the
     /// starting splats at `start` (x, y, z…). Call after [`Self::set_view_cams`].
     pub fn set_lens_clearance(&mut self, start: &[f32]) {
-        let clearance = self.config.lens_clearance;
+        let mut clearance = self.config.lens_clearance;
+        // A scope goes through tight places: no more than half way to what is typically nearest.
+        if self.config.scope_light > 0.0 && !self.view_cams.is_empty() && start.len() >= 3 {
+            let nearest = |c: &glam::Vec3| {
+                start.chunks_exact(3).map(|p| glam::Vec3::from_slice(p).distance_squared(*c)).fold(f32::INFINITY, f32::min)
+            };
+            let mut near: Vec<f32> = self.view_cams.iter().map(|(c, _)| nearest(c)).collect();
+            near.sort_by(f32::total_cmp);
+            clearance = clearance.min(0.5 * near[near.len() / 2].sqrt());
+        }
         self.near_lens = (clearance > 0.0)
             .then(|| NearLens::new(self.view_cams.iter().map(|(c, _)| *c), start, clearance));
     }
@@ -399,7 +434,12 @@ impl SplatTrainer {
         ) = {
             // The splats already carry their 3D-filter floor (set at refine);
             // the render path folds it in. Optimizer/refine work on raw params.
-            let render_input = splats.clone();
+            let view = batch.view;
+            let light = self.scope_light.as_ref().and_then(|l| l.logit(self.step_count, view));
+            let render_input = match (&self.scope_light, &light) {
+                (Some(l), Some(logit)) => l.lit(&splats, &camera, logit),
+                _ => splats.clone(),
+            };
             let region_bg = if self.context.is_some() { glam::Vec3::ZERO } else { background };
             let diff_out = render_splats(render_input, &camera, img_size, region_bg)
                 .instrument(trace_span!("Forward"))
@@ -411,7 +451,11 @@ impl SplatTrainer {
                     let near_plus = cx.normal.dot(camera.position) >= cx.d;
                     let (front, back) = if near_plus { (&cx.plus, &cx.minus) } else { (&cx.minus, &cx.plus) };
                     let draw = |s: &Splats| {
-                        brush_render::render_splats(s.clone(), &camera, img_size, glam::Vec3::ZERO, None, brush_render::TextureMode::Float)
+                        let s = match (&self.scope_light, &light) {
+                            (Some(l), Some(logit)) => l.lit(s, &camera, &logit.clone().inner()),
+                            _ => s.clone(),
+                        };
+                        brush_render::render_splats(s, &camera, img_size, glam::Vec3::ZERO, None, brush_render::TextureMode::Float)
                     };
                     let (f, _) = draw(front).await;
                     let (b, _) = draw(back).await;
@@ -456,7 +500,6 @@ impl SplatTrainer {
             // (Memap: Brush's optional LPIPS loss is removed.)
             // (Memap) The photo's recorded exposure and its learned colour offset scale the
             // render before it is compared with the photo.
-            let view = batch.view;
             let color_row = self
                 .view_color
                 .as_ref()
@@ -479,6 +522,17 @@ impl SplatTrainer {
                 let clipped = Tensor::<3>::from_inner(clipped_mask(&gt_packed));
                 let over = burn::tensor::activation::relu(pred.clone().sub_scalar(1.0));
                 pred - clipped * over
+            } else {
+                pred_image
+            };
+            // (Memap) With a light at the lens: glare slides over surfaces and close walls burn out,
+            // so burnt-out spots (and a rim round them) say little about the surface's colour. As far as
+            // the light is found to be on: a bright window in a clip without it counts as usual.
+            let pred_image = if let Some(logit) = &light {
+                let share = burn::tensor::activation::sigmoid(logit.clone().inner());
+                let on = share.sub_scalar(0.05).mul_scalar(10.0).clamp(0.0, 1.0).reshape([1, 1, 1]);
+                let glare = Tensor::<3>::from_inner(glare_mask(&gt_packed) * on).mul_scalar(GLARE_IGNORED);
+                pred_image.clone() + glare * pred_image.neg().add_scalar(1.0)
             } else {
                 pred_image
             };
@@ -521,6 +575,13 @@ impl SplatTrainer {
                 vc.step(view, grad, self.config.view_color_lr as f32);
             }
 
+            let lit = light.is_some();
+            if let (Some(logit), Some(l)) = (light, self.scope_light.as_mut())
+                && let Some(grad) = logit.grad_remove(&mut grads)
+            {
+                l.step(view, grad);
+            }
+
             let refine_weight = refine_weight_holder
                 .grad_remove(&mut grads)
                 .expect("XY gradients need to be calculated.")
@@ -530,7 +591,9 @@ impl SplatTrainer {
             let coeffs_grad_sq = diff_out
                 .coeffs_grad_sq_holder
                 .grad_remove(&mut grads)
-                .map(Tensor::without_autodiff);
+                .map(Tensor::without_autodiff)
+                // That is for the colours as lit, not the splats' own.
+                .filter(|_| !lit);
 
             (
                 grads,
@@ -1134,7 +1197,7 @@ fn blur_tolerant_loss(pred: Tensor<3>, gt_packed: Tensor<2, Int>, cfg: ImageLoss
 const DEPTH_EVERY: u32 = 4;
 
 /// (Memap) SH band-0 constant: a colour is `0.5 + SH_C0 · dc`.
-const SH_C0: f32 = 0.282_094_8;
+pub(crate) const SH_C0: f32 = 0.282_094_8;
 
 /// (Memap) Mean |rendered depth − scan depth| over pixels where both are known, in units of the
 /// view's median depth. The depth is rendered by the same rasterizer, at the depth map's size,
