@@ -237,7 +237,7 @@ impl App {
                 }
                 let painting = resp.dragged_by(egui::PointerButton::Primary) && !shift || resp.clicked_by(egui::PointerButton::Primary) && !shift;
                 if painting && let Some(at) = resp.interact_pointer_pos() {
-                    let (through, r) = (self.brush_through, self.brush_r);
+                    let (through, r, whole) = (self.brush_through, self.brush_r, self.brush_whole);
                     // Stamps every third of a radius from the last point, so a fast stroke has no gaps.
                     let from = self.brush_last.or_else(|| ctx.input(|i| i.pointer.press_origin())).unwrap_or(at);
                     let steps = (from.distance(at) / (r / 3.0)).ceil().max(1.0) as usize;
@@ -245,7 +245,7 @@ impl App {
                     let mut changed = false;
                     for k in 1..=steps {
                         let p = from.lerp(at, k as f32 / steps as f32);
-                        let hits = edit::under_brush(&c.cloud, &c.edits.keep, &view, to_canvas(p), r, through || restore, !restore);
+                        let hits = edit::under_brush(&c.cloud, &c.edits.keep, &view, to_canvas(p), r, through || restore, !restore, whole);
                         changed |= c.edits.change(hits, !restore, true);
                     }
                     self.brush_last = Some(at);
@@ -421,7 +421,13 @@ impl App {
                                 ui.label(egui::RichText::new("Depth").color(TEXT));
                                 self.brush_through = seg(ui, &["Front", "Through"], self.brush_through as usize) == 1;
                             });
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Reach").color(TEXT));
+                                self.brush_whole = seg(ui, &["Centre", "Whole"], self.brush_whole as usize) == 1;
+                            });
                             let note = if self.brush_through { "Deletes every splat under the brush, all the way through." } else { "Deletes only the nearest surface under the brush." };
+                            let reach = if self.brush_whole { "Whole: also spikes that reach into the brush." } else { "Centre: only splats centred under the brush, for specks." };
+                            ui.label(egui::RichText::new(reach).color(MUTED).size(12.0));
                             ui.label(egui::RichText::new(note).color(MUTED).size(12.0));
                             ui.label(egui::RichText::new("Alt + paint brings splats back · [ ] size").color(MUTED).size(12.0));
                         }

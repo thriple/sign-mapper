@@ -1635,3 +1635,17 @@ front-only mode still keeps to the nearest surface. Not tried in the window on a
   - Light off: 70 of 77 placed, but the stretch inside the dark basket is joined on at a wrong scale and one frame is far away. The program doesn't notice. Incremental mapping (23 frames) and evened-out brightness (21 to 23) keep only the part outside the basket. The dash into the basket is the weak link.
   - Splats of the light-on clip (320 px, 1,500 steps, one run each, 15 held-out photos): small print on objects is readable; the marker page and shelf, seen in few frames, are missing. The light in training made no measurable difference: 14.74 dB / 0.579 without and 14.72 / 0.575 with it, each photo's light fitted afterwards for both; shown evenly lit, 14.55 and 14.19. It stays on for now: no harm in the fair comparison, a gain in the made-up scene, but not proven on real footage.
 - **Not known yet**: the same slow path with the light off and on, and real metal such as an engine.
+
+## 2027-01-01: Eraser Centre/Whole, fills stay in the painted area
+
+User (castle scan): the Whole-reach eraser also takes fuzzy splats round the specks they want gone; and
+Repair holes (and the Pen plane, same code) grows a hazy cloud away from the surface it should fill.
+- **Eraser**: a Reach switch under Depth, Centre (only splats centred under the brush, for specks) or
+  Whole (also splats that reach into it, for spikes; the default, as asked for spikes before).
+- **Fills** (`local::prepare` → trainer `context-outline`, `context-reach`, `context-max-size`; trainer
+  `Area`, `SplatTrainer::keep_in_area`): every 25 steps and at the end, a fill's splat whose centre is
+  more than the reach off the plane or past the outline is made fully transparent (pruned at the next
+  refine, and dropped by `local::merge`), and no splat may be longer than the size cap. Reach: the
+  3 cm band or two seed spacings, whichever is more; size cap: three seed spacings (so 1.2 to 15 cm).
+- Checked: unit tests (a splat 30 cm above the outline and one past the edge are out, one just past
+  the edge within reach stays), the settings parse. Not yet run as a whole fill on a real scan.

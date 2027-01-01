@@ -156,6 +156,8 @@ pub struct App {
     mode: clean::Mode,
     brush_r: f32,
     brush_through: bool,
+    /// The clean brush takes splats that reach into it (spikes), not only those centred in it.
+    brush_whole: bool,
     /// Where the brush last painted in this stroke, to fill the gap to the next point.
     brush_last: Option<Pos2>,
     /// The crop box handle being dragged: which (the last is the turn handle), the box when the drag
@@ -234,6 +236,7 @@ impl App {
             mode: clean::Mode::Orbit,
             brush_r: 40.0,
             brush_through: false,
+            brush_whole: true,
             crop_drag: None,
             brush_last: None,
             fill: Default::default(),

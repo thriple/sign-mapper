@@ -109,6 +109,48 @@ pub struct LocalContext {
     pub d: f32,
     pub plus: Splats,
     pub minus: Splats,
+    /// Where the trained splats must stay (see [`SplatTrainer::keep_in_area`]).
+    pub area: Option<Area>,
+}
+
+/// (Memap) The painted area of a local training: its outline on the plane, how far a splat's centre
+/// may stray from the plane or past the outline (`reach`), and the longest a splat may get.
+#[derive(Clone, Debug)]
+pub struct Area {
+    pub outline: Vec<glam::Vec3>,
+    pub reach: f32,
+    pub max_size: f32,
+}
+
+impl Area {
+    /// For each centre (x, y, z in a row): outside the area.
+    pub fn outside(&self, normal: glam::Vec3, d: f32, means: &[f32]) -> Vec<bool> {
+        let u = normal.any_orthonormal_vector();
+        let v = normal.cross(u);
+        let flat = |p: glam::Vec3| glam::Vec2::new(p.dot(u), p.dot(v));
+        let poly: Vec<glam::Vec2> = self.outline.iter().map(|p| flat(*p)).collect();
+        means
+            .chunks_exact(3)
+            .map(|m| {
+                let p = glam::Vec3::new(m[0], m[1], m[2]);
+                if (normal.dot(p) - d).abs() > self.reach || poly.len() < 3 {
+                    return poly.len() >= 3;
+                }
+                let q = flat(p);
+                let mut odd = false;
+                let mut near = f32::MAX;
+                for i in 0..poly.len() {
+                    let (a, b) = (poly[i], poly[(i + poly.len() - 1) % poly.len()]);
+                    if (a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x {
+                        odd = !odd;
+                    }
+                    let t = ((q - a).dot(b - a) / (b - a).length_squared().max(1e-12)).clamp(0.0, 1.0);
+                    near = near.min(q.distance(a + (b - a) * t));
+                }
+                !odd && near > self.reach
+            })
+            .collect()
+    }
 }
 
 /// (Memap) Puts `region` (rendered over black) between the fixed `front` and `back` renders, then
@@ -364,6 +406,32 @@ impl SplatTrainer {
         }
         self.near_lens = (clearance > 0.0)
             .then(|| NearLens::new(self.view_cams.iter().map(|(c, _)| *c), start, clearance));
+    }
+
+    /// (Memap) In a local training with an area: hides (fully transparent, so the next refine
+    /// prunes them) splats whose centre left the area, and shortens splats past its size.
+    pub async fn keep_in_area(&self, mut splats: Splats) -> Splats {
+        let Some((ctx, area)) = self.context.as_ref().and_then(|c| c.area.as_ref().map(|a| (c, a))) else {
+            return splats;
+        };
+        let device = splats.device();
+        let means = splats
+            .means()
+            .into_data_async()
+            .await
+            .expect("Failed to read splat positions")
+            .try_into_vec::<f32>()
+            .expect("Splat positions are floats");
+        let out = area.outside(ctx.normal, ctx.d, &means);
+        if out.iter().any(|o| *o) {
+            let mask = Tensor::<1, Bool>::from_data(TensorData::from(out.as_slice()), &device);
+            splats.raw_opacities = splats.raw_opacities.map(|o| o.mask_fill(mask, -20.0));
+        }
+        if area.max_size > 0.0 {
+            let logs = splats.log_scales().clamp_max(area.max_size.ln());
+            splats.transforms = splats.transforms.map(|t| t.slice_assign(s![.., 7..10], logs));
+        }
+        splats
     }
 
     /// (Memap) Shortens splats past `size-limit`. For every refine and the finished splats.
@@ -1231,4 +1299,24 @@ async fn depth_loss(splats: &Splats, camera: &brush_render::camera::Camera, dept
     let rendered = d / a.clamp_min(0.5);
     let err = (rendered - target).abs() * mask.clone();
     err.sum() / mask.sum().clamp_min(1.0)
+}
+
+#[cfg(test)]
+mod area_tests {
+    use super::Area;
+    use glam::Vec3;
+
+    #[test]
+    fn splats_leave_the_painted_area() {
+        // A 1 m square on the floor (y = 0), 5 cm reach.
+        let outline = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.0)];
+        let area = Area { outline, reach: 0.05, max_size: 0.0 };
+        let means = [
+            0.5, 0.01, 0.5, // inside, on the floor
+            0.5, 0.3, 0.5, // inside the outline but 30 cm above: haze
+            1.03, 0.0, 0.5, // just past the edge, within reach
+            1.5, 0.0, 0.5, // far past the edge
+        ];
+        assert_eq!(area.outside(Vec3::Y, 0.0, &means), vec![false, true, false, true]);
+    }
 }

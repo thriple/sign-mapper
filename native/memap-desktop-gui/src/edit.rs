@@ -331,16 +331,17 @@ pub fn faint_or_huge(cloud: &Cloud, keep: &[bool], min_opacity: f32, max_size: f
 /// The clean brush at `at` (canvas pixels, radius `r`). `through`: every splat under the brush;
 /// otherwise only the front surface (splats near the nearest solid splat under each part of the
 /// brush). `kept`: choose among kept splats (to delete) or among deleted ones (to bring back).
-/// A splat counts when its visible size (two of its largest scale, at most 4 brush radii) reaches into
-/// the brush, not only its centre: long thin spikes mostly lie away from their centres.
-pub fn under_brush(cloud: &Cloud, keep: &[bool], view: &Projector, at: Vec2, r: f32, through: bool, kept: bool) -> Vec<u32> {
+/// `whole`: a splat counts when its visible size (two of its largest scale, at most 4 brush radii)
+/// reaches into the brush (long thin spikes mostly lie away from their centres); otherwise only when
+/// its centre is under the brush (specks, without the fuzzy splats round them).
+pub fn under_brush(cloud: &Cloud, keep: &[bool], view: &Projector, at: Vec2, r: f32, through: bool, kept: bool, whole: bool) -> Vec<u32> {
     let mut hits: Vec<(u32, Vec2, f32)> = Vec::new();
     for i in 0..cloud.pos.len() {
         if keep[i] != kept {
             continue;
         }
         if let Some((p, z)) = view.project(cloud.pos[i])
-            && p.distance(at) <= r + (2.0 * cloud.size[i] * view.px_per_m(z)).min(4.0 * r)
+            && p.distance(at) <= r + if whole { (2.0 * cloud.size[i] * view.px_per_m(z)).min(4.0 * r) } else { 0.0 }
         {
             hits.push((i as u32, p, z));
         }
@@ -540,8 +541,8 @@ mod tests {
         let pose = Pose { pos: [0.0; 3], yaw: 0.0, pitch: 0.0, lens: 24.0 };
         let view = Projector::new(&pose, Vec2::new(800.0, 450.0));
         let at = Vec2::new(400.0, 225.0);
-        let front = under_brush(&cloud, &keep, &view, at, 60.0, false, true);
-        let all = under_brush(&cloud, &keep, &view, at, 60.0, true, true);
+        let front = under_brush(&cloud, &keep, &view, at, 60.0, false, true, true);
+        let all = under_brush(&cloud, &keep, &view, at, 60.0, true, true, true);
         assert!(!front.is_empty());
         assert!(front.iter().all(|&i| cloud.pos[i as usize].z == -5.0));
         assert!(all.len() > front.len() && all.iter().any(|&i| cloud.pos[i as usize].z == -8.0));
@@ -554,8 +555,10 @@ mod tests {
         let view = Projector::new(&pose, Vec2::new(800.0, 450.0));
         let off = 80.0 / view.px_per_m(5.0);
         let cloud = Cloud { pos: vec![Vec3::new(off, 0.0, -5.0), Vec3::new(off, 0.001, -5.0)], opacity: vec![0.9; 2], size: vec![1.0, 0.01] };
-        let hit = under_brush(&cloud, &[true, true], &view, Vec2::new(400.0, 225.0), 30.0, true, true);
+        let hit = under_brush(&cloud, &[true, true], &view, Vec2::new(400.0, 225.0), 30.0, true, true, true);
         assert_eq!(hit, vec![0]);
+        // Centre only: neither centre is under the brush.
+        assert!(under_brush(&cloud, &[true, true], &view, Vec2::new(400.0, 225.0), 30.0, true, true, false).is_empty());
     }
 
     #[test]

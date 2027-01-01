@@ -277,12 +277,28 @@ pub fn prepare(project: &Path, splats: &Path, region: &Region, steps: u32) -> Re
         "context-plane": [n.x, n.y, n.z, region.d],
         "context-plus-ply": path("context_plus.ply"),
         "context-minus-ply": path("context_minus.ply"),
+        // New splats stay in the painted outline, near the plane, and small: without this, training
+        // grows a haze away from the surface to explain the patch from some views.
+        "context-outline": region.pts.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<f32>>(),
+        "context-reach": area_reach(step),
+        "context-max-size": area_max_size(step),
         "depth-weight": 0.0,
         "view-color-lr": 0.0,
         "blur-tolerance": 0.0,
     });
     crate::project::add_scope_light(project, &mut settings, true);
     Ok(Job { dataset: local, out, settings: settings.to_string(), views, seeds, trained })
+}
+
+/// How far a fill's splat may stray from the plane or past the outline: the flat band the region's
+/// own splats were taken from, or two seed spacings.
+pub fn area_reach(step: f32) -> f32 {
+    THICK.max(2.0 * step)
+}
+
+/// The longest a fill's splat may get: three seed spacings.
+pub fn area_max_size(step: f32) -> f32 {
+    3.0 * step
 }
 
 /// The photos that see the region: copies of their frames (hard links where possible) and masks
@@ -386,9 +402,9 @@ fn mask_for(region: &Region, cam: Vec3, right: Vec3, up: Vec3, back: Vec3, k: [f
 pub fn merge(project: &Path, dst: &Path) -> Result<usize> {
     let local = dir(project);
     let mut all = Ply::read(&local.join("context_plus.ply"))?;
-    let opacity = all.col("opacity");
-    // Drop the invisible placeholders an empty side got.
+    // Drop the invisible placeholders an empty side got, and the fill's splats that left the area.
     let real = |p: &Ply| {
+        let opacity = p.col("opacity");
         let mut out = Ply::empty_like(p);
         for i in 0..p.len() {
             if opacity.is_none_or(|c| p.row(i)[c] > -19.0) {
@@ -399,7 +415,7 @@ pub fn merge(project: &Path, dst: &Path) -> Result<usize> {
     };
     all = real(&all);
     all.append(&real(&Ply::read(&local.join("context_minus.ply"))?));
-    all.append(&Ply::read(&local.join("out").join("splats.ply"))?);
+    all.append(&real(&Ply::read(&local.join("out").join("splats.ply"))?));
     all.write(dst)?;
     Ok(all.len())
 }

@@ -62,6 +62,15 @@ pub struct RunConfig {
     pub context_plus_ply: Option<String>,
     #[arg(long)]
     pub context_minus_ply: Option<String>,
+    /// Local training: the painted outline (x, y, z of each corner, on the plane). With it, a
+    /// trained splat whose centre goes more than `context-reach` off the plane or past the outline
+    /// is removed, and none may get longer than `context-max-size` (0 = no limit).
+    #[arg(long, num_args = 1..)]
+    pub context_outline: Option<Vec<f32>>,
+    #[arg(long, default_value = "0")]
+    pub context_reach: f32,
+    #[arg(long, default_value = "0")]
+    pub context_max_size: f32,
 }
 
 #[derive(Clone, Parser, Serialize, Deserialize)]
@@ -275,6 +284,11 @@ pub async fn train_with(
             d: plane[3],
             plus: load(plus).await?,
             minus: load(minus).await?,
+            area: settings.run.context_outline.as_ref().map(|o| brush_train::train::Area {
+                outline: o.chunks_exact(3).map(|c| glam::Vec3::new(c[0], c[1], c[2])).collect(),
+                reach: settings.run.context_reach,
+                max_size: settings.run.context_max_size,
+            }),
         });
     }
 
@@ -321,6 +335,10 @@ pub async fn train_with(
         if last || iter.is_multiple_of(settings.train.refine_every) {
             splats = trainer.limit_sizes(splats);
         }
+        // A fill's splats are few: keep them in the painted area often, before haze can form.
+        if last || iter.is_multiple_of(25) {
+            splats = trainer.keep_in_area(splats).await;
+        }
         elapsed += t0.elapsed();
 
         let every = settings.run.eval_every;
@@ -350,6 +368,7 @@ pub async fn train_with(
         );
         if !keep_going && !last {
             splats = trainer.limit_sizes(splats);
+            splats = trainer.keep_in_area(splats).await;
             write_ply(&splats, out_dir, CHECKPOINT_NAME, up_axis, units).await?;
             write_light(&trainer, out_dir).await?;
             return Ok(Outcome::Cancelled);
