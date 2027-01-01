@@ -233,6 +233,10 @@ impl Projector {
         let z = d.dot(self.fwd);
         (z > 1e-3).then(|| (self.half + Vec2::new(d.dot(self.right), -d.dot(self.up)) * (self.f / z), z))
     }
+    /// Pixels on screen per metre at `depth` ahead of the camera.
+    pub fn px_per_m(&self, depth: f32) -> f32 {
+        self.f / depth
+    }
     /// How far a move of `d` pixels on screen carries a point `depth` ahead of the camera, facing the view.
     pub fn slide(&self, d: Vec2, depth: f32) -> Vec3 {
         (self.right * d.x - self.up * d.y) * (depth / self.f)
@@ -327,6 +331,8 @@ pub fn faint_or_huge(cloud: &Cloud, keep: &[bool], min_opacity: f32, max_size: f
 /// The clean brush at `at` (canvas pixels, radius `r`). `through`: every splat under the brush;
 /// otherwise only the front surface (splats near the nearest solid splat under each part of the
 /// brush). `kept`: choose among kept splats (to delete) or among deleted ones (to bring back).
+/// A splat counts when its visible size (two of its largest scale, at most 4 brush radii) reaches into
+/// the brush, not only its centre: long thin spikes mostly lie away from their centres.
 pub fn under_brush(cloud: &Cloud, keep: &[bool], view: &Projector, at: Vec2, r: f32, through: bool, kept: bool) -> Vec<u32> {
     let mut hits: Vec<(u32, Vec2, f32)> = Vec::new();
     for i in 0..cloud.pos.len() {
@@ -334,7 +340,7 @@ pub fn under_brush(cloud: &Cloud, keep: &[bool], view: &Projector, at: Vec2, r: 
             continue;
         }
         if let Some((p, z)) = view.project(cloud.pos[i])
-            && p.distance_squared(at) <= r * r
+            && p.distance(at) <= r + (2.0 * cloud.size[i] * view.px_per_m(z)).min(4.0 * r)
         {
             hits.push((i as u32, p, z));
         }
@@ -539,6 +545,17 @@ mod tests {
         assert!(!front.is_empty());
         assert!(front.iter().all(|&i| cloud.pos[i as usize].z == -5.0));
         assert!(all.len() > front.len() && all.iter().any(|&i| cloud.pos[i as usize].z == -8.0));
+    }
+
+    #[test]
+    fn brush_reaches_long_splats_by_their_size() {
+        // Two splats 5 m ahead, 80 px right of the brush centre: a long spike (1 m) and a small one (1 cm).
+        let pose = Pose { pos: [0.0; 3], yaw: 0.0, pitch: 0.0, lens: 24.0 };
+        let view = Projector::new(&pose, Vec2::new(800.0, 450.0));
+        let off = 80.0 / view.px_per_m(5.0);
+        let cloud = Cloud { pos: vec![Vec3::new(off, 0.0, -5.0), Vec3::new(off, 0.001, -5.0)], opacity: vec![0.9; 2], size: vec![1.0, 0.01] };
+        let hit = under_brush(&cloud, &[true, true], &view, Vec2::new(400.0, 225.0), 30.0, true, true);
+        assert_eq!(hit, vec![0]);
     }
 
     #[test]

@@ -1613,3 +1613,10 @@ the tall roof). Only 156 of 237 pictures had any blown-out sky, and the blue sky
   blue cloud over the cabin gone with the new mask (old left, new right); light-blue
   splat area over the car 3.25 → 1.62 m². Not run at full length (the user's cloud grew by step 2,700 at
   full size); the photo PSNR isn't comparable between the two (different targets).
+
+## 2027-01-01: Eraser reaches spikes by their size
+
+User: short spiky splats the eraser can't get, as it has to hit a splat's centre. `edit.rs` `under_brush` now
+counts a splat when its visible size (2 × its largest scale on screen, at most 4 brush radii) reaches into
+the brush. Unit test: a 1 m spike 80 px off a 30 px brush is taken, a 1 cm splat at the same spot isn't. The
+front-only mode still keeps to the nearest surface. Not tried in the window on a real scan.
