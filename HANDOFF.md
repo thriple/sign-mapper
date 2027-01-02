@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2027-01-01_
+_Last updated: 2027-01-02_
 
 ## Where we are
 
@@ -24,6 +24,13 @@ _Last updated: 2027-01-01_
 - Work is on branch `claude/practical-wright-kh3c6r` (also used: `claude/intelligent-wright-4596xi`); the workflow builds every branch. Release: dispatch `build.yml` with `release=true` on the branch; the build number is the run number.
 
 ## Start here next session
+
+**Vertical and custom video sizes** (user, 2027-01-02; work starts Sunday 3 January 2027, 7:05 pm Guam). Not built yet. The user wants "a simple vertical resolution option on the export video. Or even a couple input boxes for typing in the res manually", with a preset for their phone screen, 1440 × 3120. Plan, all in `native/memap-desktop-gui/src`:
+1. **Export video card** (`app/view.rs` `export_video`, `RESOLUTIONS` in `app.rs`): keep 720p / 1080p / 4K; add a **Phone** preset (1440 × 3120), a **Landscape / Vertical** switch (swaps width and height), and two number boxes, width × height, that always show the size in use and can be typed in. Sizes are rounded to even numbers (H.264 needs it) and kept between 128 px and what the encoder takes (4K's pixel count). The last size used is remembered. Check: a unit test for presets, swap, rounding and limits.
+2. **What a vertical picture shows** (`cams.rs` `Pose::camera`): the lens sets the height of view today, so 1440 × 3120 would be a narrow strip, about 22 degrees wide at 24 mm. Proposed: the lens covers the long side, as when a phone is turned upright (about 38 degrees wide, and more above and below). Landscape videos stay exactly as they are. Check: a unit test of both angles, and that a 16:9 camera is unchanged.
+3. **Framing it**: the camera stand-in (`app/path.rs`, now always 16:9) takes the video's shape, and looking through a camera shows the video's edges, so nothing is cut off by surprise. Check: screenshots under Xvfb.
+4. **Real files** (`video.rs`): export 1440 × 3120, 1080 × 1920 and an odd typed size with the CPU renderer; check size, that they play, and that the picture isn't stretched. 60 frames a second at 1440 × 3120 may be more than some players like: note it if so.
+5. Tests, docs, commit, push. A release only when the user asks; the build number in the title (below) goes in with the next one.
 
 **Endoscope videos** (`ENDOSCOPE_PLAN.md`, DECISIONS.md 2026-12-28): the phone records the scope to Movies/Memap, and Memap Desktop's training of videos handles the scope's light and glare. The phone part compiles and its tests pass on CI but has never run on a phone or with a scope; the desktop part has seen two real clips (DECISIONS.md): one worked, the darker one is partly placed wrongly without a warning. Not in a release yet. Next: notice and drop badly joined stretches in `video.py` (`place`), try learned matching on that clip, and slower test clips (an engine part with the light off and on, under a stove, a pipe). The old endoscope's probe and repair tools stay on `claude/intelligent-wright-4596xi`; the user doesn't want them here.
 
